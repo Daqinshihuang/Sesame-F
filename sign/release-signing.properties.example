@@ -1,0 +1,6 @@
+# 复制为 release-signing.properties 后填写；真实配置与密钥均被 .gitignore 排除。
+# storeFile 支持绝对路径，或相对于项目根目录的路径。
+storeFile=/absolute/path/to/sesame-f-release.jks
+storePassword=REPLACE_WITH_EXTERNAL_STORE_PASSWORD
+keyAlias=REPLACE_WITH_EXTERNAL_KEY_ALIAS
+keyPassword=REPLACE_WITH_EXTERNAL_KEY_PASSWORD
