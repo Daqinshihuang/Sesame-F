@@ -186,7 +186,7 @@ jobs:
             echo "### 安装包"
             cat "$TMP/sec_apk.md"
             echo
-            echo "> 对比范围：$PREV_LABEL → $GITHUB_REF_NAME"
+            echo "> 对比范围：$PREV_LABEL → v$VERSION"
             echo '> 均要求 Android 8.0（API 26）及以上；安装前请核对同目录 SHA-256 文件。'
           } > release-notes.md
 
