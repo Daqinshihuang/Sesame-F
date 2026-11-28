@@ -83,51 +83,136 @@ jobs:
           chmod +x gradlew sign/*.sh
           sign/release-sign.sh --no-daemon
 
-      - name: Verify universal APK and checksum
+      - name: Verify APKs and generate checksums
         env:
           VERSION: ${{ steps.version.outputs.value }}
         run: |
           set -euo pipefail
-          APK="app/build/outputs/apk/normal/release/Sesame-F-Normal-universal-$VERSION.apk"
-          test -f "$APK"
+          shopt -s nullglob
+          OUT="app/build/outputs/apk/normal/release"
           APK_SIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
-          "$APK_SIGNER" verify "$APK"
-          sha256sum "$APK" > "$APK.sha256"
+          APKS=("$OUT"/Sesame-F-Normal-*-"$VERSION".apk)
+          if [[ ${#APKS[@]} -eq 0 ]]; then
+            echo "No APK matched $OUT/Sesame-F-Normal-*-$VERSION.apk" >&2
+            ls -la "$OUT" >&2 || true
+            exit 1
+          fi
+          for apk in "${APKS[@]}"; do
+            echo "Verify: $apk"
+            "$APK_SIGNER" verify "$apk"
+            sha256sum "$apk" > "$apk.sha256"
+          done
+          echo "Produced APKs:"
+          printf '  %s\n' "${APKS[@]##*/}"
 
       - name: Generate update notes
         env:
           VERSION: ${{ steps.version.outputs.value }}
         run: |
           set -euo pipefail
-          {
-            echo "## 芝麻粒-F $VERSION"
-            echo
-            echo "### 更新日志"
-            PREVIOUS_TAG="$(git tag --sort=-creatordate | grep -v "^v$VERSION$" | head -n 1 || true)"
-            if [[ -n "$PREVIOUS_TAG" ]]; then
-              git log --no-merges --pretty=format:'- %s (%h)' "$PREVIOUS_TAG..$GITHUB_SHA"
-            else
-              git log --no-merges -n 30 --pretty=format:'- %s (%h)' "$GITHUB_SHA"
+          shopt -s nullglob
+          OUT="app/build/outputs/apk/normal/release"
+          TMP="$(mktemp -d)"
+
+          PREVIOUS_TAG="$(git tag --sort=-creatordate | grep -vx "v$VERSION" | head -n 1 || true)"
+          if [[ -n "$PREVIOUS_TAG" ]]; then
+            RANGE=("$PREVIOUS_TAG..$GITHUB_SHA")
+            PREV_LABEL="$PREVIOUS_TAG"
+          else
+            RANGE=("$GITHUB_SHA")
+            PREV_LABEL="首次发布（全量历史）"
+          fi
+
+          # 全部非合并提交：hash<TAB>subject
+          git log --no-merges --pretty=tformat:'%h%x09%s' "${RANGE[@]}" > "$TMP/all.tsv" || true
+
+          # 识别来自三个上游仓库的合并：合并提交信息含 remote-m/xu/gr 或上游名
+          UPSTREAM_MERGES="$(git log --merges --pretty=tformat:'%H%x09%s' "${RANGE[@]}" \
+            | grep -Ei 'remote-(m|xu|gr)|Sesame-M|Sesame-GR|Xu/' || true)"
+          : > "$TMP/upstream.tsv"
+          while IFS=$'\t' read -r h s; do
+            [[ -z "${h:-}" ]] && continue
+            # 合并的第二父分支上的提交即上游带来的变更
+            git log --no-merges --pretty=tformat:'%h%x09%s' "$h^1..$h^2" >> "$TMP/upstream.tsv" || true
+          done <<< "$UPSTREAM_MERGES"
+          awk -F'\t' 'NF && !seen[$1]++' "$TMP/upstream.tsv" > "$TMP/upstream_uniq.tsv"
+          cut -f1 "$TMP/upstream_uniq.tsv" | sort -u > "$TMP/upstream_hashes.txt"
+
+          # 上游同步更新
+          if [[ -s "$TMP/upstream_uniq.tsv" ]]; then
+            sed 's/^\([^\t]*\)\t\(.*\)/- \2 (\1)/' "$TMP/upstream_uniq.tsv" > "$TMP/sec_upstream.md"
+          else
+            echo '- 本次发布未包含上游同步变更。' > "$TMP/sec_upstream.md"
+          fi
+
+          # 项目调整：排除上游带来的提交，列出提交与改动文件（超长时截断）
+          : > "$TMP/sec_project.md"
+          while IFS=$'\t' read -r h s; do
+            [[ -z "${h:-}" ]] && continue
+            grep -qx "$h" "$TMP/upstream_hashes.txt" 2>/dev/null && continue
+            echo "- $s ($h)" >> "$TMP/sec_project.md"
+            files="$(git -c core.quotepath=false show --pretty=format: --name-only "$h" | sed '/^$/d')"
+            total="$(printf '%s\n' "$files" | sed '/^$/d' | wc -l | tr -d ' ')"
+            printf '%s\n' "$files" | head -n 20 | sed '/^$/d;s/^/  - /' >> "$TMP/sec_project.md"
+            if [[ "${total:-0}" -gt 20 ]]; then
+              echo "  - …（共 $total 个文件）" >> "$TMP/sec_project.md"
             fi
+          done < "$TMP/all.tsv"
+          if [[ ! -s "$TMP/sec_project.md" ]]; then
+            echo '- 本次发布无项目代码改动。' > "$TMP/sec_project.md"
+          fi
+
+          # 安装包：文件名 + SHA-256
+          : > "$TMP/sec_apk.md"
+          for abi in arm64-v8a armeabi-v7a universal; do
+            apk="$OUT/Sesame-F-Normal-$abi-$VERSION.apk"
+            if [[ -f "$apk" ]]; then
+              sha="$(awk '{print $1}' "$apk.sha256")"
+              echo "- $abi：\`$(basename "$apk")\` — SHA-256 \`$sha\`" >> "$TMP/sec_apk.md"
+            else
+              echo "- $abi：本次未产出" >> "$TMP/sec_apk.md"
+            fi
+          done
+
+          {
+            echo "## 更新内容"
             echo
+            echo "### 上游同步更新"
+            cat "$TMP/sec_upstream.md"
+            echo
+            echo "### 项目调整"
+            cat "$TMP/sec_project.md"
             echo
             echo "### 安装包"
-            echo '- universal：全架构安装包，Android 8.0（API 26）及以上。'
-            echo '- 安装前请核对同目录 SHA-256 文件。'
+            cat "$TMP/sec_apk.md"
+            echo
+            echo "> 对比范围：$PREV_LABEL → $GITHUB_REF_NAME"
+            echo '> 均要求 Android 8.0（API 26）及以上；安装前请核对同目录 SHA-256 文件。'
           } > release-notes.md
 
-      - name: Publish universal APK and notes
+          echo '--- release-notes.md 预览 ---'
+          cat release-notes.md
+
+      - name: Publish APKs and notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.version.outputs.tag }}
           VERSION: ${{ steps.version.outputs.value }}
         run: |
           set -euo pipefail
-          APK="app/build/outputs/apk/normal/release/Sesame-F-Normal-universal-$VERSION.apk"
+          shopt -s nullglob
+          OUT="app/build/outputs/apk/normal/release"
+          FILES=("$OUT"/Sesame-F-Normal-*-"$VERSION".apk "$OUT"/Sesame-F-Normal-*-"$VERSION".apk.sha256)
+          if [[ ${#FILES[@]} -eq 0 ]]; then
+            echo "No APK assets matched in $OUT" >&2
+            exit 1
+          fi
+          echo "Uploading ${#FILES[@]} asset(s):"
+          printf '  %s\n' "${FILES[@]##*/}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --title "芝麻粒-F $VERSION" --notes-file release-notes.md
-            gh release upload "$TAG" "$APK" "$APK.sha256" --clobber
+            gh release upload "$TAG" "${FILES[@]}" --clobber
           else
-            gh release create "$TAG" "$APK" "$APK.sha256" \
+            gh release create "$TAG" "${FILES[@]}" \
               --target "$GITHUB_SHA" --title "芝麻粒-F $VERSION" --notes-file release-notes.md
           fi
