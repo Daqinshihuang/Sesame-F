@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 自适应图标背景：外底 + 内圆，配色与图形语言沿用芝麻粒-M。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#1677FF"
+        android:pathData="M0,0h108v108h-108z" />
+    <path
+        android:fillColor="#4592FF"
+        android:pathData="M54,22.37A31.63,31.63 0,1 0,54 85.63A31.63,31.63 0,1 0,54 22.37Z" />
+</vector>

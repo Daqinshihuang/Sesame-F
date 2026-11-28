@@ -1,17 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <!-- 独立启动图标：绿色圆形底 + U 形苗叶，区别于上游原版 logo。 -->
-    <path
-        android:fillColor="#166534"
-        android:pathData="M54,4A50,50 0,1 0,54 104A50,50 0,1 0,54 4" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M31,29h11v27c0,8 4,13 12,13s12,-5 12,-13V29h11v27c0,15 -8,23 -23,23S31,71 31,56z" />
-    <path
-        android:fillColor="#86EFAC"
-        android:pathData="M70,14c10,1 16,6 18,15 -10,0 -16,-5 -18,-15z" />
-</vector>
+<!-- 兼容旧引用（About 页）：统一指向新 launcher 图标。 -->
+<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
+    android:src="@mipmap/ic_launcher" />
