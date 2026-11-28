@@ -43,11 +43,11 @@ jobs:
 
       - name: Restore external release keystore
         env:
-          ANDROID_SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
+          ANDROID_SIGNING_KEY: ${{ secrets.KEYSTORE_B64 }}
         run: |
           set -euo pipefail
           if [[ -z "$ANDROID_SIGNING_KEY" ]]; then
-            echo "Missing secret ANDROID_SIGNING_KEY (base64-encoded JKS)" >&2
+            echo "Missing secret KEYSTORE_B64 (base64-encoded JKS)" >&2
             exit 2
           fi
           printf '%s' "$ANDROID_SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/sesame-f-release.jks"
@@ -57,9 +57,9 @@ jobs:
       - name: Generate local.properties (runtime only, not committed)
         env:
           SESAME_RELEASE_STORE_FILE: ${{ runner.temp }}/sesame-f-release.jks
-          SESAME_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          SESAME_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          SESAME_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          SESAME_RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          SESAME_RELEASE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          SESAME_RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
           umask 077
@@ -74,9 +74,9 @@ jobs:
       - name: Build and sign Release
         env:
           SESAME_RELEASE_STORE_FILE: ${{ runner.temp }}/sesame-f-release.jks
-          SESAME_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          SESAME_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          SESAME_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          SESAME_RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          SESAME_RELEASE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          SESAME_RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           VERSION_NAME: ${{ steps.version.outputs.value }}
         run: |
           set -euo pipefail
