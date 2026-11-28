@@ -52,10 +52,24 @@ jobs:
           fi
           printf '%s' "$ANDROID_SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/sesame-f-release.jks"
 
+      # 运行时生成 local.properties：含 sdk.dir 与 4 个签名参数（值来自 repository secrets）。
+      # 文件权限 600，被 .gitignore 忽略，不纳入版本控制，也不会出现在提交记录中。
       - name: Generate local.properties (runtime only, not committed)
+        env:
+          SESAME_RELEASE_STORE_FILE: ${{ runner.temp }}/sesame-f-release.jks
+          SESAME_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SESAME_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SESAME_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+          umask 077
+          {
+            printf 'sdk.dir=%s\n' "$ANDROID_HOME"
+            printf 'SESAME_RELEASE_STORE_FILE=%s\n' "$SESAME_RELEASE_STORE_FILE"
+            printf 'SESAME_RELEASE_STORE_PASSWORD=%s\n' "$SESAME_RELEASE_STORE_PASSWORD"
+            printf 'SESAME_RELEASE_KEY_ALIAS=%s\n' "$SESAME_RELEASE_KEY_ALIAS"
+            printf 'SESAME_RELEASE_KEY_PASSWORD=%s\n' "$SESAME_RELEASE_KEY_PASSWORD"
+          } > local.properties
 
       - name: Build and sign Release
         env:

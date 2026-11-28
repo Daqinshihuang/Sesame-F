@@ -1,21 +1,22 @@
 apply plugin: 'com.android.application'
 apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 
-def loadSigningProperties = { String fileName ->
+def loadPropertiesFile = { File file ->
     def properties = new Properties()
-    def file = rootProject.file("sign/${fileName}")
     if (file.isFile()) {
         file.withInputStream { properties.load(it) }
     }
     return properties
 }
-def debugSigningProperties = loadSigningProperties('debug-signing.properties')
-// Release 签名只接受 CI / 外部注入的环境变量，不读取仓库内任何 properties，
-// 避免 keystore 路径、密钥密码被写入配置或提交记录。
-def releaseStoreFile = System.getenv('SESAME_RELEASE_STORE_FILE')
-def releaseStorePassword = System.getenv('SESAME_RELEASE_STORE_PASSWORD')
-def releaseKeyAlias = System.getenv('SESAME_RELEASE_KEY_ALIAS')
-def releaseKeyPassword = System.getenv('SESAME_RELEASE_KEY_PASSWORD')
+// local.properties 只在本地 / CI 运行时生成，被 .gitignore 忽略，永不提交。
+def localProperties = loadPropertiesFile(rootProject.file('local.properties'))
+def debugSigningProperties = loadPropertiesFile(rootProject.file('sign/debug-signing.properties'))
+// Release 签名优先从 local.properties 读取（CI 由 repository secrets 注入后运行时写入），
+// 兼容直接环境变量；绝不硬编码，四项不全则不签名、不回退 Debug、不产出未签名 Release。
+def releaseStoreFile = localProperties.getProperty('SESAME_RELEASE_STORE_FILE') ?: System.getenv('SESAME_RELEASE_STORE_FILE')
+def releaseStorePassword = localProperties.getProperty('SESAME_RELEASE_STORE_PASSWORD') ?: System.getenv('SESAME_RELEASE_STORE_PASSWORD')
+def releaseKeyAlias = localProperties.getProperty('SESAME_RELEASE_KEY_ALIAS') ?: System.getenv('SESAME_RELEASE_KEY_ALIAS')
+def releaseKeyPassword = localProperties.getProperty('SESAME_RELEASE_KEY_PASSWORD') ?: System.getenv('SESAME_RELEASE_KEY_PASSWORD')
 def hasReleaseSigning = [releaseStoreFile, releaseStorePassword, releaseKeyAlias, releaseKeyPassword]
         .every { it != null && !it.toString().trim().isEmpty() }
 
