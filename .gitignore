@@ -41,14 +41,13 @@ captures/
 *.iml
 .idea/
 
-# Keystore and private signing material (examples/templates remain tracked)
+# Keystore and private signing material — never tracked
 *.jks
 *.keystore
 *.p12
 *.pem
 *.key
 sign/*-signing.properties
-!sign/*.example
 
 # External native build folder generated in Android Studio 2.2 and later
 .externalNativeBuild

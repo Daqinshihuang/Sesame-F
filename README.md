@@ -62,11 +62,11 @@
 # 自动生成或复用本地随机 Debug 密钥，并构建 Debug APK
 VERSION_NAME=1.0.0 sign/debug-sign.sh --no-daemon
 
-# 使用 sign/release-signing.properties 或外部环境变量构建签名 Release APK
+# 通过外部环境变量（SESAME_RELEASE_*）构建签名 Release APK，不读取仓库内任何签名配置
 VERSION_NAME=1.0.0 sign/release-sign.sh --no-daemon
 ```
 
-Debug 密钥和真实签名配置均被 `.gitignore` 排除。Release 不会回退使用 Debug 密钥。详见[签名与发布](docs/签名与发布.md)。
+Debug 密钥与 `local.properties` 均被 `.gitignore` 排除，不允许提交。Release 签名只读取环境变量 / CI 加密 Secrets，不会回退使用 Debug 密钥。详见[签名与发布](docs/签名与发布.md)。
 
 ## 自动提交与 Release
 

@@ -10,11 +10,12 @@ def loadSigningProperties = { String fileName ->
     return properties
 }
 def debugSigningProperties = loadSigningProperties('debug-signing.properties')
-def releaseSigningProperties = loadSigningProperties('release-signing.properties')
-def releaseStoreFile = System.getenv('SESAME_RELEASE_STORE_FILE') ?: releaseSigningProperties.getProperty('storeFile')
-def releaseStorePassword = System.getenv('SESAME_RELEASE_STORE_PASSWORD') ?: releaseSigningProperties.getProperty('storePassword')
-def releaseKeyAlias = System.getenv('SESAME_RELEASE_KEY_ALIAS') ?: releaseSigningProperties.getProperty('keyAlias')
-def releaseKeyPassword = System.getenv('SESAME_RELEASE_KEY_PASSWORD') ?: releaseSigningProperties.getProperty('keyPassword')
+// Release 签名只接受 CI / 外部注入的环境变量，不读取仓库内任何 properties，
+// 避免 keystore 路径、密钥密码被写入配置或提交记录。
+def releaseStoreFile = System.getenv('SESAME_RELEASE_STORE_FILE')
+def releaseStorePassword = System.getenv('SESAME_RELEASE_STORE_PASSWORD')
+def releaseKeyAlias = System.getenv('SESAME_RELEASE_KEY_ALIAS')
+def releaseKeyPassword = System.getenv('SESAME_RELEASE_KEY_PASSWORD')
 def hasReleaseSigning = [releaseStoreFile, releaseStorePassword, releaseKeyAlias, releaseKeyPassword]
         .every { it != null && !it.toString().trim().isEmpty() }
 

@@ -52,6 +52,11 @@ jobs:
           fi
           printf '%s' "$ANDROID_SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/sesame-f-release.jks"
 
+      - name: Generate local.properties (runtime only, not committed)
+        run: |
+          set -euo pipefail
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+
       - name: Build and sign Release
         env:
           SESAME_RELEASE_STORE_FILE: ${{ runner.temp }}/sesame-f-release.jks
