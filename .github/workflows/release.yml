@@ -6,8 +6,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: '发布版本号（不含 v）'
-        required: true
+        description: '发布版本号（不含 v；留空则按最新 tag 自动递增补丁号）'
+        required: false
         type: string
 
 permissions:
@@ -33,11 +33,28 @@ jobs:
           INPUT_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          VERSION="${INPUT_VERSION:-${GITHUB_REF_NAME#v}}"
+          if [[ -n "${INPUT_VERSION:-}" ]]; then
+            VERSION="$INPUT_VERSION"
+            SOURCE="手动输入"
+          elif [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            SOURCE="tag $GITHUB_REF_NAME"
+          else
+            # 手动触发且未填版本：在最新 tag 上自动递增补丁号
+            LATEST="$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1 || true)"
+            BASE="${LATEST#v}"
+            if [[ "$BASE" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
+              VERSION="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))"
+            else
+              VERSION="1.0.0"
+            fi
+            SOURCE="自动递增（上一版本 ${LATEST:-无}）"
+          fi
           if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
             echo "invalid version: $VERSION" >&2
             exit 2
           fi
+          echo "Resolved version: $VERSION（$SOURCE）"
           echo "value=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
 
@@ -120,47 +137,32 @@ jobs:
             PREV_LABEL="$PREVIOUS_TAG"
           else
             RANGE=("$GITHUB_SHA")
-            PREV_LABEL="首次发布（全量历史）"
+            PREV_LABEL="首次发布"
           fi
 
-          # 全部非合并提交：hash<TAB>subject
-          git log --no-merges --pretty=tformat:'%h%x09%s' "${RANGE[@]}" > "$TMP/all.tsv" || true
-
-          # 识别来自三个上游仓库的合并：合并提交信息含 remote-m/xu/gr 或上游名
-          UPSTREAM_MERGES="$(git log --merges --pretty=tformat:'%H%x09%s' "${RANGE[@]}" \
-            | grep -Ei 'remote-(m|xu|gr)|Sesame-M|Sesame-GR|Xu/' || true)"
-          : > "$TMP/upstream.tsv"
-          while IFS=$'\t' read -r h s; do
-            [[ -z "${h:-}" ]] && continue
-            # 合并的第二父分支上的提交即上游带来的变更
-            git log --no-merges --pretty=tformat:'%h%x09%s' "$h^1..$h^2" >> "$TMP/upstream.tsv" || true
-          done <<< "$UPSTREAM_MERGES"
-          awk -F'\t' 'NF && !seen[$1]++' "$TMP/upstream.tsv" > "$TMP/upstream_uniq.tsv"
-          cut -f1 "$TMP/upstream_uniq.tsv" | sort -u > "$TMP/upstream_hashes.txt"
-
-          # 上游同步更新
-          if [[ -s "$TMP/upstream_uniq.tsv" ]]; then
-            sed 's/^\([^\t]*\)\t\(.*\)/- \2 (\1)/' "$TMP/upstream_uniq.tsv" > "$TMP/sec_upstream.md"
-          else
-            echo '- 本次发布未包含上游同步变更。' > "$TMP/sec_upstream.md"
-          fi
-
-          # 项目调整：排除上游带来的提交，列出提交与改动文件（超长时截断）
-          : > "$TMP/sec_project.md"
-          while IFS=$'\t' read -r h s; do
-            [[ -z "${h:-}" ]] && continue
-            grep -qx "$h" "$TMP/upstream_hashes.txt" 2>/dev/null && continue
-            echo "- $s ($h)" >> "$TMP/sec_project.md"
-            files="$(git -c core.quotepath=false show --pretty=format: --name-only "$h" | sed '/^$/d')"
-            total="$(printf '%s\n' "$files" | sed '/^$/d' | wc -l | tr -d ' ')"
-            printf '%s\n' "$files" | head -n 20 | sed '/^$/d;s/^/  - /' >> "$TMP/sec_project.md"
-            if [[ "${total:-0}" -gt 20 ]]; then
-              echo "  - …（共 $total 个文件）" >> "$TMP/sec_project.md"
+          # 按提交前缀归类，只保留文字描述，不输出任何文件路径
+          RE_NEW='^(feat|feature|add)(\([^)]*\))?[:：][[:space:]]*(.+)$'
+          RE_FIX='^(fix|bugfix|hotfix)(\([^)]*\))?[:：][[:space:]]*(.+)$'
+          RE_OPT='^(refactor|perf|opt|optimize|improve|style)(\([^)]*\))?[:：][[:space:]]*(.+)$'
+          RE_CHORE='^(chore|build|ci|docs|test|release|deps|revert)(\([^)]*\))?[:：][[:space:]]*(.+)$'
+          : > "$TMP/new.md"; : > "$TMP/opt.md"; : > "$TMP/fix.md"; : > "$TMP/chore.md"
+          while IFS= read -r subject; do
+            [[ -z "$subject" ]] && continue
+            text="$subject"
+            if [[ "$subject" =~ $RE_NEW ]]; then
+              cat_file="new"; text="${BASH_REMATCH[3]}"
+            elif [[ "$subject" =~ $RE_FIX ]]; then
+              cat_file="fix"; text="${BASH_REMATCH[3]}"
+            elif [[ "$subject" =~ $RE_OPT ]]; then
+              cat_file="opt"; text="${BASH_REMATCH[3]}"
+            else
+              cat_file="chore"
+              if [[ "$subject" =~ $RE_CHORE ]]; then
+                text="${BASH_REMATCH[3]}"
+              fi
             fi
-          done < "$TMP/all.tsv"
-          if [[ ! -s "$TMP/sec_project.md" ]]; then
-            echo '- 本次发布无项目代码改动。' > "$TMP/sec_project.md"
-          fi
+            echo "- $text" >> "$TMP/$cat_file.md"
+          done < <(git log --no-merges --pretty=tformat:'%s' "${RANGE[@]}" 2>/dev/null || true)
 
           # 安装包：文件名 + SHA-256
           : > "$TMP/sec_apk.md"
@@ -177,12 +179,19 @@ jobs:
           {
             echo "## 更新内容"
             echo
-            echo "### 上游同步更新"
-            cat "$TMP/sec_upstream.md"
-            echo
-            echo "### 项目调整"
-            cat "$TMP/sec_project.md"
-            echo
+            if [[ ! -s "$TMP/new.md" && ! -s "$TMP/opt.md" && ! -s "$TMP/fix.md" && ! -s "$TMP/chore.md" ]]; then
+              echo "本次发布无功能变更。"
+              echo
+            fi
+            for pair in "新增:new" "优化:opt" "修复:fix" "内部调整:chore"; do
+              label="${pair%%:*}"
+              file="${pair##*:}"
+              if [[ -s "$TMP/$file.md" ]]; then
+                echo "### $label"
+                cat "$TMP/$file.md"
+                echo
+              fi
+            done
             echo "### 安装包"
             cat "$TMP/sec_apk.md"
             echo
@@ -211,6 +220,18 @@ jobs:
           printf '  %s\n' "${FILES[@]##*/}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --title "芝麻粒-F $VERSION" --notes-file release-notes.md
+            # 移除不属于本次构建的旧附件（旧版本 / 旧图标包），只保留本次产物
+            while IFS= read -r name; do
+              [[ -z "$name" ]] && continue
+              keep=0
+              for f in "${FILES[@]}"; do
+                if [[ "$name" == "$(basename "$f")" ]]; then keep=1; break; fi
+              done
+              if [[ "$keep" -eq 0 ]]; then
+                echo "Remove stale asset: $name"
+                gh release delete-asset "$TAG" "$name" --yes
+              fi
+            done < <(gh release view "$TAG" --json assets -q '.assets[].name')
             gh release upload "$TAG" "${FILES[@]}" --clobber
           else
             gh release create "$TAG" "${FILES[@]}" \
