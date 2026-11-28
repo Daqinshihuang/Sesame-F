@@ -139,6 +139,8 @@ public class ApplicationHook extends XposedModule {
     public static final String ACTION_CONTROL = HOST_PACKAGE_NAME + ".sesame.control";
     /** 宿主 → App：control 的 status 回包，必须 setPackage 定向 */
     public static final String ACTION_STATUS_REPLY = MODULE_PACKAGE_NAME + ".status";
+    /** 宿主 → App：账号列表同步结果回包，必须 setPackage 定向 */
+    public static final String ACTION_ACCOUNT_SYNC_REPLY = MODULE_PACKAGE_NAME + ".accountsync";
 
     /**
      * control 通道接受的 op。{@code rpctest} 绝不入内：那是「任意 method + data 打进 RPC 层」，
@@ -1834,6 +1836,39 @@ public class ApplicationHook extends XposedModule {
             ctx.sendBroadcast(reply);
         } catch (Throwable th) {
             Log.err(TAG, "sesame sendBroadcast status err:", th);
+        }
+    }
+
+    /**
+     * 账号列表同步结果回包：界面点「刷新账号列表」后，宿主同步完成时定向回一条结果。
+     * <p>没有这条回包时，界面只能靠「列表内容有没有变」判断同步是否成功：
+     * 列表本来就没有新账号时内容不变，界面会一直等到超时，并误报「支付宝没在运行」。
+     */
+    public static void replyAccountSync(boolean success, int count, String message) {
+        Context ctx = context;
+        if (ctx == null) {
+            return;
+        }
+        try {
+            if (httpToken == null) {
+                resolveHttpToken();
+            }
+            String token = httpToken;
+            if (token == null || token.isEmpty()) {
+                Log.record("账号列表同步回包未发送#令牌不可用");
+                return;
+            }
+            Intent reply = new Intent(ACTION_ACCOUNT_SYNC_REPLY);
+            reply.setPackage(MODULE_PACKAGE_NAME);
+            reply.putExtra("token", token);
+            reply.putExtra("success", success);
+            reply.putExtra("count", count);
+            if (message != null) {
+                reply.putExtra("message", message);
+            }
+            ctx.sendBroadcast(reply);
+        } catch (Throwable th) {
+            Log.err(TAG, "sesame sendBroadcast accountsync err:", th);
         }
     }
 

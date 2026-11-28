@@ -1,5 +1,10 @@
 package io.github.aw1y2z.sesame.ui.miuix
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.aw1y2z.sesame.data.AccountSwitchConfig
 import io.github.aw1y2z.sesame.ui.HostBridge
+import io.github.aw1y2z.sesame.util.Log
 import io.github.aw1y2z.sesame.util.ToastUtil
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -62,33 +68,91 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
 
     /*
      * 刷新：宿主进程读支付宝账号需要走反射，耗时且只能在宿主进程里做，
-     * 这里发一条控制指令过去，再轮询配置文件等宿主写回。
+     * 这里发一条控制指令过去，再等宿主回一条同步结果。
      *
-     * 比较基准用「页面上显示的这份列表」，而不是再读一次磁盘：
-     * 宿主可能早就把新账号同步进磁盘了，只是页面没重新读，
-     * 拿磁盘当基准会误判成"没变化"而白等一轮。
+     * 结果以宿主的回包为准，不以「列表内容有没有变」为准：
+     * 列表本来就没有新账号时内容不变，等多久都不会变，
+     * 早期版本因此把「同步成功但无新增」误报成「刷新超时，请确认支付宝正在运行」。
+     * 回包里带成功与否、账号总数和失败原因，三种情况能分开提示。
      */
     LaunchedEffect(refreshing) {
         if (!refreshing) {
             return@LaunchedEffect
         }
-        val before = accounts.map { it.uid }
-        HostBridge.send(context, "syncAccounts", null, null, false)
-        var done = false
-        for (attempt in 0 until 20) {
-            delay(500)
-            val fresh = AccountSwitchConfig.readFresh().accountSwitchAccounts
-            val now = fresh.map { it.uid }
-            if (now != before) {
-                accounts = fresh.map { it.copy() }
-                done = true
-                break
+        var replied = false
+        var success = false
+        var count = 0
+        var replyMessage: String? = null
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context?, intent: Intent?) {
+                // 回包必须带本机已配对的令牌：对不上就是别人伪造的，忽略
+                val token = intent?.getStringExtra("token")
+                if (token == null || token != HostBridge.getToken(context)) {
+                    Log.i("account sync reply without valid token, ignored")
+                    return
+                }
+                replied = true
+                success = intent.getBooleanExtra("success", false)
+                count = intent.getIntExtra("count", 0)
+                replyMessage = intent.getStringExtra("message")
+            }
+        }
+        val filter = IntentFilter("io.github.aw1y2z.sesame.accountsync")
+        var registered = false
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                context.registerReceiver(receiver, filter)
+            }
+            registered = true
+        } catch (t: Throwable) {
+            Log.i("register account sync receiver failed: $t")
+        }
+        var sent = false
+        var pairRequested = false
+        try {
+            for (attempt in 0 until 30) {
+                delay(500)
+                if (!sent) {
+                    // 没配对时先配对，配上后再发控制指令：
+                    // 直接 send 在没令牌时只会触发配对，指令本身发不出去，界面必然等到超时
+                    if (HostBridge.isPaired(context)) {
+                        HostBridge.send(context, "syncAccounts", null, null, false)
+                        sent = true
+                    } else if (!pairRequested) {
+                        // 只发一次配对请求：宿主对配对有 60 秒频控，反复发没有意义
+                        HostBridge.ensurePaired(context)
+                        pairRequested = true
+                    }
+                    continue
+                }
+                // 列表有变化就先把界面更新上，回包可能稍晚才到
+                val fresh = AccountSwitchConfig.readFresh().accountSwitchAccounts
+                if (fresh.map { it.uid } != accounts.map { it.uid }) {
+                    accounts = fresh.map { it.copy() }
+                }
+                if (replied) {
+                    break
+                }
+            }
+        } finally {
+            if (registered) {
+                try {
+                    context.unregisterReceiver(receiver)
+                } catch (ignored: Throwable) {
+                }
             }
         }
         refreshing = false
         ToastUtil.show(
             context,
-            if (done) "账号列表已刷新" else "刷新超时，请确认支付宝正在运行"
+            when {
+                replied && success -> "账号列表已刷新，共 $count 个账号"
+                replied -> replyMessage ?: "同步失败，请查看模块日志"
+                !sent -> "未与支付宝配对，请重新打开支付宝后重试"
+                else -> "未收到支付宝响应，请确认支付宝正在运行"
+            }
         )
     }
 

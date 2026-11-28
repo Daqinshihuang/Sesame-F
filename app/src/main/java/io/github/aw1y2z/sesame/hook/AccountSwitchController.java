@@ -290,34 +290,62 @@ public final class AccountSwitchController {
             // 调度器还没起来（宿主刚启动）：另起一条线程跑，
             // 反射调用较重，绝不能在调用方（广播接收的主线程）上直接执行
             try {
-                new Thread(AccountSwitchController::syncAccountsFromHost, "sesame-account-sync").start();
+                new Thread(() -> syncAccountsFromHost(true), "sesame-account-sync").start();
             } catch (Throwable t) {
                 Log.printStackTrace(TAG + "#提交账号同步失败", t);
+                ApplicationHook.replyAccountSync(false, 0, "提交账号同步失败");
             }
             return;
         }
         try {
-            executor.execute(AccountSwitchController::syncAccountsFromHost);
+            executor.execute(() -> syncAccountsFromHost(true));
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#提交账号同步失败", t);
+            ApplicationHook.replyAccountSync(false, 0, "提交账号同步失败");
         }
     }
 
     /** 模块启动时把支付宝登录账号合并到公共配置，已有顺序不变，新账号追加 */
     public static void syncAccountsFromHost() {
+        syncAccountsFromHost(false);
+    }
+
+    /**
+     * 同步支付宝登录账号。
+     *
+     * @param notifyApp 是否给界面回一条结果。界面点「刷新账号列表」时为 true：
+     *                   回包是界面区分「同步成功但列表没变化」与「支付宝没响应」的唯一依据，
+     *                   只看列表内容变化会把「本来就没有新账号」误报成刷新超时。
+     */
+    public static void syncAccountsFromHost(boolean notifyApp) {
         lastAccountSync = System.currentTimeMillis();
         try {
             List<AccountSwitchConfig.Account> accounts =
                     AlipayAccountSwitchBridge.fetchAccountsForConfig();
             if (accounts.isEmpty()) {
                 Log.record("自动切号🔄️ 未读取到支付宝登录账号");
+                if (notifyApp) {
+                    ApplicationHook.replyAccountSync(false, 0, "未读取到支付宝登录账号");
+                }
                 return;
             }
-            AccountSwitchConfig.mergeHostAccounts(accounts);
-            Log.record("自动切号🔄️ 账号列表已同步，共 "
-                    + AccountSwitchConfig.getAccountSwitchAccounts().size() + " 个账号");
+            if (!AccountSwitchConfig.mergeHostAccounts(accounts)) {
+                Log.record("自动切号🔄️ 账号列表写回失败");
+                if (notifyApp) {
+                    ApplicationHook.replyAccountSync(false, 0, "账号列表写回失败");
+                }
+                return;
+            }
+            int total = AccountSwitchConfig.getAccountSwitchAccounts().size();
+            Log.record("自动切号🔄️ 账号列表已同步，共 " + total + " 个账号");
+            if (notifyApp) {
+                ApplicationHook.replyAccountSync(true, total, null);
+            }
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#同步登录账号失败", t);
+            if (notifyApp) {
+                ApplicationHook.replyAccountSync(false, 0, "同步失败，请查看模块日志");
+            }
         }
     }
 
