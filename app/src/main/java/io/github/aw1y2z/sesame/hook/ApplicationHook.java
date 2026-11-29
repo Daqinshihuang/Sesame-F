@@ -624,6 +624,17 @@ public class ApplicationHook extends XposedModule {
                                     if (AccountSwitchController.isRoundWaiting()) {
                                         Log.record("轮次等待中，暂不执行任务");
                                         execDelayedHandler(checkInterval > 0 ? checkInterval : FALLBACK_INTERVAL);
+                                        /*
+                                         * 这一轮不跑任务 ⇒ 没有任何模块任务起跑/收尾 ⇒
+                                         * trackTaskStart/trackTaskEnd 不会被触发 ⇒
+                                         * updateLastExecText() 也就不会被调用，
+                                         * 通知正文会一直停在 runInit 里写下的「启动中」。
+                                         * <p>这里显式写一次「等待执行 + 下次执行」。
+                                         * 下次执行时间用轮次到期时刻而不是排期里的执行间隔：
+                                         * 轮次等待中真正开始下一轮的时刻是 resumeAt。
+                                         */
+                                        NotificationUtil.updateIdleText(
+                                                AccountSwitchController.getRoundResumeAt());
                                         return;
                                     }
                                     Log.record("应用版本：" + alipayVersion.getVersionString());
@@ -1139,13 +1150,26 @@ public class ApplicationHook extends XposedModule {
             if (exec) {
                 AccountSwitchController.onRunResumed(resolveLoggedUid());
                 execHandler();
+                /*
+                 * 轮次等待中的兜底：这一轮不会跑任务，没人刷新通知正文，
+                 * 状态栏会停在 runInit 里写下的「启动中」。
+                 * MAIN_TASK 线程起跳后也会写一次（那里写得更准），
+                 * 这里只是防止线程没抢到执行槽时正文一直停在「启动中」。
+                 */
+                refreshRoundWaitingNotice();
             } else {
                 // 只重载、不执行：但仍要排上下一跳——destroyHandler 已把旧排期清掉，
                 // 不补一条的话任务链就断了，之后无论等多久都不会再跑
                 execDelayedHandler(Math.max(BaseModel.getCheckInterval().getValue(), FALLBACK_INTERVAL));
                 // 重载会重建通知（stop + start），而这一轮不跑任务、没人再刷新正文，
                 // 状态栏会停在没有文字的空通知上；这里补一次，写上下次执行时间
-                NotificationUtil.updateIdleText();
+                // 轮次等待中要用轮次到期时刻：那才是下一轮真正开跑的时刻，
+                // 用执行间隔排出来的时刻会偏早
+                if (AccountSwitchController.isRoundWaiting()) {
+                    NotificationUtil.updateIdleText(AccountSwitchController.getRoundResumeAt());
+                } else {
+                    NotificationUtil.updateIdleText();
+                }
                 Log.record("配置已重载#未触发执行，下一跳按间隔排队");
             }
             return true;
@@ -1289,6 +1313,24 @@ public class ApplicationHook extends XposedModule {
             Log.printStackTrace(e);
         }
         startMainTask();
+    }
+
+    /**
+     * 轮次等待期间刷新一次通知正文。
+     * <p>轮次等待中这一轮不跑任务，没人调用 trackTaskStart/trackTaskEnd，
+     * updateLastExecText 也就不会被触发，通知正文会停在「启动中」。
+     * 这里补写「等待执行 + 下次执行」，下次执行用轮次到期时刻（resumeAt）。
+     * <p>不在轮次等待中时什么都不做：正常路径由模块任务收尾写「上次执行」。
+     */
+    private static void refreshRoundWaitingNotice() {
+        try {
+            if (!AccountSwitchController.isRoundWaiting()) {
+                return;
+            }
+            NotificationUtil.updateIdleText(AccountSwitchController.getRoundResumeAt());
+        } catch (Exception e) {
+            Log.printStackTrace(e);
+        }
     }
 
     /** 起跳失败或取不到间隔时的兜底排期间隔（下限 1 分钟，避免自旋） */

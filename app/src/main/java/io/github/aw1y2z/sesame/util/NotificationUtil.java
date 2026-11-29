@@ -245,10 +245,23 @@ public class NotificationUtil {
      * <p>不写「上次执行」——这一轮并没有跑过，写现在的时刻会让人误以为刚执行完。
      */
     public static void updateIdleText() {
+        updateIdleText(0L);
+    }
+
+    /**
+     * 同 {@link #updateIdleText()}，但「下次执行」可以由调用方指定。
+     * <p>需要显式指定的情形：轮次等待中，任务链排的是「执行间隔」，
+     * 而下一轮真正开始的时刻是轮次间隔到期时刻，两者不是一回事，
+     * 不指定的话状态栏会显示一个偏早的「下次执行」。
+     *
+     * @param explicitNextExecTime 下次执行时刻；&gt;0 时用它，&le;0 时用排期里的时刻
+     */
+    public static void updateIdleText(long explicitNextExecTime) {
         try {
+            long shown = explicitNextExecTime > 0 ? explicitNextExecTime : nextExecTime;
             String text = "等待执行";
-            if (nextExecTime > 0) {
-                text += "  下次执行 " + TimeUtil.getTimeStr(nextExecTime);
+            if (shown > 0) {
+                text += "  下次执行 " + TimeUtil.getTimeStr(shown);
             }
             contentText = text;
             lastNoticeTime = System.currentTimeMillis();

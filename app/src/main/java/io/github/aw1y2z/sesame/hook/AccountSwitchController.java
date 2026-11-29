@@ -18,6 +18,7 @@ import io.github.aw1y2z.sesame.data.AccountSwitchConfig;
 import io.github.aw1y2z.sesame.data.task.ModelTask;
 import io.github.aw1y2z.sesame.model.normal.base.BaseModel;
 import io.github.aw1y2z.sesame.util.Log;
+import io.github.aw1y2z.sesame.util.NotificationUtil;
 import io.github.aw1y2z.sesame.util.StringUtil;
 import io.github.aw1y2z.sesame.util.TimeUtil;
 
@@ -222,6 +223,15 @@ public final class AccountSwitchController {
      */
     public static boolean isRoundWaiting() {
         return awaitingResume;
+    }
+
+    /**
+     * 轮次等待的到期时刻：下一轮真正开始的时刻。
+     * <p>轮次等待期间状态栏要显示的「下次执行」应该用它，而不是执行间隔排出来的时刻 ——
+     * 两者不是一回事：执行间隔是任务链自己的排期，轮次到期才是下一轮开跑的时间。
+     */
+    public static long getRoundResumeAt() {
+        return awaitingResume ? resumeAt : 0L;
     }
 
     /**
@@ -1012,6 +1022,12 @@ public final class AccountSwitchController {
                             + (holdUsable ? "常态保持账号 " : "本轮收尾账号 ")
                             + label(target) + "，等待约 "
                             + ((waitRemainMillis + 59_999L) / 60_000L) + " 分钟后开始下一轮");
+                    /*
+                     * 轮次等待期间不跑任务 ⇒ 没人刷新通知正文，状态栏会停在「启动中」或
+                     * 上一轮的「上次执行」。这里显式写「等待执行 + 下次执行」，
+                     * 下次执行用轮次到期时刻（resumeAt），不是执行间隔排出来的时刻。
+                     */
+                    NotificationUtil.updateIdleText(resumeAt);
                 } else {
                     // 轮次间隔算下来已经用完：不等待，直接进下一轮
                     persistRoundProgress();
