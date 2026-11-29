@@ -28,10 +28,12 @@ import io.github.aw1y2z.sesame.util.TimeUtil;
  *          + 当前账号运行时长达到「切号等待间隔」。
  * 轮次：一轮 = 所有可用账号各访问一次，收尾在常态保持账号上；走完后等轮次间隔再开始下一轮。
  * 切号顺序：按 config_common.json 中的账号列表顺序循环；
- *          列表走完（回到开头）时，如果配置了「常态保持账号」，先切到该账号执行一次，作为一轮结束；
- *          轮次等待从切入常态保持账号时开始计时，期间该账号继续按自己的执行间隔跑任务但不切号，
- *          等待时间到且本轮任务跑完后切到下一轮账号；重启后首次运行时视为等待时间已过，跑完直接切；
- *          未配置常态保持账号时，回到列表第一个账号等待轮次间隔。
+ *          本轮所有可用账号都访问过、且当前账号就是常态保持账号时，这一轮才算走完，
+ *          随即切回常态保持账号并**不启动任务**，等「切号轮次间隔」到了再开始下一轮；
+ *          轮次间隔的计时起点是「本轮走完的那一刻」，不是切入第一个账号时。
+ * 轮次状态：本轮已访问的账号、轮次收尾时刻、轮次等待到期时刻都落在 config_common.json 里，
+ *          支付宝进程重启后接着上一轮继续，不会因为重启把正在等的轮次间隔作废、
+ *          也不会让同一个账号连跑两轮任务。
  * 定时切号：config_common.json 中配置的「切换账号定时执行」到点后，立即终止当前账号任务，
  *          固定等待 20 秒后切换到常态保持账号并执行一轮（设置方式与定时执行相同：HH/HHmm/HHmmss，逗号分隔）。
  */
@@ -85,6 +87,13 @@ public final class AccountSwitchController {
     private static final long SCHEDULE_SWITCH_DELAY_MILLIS = 20_000L;
     /** 定时切号失败后的最大重试次数（每次间隔 FAILED_RETRY_MILLIS） */
     private static final int SCHEDULED_MAX_RETRY = 3;
+    /**
+     * 落盘的轮次状态最长保留多久：超过就当作过期，重新起算一轮。
+     * <p>一轮的最长跨度是「执行间隔 + 轮次间隔」，两项各自上限都是 24 小时，
+     * 这里给一天多的余量。定这个上限是为了挡住「支付宝关了两天后再打开」——
+     * 那种情况下把两天前的访问进度接回来，会让本轮跳过几个账号。
+     */
+    private static final long ROUND_STATE_MAX_AGE_MILLIS = 30 * 60 * 60_000L;
 
     private static final Object LOCK = new Object();
 
@@ -95,10 +104,22 @@ public final class AccountSwitchController {
     private static volatile long resumeAt;
     /** 轮次等待结束后要切入的账号；为空表示等待结束直接恢复当前账号 */
     private static volatile String pendingSwitchUid;
+    /**
+     * pendingSwitchUid 是否已解析。
+     * <p>进程重启恢复的轮次等待没有记录下一轮起点，需要到点时补算一次；
+     * 这个标志保证只补算一次，不会在每秒的 tick 里反复调反射读支付宝账号。
+     */
+    private static volatile boolean pendingSwitchResolved = true;
     private static volatile long runStartTime;
     private static volatile long tasksStartedAt;
     private static volatile long idleSince;
     private static volatile long nextAttemptAt;
+    /**
+     * 落盘里是否存在轮次状态。
+     * <p>tick 每秒跑一次，若每次都去写磁盘清状态，开关关闭时会变成每秒一次写盘。
+     * 用这个标志记住「落盘里确实有东西」，没有就不写。
+     */
+    private static volatile boolean roundStatePersisted = false;
     /**
      * 当前驻留账号的 uid：用于判断「是不是换账号了」。
      * <p>只有换账号才重置 {@link #residentSince}，重载配置不算换号。
@@ -158,6 +179,10 @@ public final class AccountSwitchController {
             host = newHost;
             if (processStartAt <= 0) {
                 processStartAt = System.currentTimeMillis();
+                // 进程刚起：把上一进程留下的轮次状态接回来。
+                // 不接回来的话，正在等的轮次间隔会被作废，模块按「刚启动」立刻再跑一轮任务，
+                // 轮次间隔一次都没生效过，同一个账号还会连跑两轮。
+                restoreRoundState();
             }
             if (scheduler == null) {
                 scheduler = Executors.newSingleThreadScheduledExecutor(new DaemonThreadFactory());
@@ -238,9 +263,139 @@ public final class AccountSwitchController {
         awaitingResume = false;
         resumeAt = 0;
         pendingSwitchUid = null;
+        pendingSwitchResolved = true;
         intervalWaitLogged = false;
         roundWaitLastLogAt = 0;
         Log.record("自动切号🔄️ 账号开始运行: " + label(uid));
+    }
+
+    /**
+     * 进程启动时恢复上一进程留下的轮次状态。
+     * <p>
+     * 轮次状态（本轮已访问的账号、轮次收尾时刻、轮次等待到期时刻）原先只存在内存里，
+     * 支付宝进程一重启（切号后重启、被系统回收、手动强停）就全丢了：
+     * 正在等的轮次间隔被作废，模块按「刚启动」立刻再跑一轮任务，
+     * 于是「切号轮次间隔」形同虚设、同一个账号还会连跑两轮。
+     * 现在这些状态落在公共配置文件里，这里把它们接回来。
+     */
+    private static void restoreRoundState() {
+        AccountSwitchConfig.Snapshot config;
+        try {
+            config = AccountSwitchConfig.readFresh();
+        } catch (Throwable t) {
+            return;
+        }
+        long persistedFinishedAt = config.getAccountSwitchRoundFinishedAt();
+        long persistedResumeAt = config.getAccountSwitchRoundResumeAt();
+        List<String> persistedVisited = config.getAccountSwitchRoundVisited();
+        boolean hasVisited = persistedVisited != null && !persistedVisited.isEmpty();
+        if (persistedResumeAt <= 0 && persistedFinishedAt <= 0 && !hasVisited) {
+            return;
+        }
+        // 落盘里确实有轮次状态
+        roundStatePersisted = true;
+        if (!config.isAccountSwitchEnabled()) {
+            // 开关关着时留着旧进度没意义：下次开启会从当前账号重新起算一轮
+            clearPersistedRoundState();
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long savedAt = config.getAccountSwitchRoundSavedAt();
+        if (savedAt > 0 && now - savedAt > ROUND_STATE_MAX_AGE_MILLIS) {
+            // 这份轮次状态放太久了（支付宝关了很久才再打开），不是当前这一轮的进度，丢掉重来
+            roundStatePersisted = true;
+            clearPersistedRoundState();
+            Log.record("自动切号🔄️ 上次轮次状态已过期，重新起算一轮");
+            return;
+        }
+        roundFinishedAt = persistedFinishedAt;
+        roundVisited.clear();
+        if (persistedVisited != null) {
+            for (String uid : persistedVisited) {
+                if (!StringUtil.isEmpty(uid)) {
+                    roundVisited.add(uid);
+                }
+            }
+        }
+        if (persistedResumeAt <= 0) {
+            // 上一进程是在一轮进行中退出的：只接回访问进度，等这一轮的任务跑完再切号
+            Log.record("自动切号🔄️ 恢复上一轮的访问进度，已访问 " + roundVisited.size() + " 个账号");
+            return;
+        }
+        if (now >= persistedResumeAt) {
+            // 等待期已经过去（支付宝关了很久才再打开）：不再等待，直接恢复正常轮转
+            Log.record("自动切号🔄️ 轮次等待期已过，恢复执行");
+            roundFinishedAt = 0L;
+            roundVisited.clear();
+            clearPersistedRoundState();
+            return;
+        }
+        // 还在等待期：常态保持账号停着不跑任务，等到期再开始下一轮
+        awaitingResume = true;
+        resumeAt = persistedResumeAt;
+        pendingSwitchUid = null;
+        pendingSwitchResolved = false;
+        roundWaitLastLogAt = now;
+        Log.record("自动切号🔄️ 恢复轮次等待状态，还需 "
+                + ((persistedResumeAt - now + 59_999L) / 60_000L) + " 分钟后开始下一轮");
+    }
+
+    /**
+     * 把当前轮次进度落盘：进程重启后能接着这一轮继续，而不是从头再来。
+     * <p>轮次等待期间（resumeAt &gt; 0）不在这里写，由进入等待的那段单独写。
+     */
+    private static void persistRoundProgress() {
+        try {
+            AccountSwitchConfig.setRoundState(roundFinishedAt, 0L, new ArrayList<>(roundVisited));
+            roundStatePersisted = true;
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + "#保存轮次进度失败", t);
+        }
+    }
+
+    /** 清除落盘的轮次状态：轮次已恢复、开关关闭或切号流程作废时调用 */
+    private static void clearPersistedRoundState() {
+        if (!roundStatePersisted) {
+            // 落盘里本来就是空的，别每秒都去写一次磁盘
+            return;
+        }
+        try {
+            AccountSwitchConfig.clearRoundState();
+            roundStatePersisted = false;
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + "#清除轮次状态失败", t);
+        }
+    }
+
+    /** 落盘「正在轮次等待」的状态：收尾时刻 + 等待到期时刻 */
+    private static void persistRoundWait(long finishedAt, long waitUntil) {
+        try {
+            AccountSwitchConfig.setRoundState(finishedAt, waitUntil, new ArrayList<>());
+            roundStatePersisted = true;
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + "#保存轮次等待状态失败", t);
+        }
+    }
+
+    /**
+     * 列表里第一个有登录记录的账号：下一轮的起点。
+     * <p>轮次等待结束时才调用（不在每秒的 tick 里调）：反射读支付宝账号列表比较重。
+     */
+    private static String resolveFirstAvailableUid() {
+        try {
+            AccountSwitchConfig.Snapshot config = AccountSwitchConfig.readFresh();
+            LinkedHashMap<String, AlipayAccountSwitchBridge.HostAccount> hostMap =
+                    new LinkedHashMap<>();
+            for (AlipayAccountSwitchBridge.HostAccount account : AlipayAccountSwitchBridge.accounts()) {
+                if (account != null) {
+                    hostMap.put(account.uid, account);
+                }
+            }
+            return firstAvailableUid(config.getAccountSwitchAccounts(), hostMap);
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + "#解析下一轮起点账号失败", t);
+            return null;
+        }
     }
 
     /** 一轮任务已下发，允许开始判断任务是否全部结束 */
@@ -364,12 +519,16 @@ public final class AccountSwitchController {
                     paused = false;
                     awaitingResume = false;
                     pendingSwitchUid = null;
+                    pendingSwitchResolved = true;
                     roundWaitLastLogAt = 0;
                     // 轮次状态一并复位：重新开启时从当前账号重新起算一轮
                     roundVisited.clear();
                     roundFinishedAt = 0L;
                     currentHost.resume();
                 }
+                // 落盘的轮次状态也要清：开关关着时留着旧进度没意义，
+                // 否则重新开启时会把上一次残留的进度当成这一轮的进度
+                clearPersistedRoundState();
                 return;
             }
             long now = System.currentTimeMillis();
@@ -400,6 +559,17 @@ public final class AccountSwitchController {
             }
             if (awaitingResume) {
                 if (now >= resumeAt) {
+                    /*
+                     * 进程重启恢复的轮次等待没有记录下一轮起点（那一项不落盘），
+                     * 到点时按当前配置补算一次。只算一次，不在每秒的 tick 里反复反射读支付宝。
+                     */
+                    if (!pendingSwitchResolved) {
+                        pendingSwitchResolved = true;
+                        String resolved = resolveFirstAvailableUid();
+                        if (!StringUtil.isEmpty(resolved)) {
+                            pendingSwitchUid = resolved;
+                        }
+                    }
                     String pendingUid = pendingSwitchUid;
                     if (!ModelTask.isAllTaskFinished()) {
                         /*
@@ -413,6 +583,8 @@ public final class AccountSwitchController {
                     pendingSwitchUid = null;
                     awaitingResume = false;
                     roundWaitLastLogAt = 0;
+                    // 轮次已经恢复执行，落盘状态不再需要
+                    clearPersistedRoundState();
                     if (!StringUtil.isEmpty(pendingUid) && !pendingUid.equals(currentHost.currentUid())) {
                         /*
                          * 锚点不在这里改：切换可能失败（账号无登录记录/被支付宝拒绝），
@@ -435,6 +607,13 @@ public final class AccountSwitchController {
                             paused = false;
                         }
                     }
+                    /*
+                     * 走「恢复当前账号」这条路时同样要清 roundFinishedAt：
+                     * 它是「本轮走完的时刻」，下一轮收尾时用它算轮次间隔。
+                     * 不清的话下一轮会拿上一轮的时刻去算，等待时长被算短甚至算成负数，
+                     * 表现为「轮次间隔从第二轮开始就不生效」。
+                     */
+                    roundFinishedAt = 0L;
                     paused = false;
                     onRunResumed(currentHost.currentUid());
                     currentHost.resume();
@@ -746,6 +925,8 @@ public final class AccountSwitchController {
             }
             // 当前账号这一轮的任务已跑完，计入本轮已访问
             roundVisited.add(currentUid);
+            // 落盘访问进度：进程重启后能接着这一轮继续，而不是从头再来
+            persistRoundProgress();
             // 先记驻留起点，再初始化：初始化里会回调 onRunResumed，
             // 顺序反了会被当成「外部换了账号」，把驻留计时清零
             onAccountSwitched(target.getUid());
@@ -768,11 +949,19 @@ public final class AccountSwitchController {
                 if (waitRemainMillis > 0) {
                     awaitingResume = true;
                     pendingSwitchUid = firstAvailableUid(effective, hostMap);
+                    pendingSwitchResolved = true;
                     roundWaitLastLogAt = System.currentTimeMillis();
                     resumeAt = System.currentTimeMillis() + waitRemainMillis;
+                    // 落盘「正在轮次等待」：进程重启后要把这个等待接回来。
+                    // 不落盘的话，支付宝一重启等待就被作废，模块立刻再跑一轮任务，
+                    // 轮次间隔一次都没生效过。
+                    persistRoundWait(roundFinishedAt, resumeAt);
                     Log.record("自动切号🔄️ 本轮所有账号已执行完，已切回常态保持账号 "
                             + label(target) + "，等待约 "
                             + ((waitRemainMillis + 59_999L) / 60_000L) + " 分钟后开始下一轮");
+                } else {
+                    // 轮次间隔算下来已经用完：不等待，直接进下一轮
+                    persistRoundProgress();
                 }
             }
         } catch (Throwable t) {
@@ -786,7 +975,12 @@ public final class AccountSwitchController {
                     // 切号失败：恢复当前账号运行，避免任务一直停着
                     awaitingResume = false;
                     pendingSwitchUid = null;
+                    pendingSwitchResolved = true;
                     paused = false;
+                    // 等待被作废了，落盘状态必须一起清，
+                    // 否则进程重启后会把一个已经不成立的轮次等待接回来
+                    roundFinishedAt = 0L;
+                    clearPersistedRoundState();
                     try {
                         host.resume();
                     } catch (Throwable t) {
@@ -862,6 +1056,8 @@ public final class AccountSwitchController {
                 // 新一轮开始：清空访问记录
                 roundVisited.clear();
                 roundFinishedAt = 0L;
+                // 新一轮从零开始，落盘里的旧轮次状态一并清掉
+                clearPersistedRoundState();
                 Log.record("自动切号🔄️ 已切换到账号: " + label(targetUid) + "，开始新一轮");
             } else {
                 Log.record("自动切号🔄️ 切换后加载账号失败");
@@ -893,6 +1089,8 @@ public final class AccountSwitchController {
                     awaitingResume = true;
                     resumeAt = System.currentTimeMillis() + retryDelay;
                     roundWaitLastLogAt = System.currentTimeMillis();
+                    // 重试等待也要落盘：进程重启后不能把这个待重试的切换丢掉
+                    persistRoundWait(roundFinishedAt, resumeAt);
                     if (StringUtil.isEmpty(pendingSwitchUid)) {
                         // 重试目标：账号列表里的第一个账号（登录记录在重试时再校验）
                         // 重试目标：账号列表里的第一个账号（登录记录在重试时再校验）
@@ -923,7 +1121,16 @@ public final class AccountSwitchController {
         paused = true;
         awaitingResume = false;
         pendingSwitchUid = null;
+        pendingSwitchResolved = true;
         roundWaitLastLogAt = 0;
+        /*
+         * 定时切号是抢占式的：它打断当前轮次、从常态账号重新走一轮。
+         * 轮次状态必须一起清掉，否则落盘里还留着被这一轮打断的访问进度，
+         * 进程重启后会把它接回来，下一轮的收尾就会被误判。
+         */
+        roundVisited.clear();
+        roundFinishedAt = 0L;
+        clearPersistedRoundState();
         if (currentHost != null) {
             try {
                 currentHost.pause();

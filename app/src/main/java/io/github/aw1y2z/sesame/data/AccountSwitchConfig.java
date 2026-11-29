@@ -24,6 +24,16 @@ import io.github.aw1y2z.sesame.util.StringUtil;
  * accountSwitchScheduleTimes        切换账号定时执行时间点，如 ["0800","2000"]
  * autoSlideCaptchaEnabled           自动处理滑动/拼图验证
  * unlockAccountLimitEnabled         解除登录账号数量限制
+ * accountSwitchRoundFinishedAt      本轮所有账号跑完的时刻(毫秒时间戳，0=本轮未走完)
+ * accountSwitchRoundResumeAt        轮次等待的到期时刻(毫秒时间戳，>0=正在等待轮次间隔)
+ * accountSwitchRoundSavedAt         轮次状态最后一次落盘的时刻(用于判断状态是否过期)
+ * accountSwitchRoundVisited         本轮已访问过的账号 uid 列表
+ *
+ * 最后四项是**轮次状态**。切号进度原先只存在注入进程的内存里，
+ * 支付宝进程一重启（切号后重启、被系统回收、手动强停）就全丢了：
+ * 轮次等待被作废、模块按「刚启动」立刻再跑一轮任务，
+ * 于是「切号轮次间隔」形同虚设、同一个账号还会连跑两轮。
+ * 把轮次状态落盘后，进程重启能接着上一轮继续。
  *
  * 任意一项保存时都会把全部配置一起写回，避免多个字段分别落盘互相覆盖。
  */
@@ -162,6 +172,33 @@ public final class AccountSwitchConfig {
     }
 
     /**
+     * 持久化轮次状态：本轮跑完的时刻、轮次等待的到期时刻、本轮已访问过的账号。
+     * <p>
+     * 这三项原本只存在注入进程的静态变量里，支付宝进程一重启就丢：
+     * 轮次等待被作废、模块按「刚启动」立刻再跑一轮任务，
+     * 轮次间隔形同虚设、同一个账号还会连跑两轮。落盘后进程重启能接着上一轮继续。
+     *
+     * @param roundFinishedAt 本轮所有账号跑完的时刻，0 表示本轮还没走完
+     * @param resumeAt        轮次等待的到期时刻，0 表示当前不在轮次等待中
+     * @param visited         本轮已访问过的账号 uid
+     */
+    public static synchronized boolean setRoundState(long roundFinishedAt, long resumeAt,
+                                                     List<String> visited) {
+        List<String> normalized = visited == null ? new ArrayList<>() : new ArrayList<>(visited);
+        return mutateAndWrite(Field.ROUND_STATE, s -> {
+            s.setAccountSwitchRoundFinishedAt(roundFinishedAt);
+            s.setAccountSwitchRoundResumeAt(resumeAt);
+            s.setAccountSwitchRoundVisited(normalized);
+            s.setAccountSwitchRoundSavedAt(System.currentTimeMillis());
+        });
+    }
+
+    /** 清除轮次状态：轮次恢复完成、开关关闭或切号流程作废时调用 */
+    public static synchronized boolean clearRoundState() {
+        return setRoundState(0L, 0L, new ArrayList<>());
+    }
+
+    /**
      * 改一个字段并落盘。
      * <p>写盘前**重新读一次磁盘**，只把本次真正改动的那个字段套到最新磁盘内容上：
      * 模块 App 进程与支付宝注入进程共用这一个文件，两边的 {@code synchronized}
@@ -218,6 +255,19 @@ public final class AccountSwitchConfig {
             @Override
             void applyTo(Snapshot target, Snapshot source) {
                 target.setAccountSwitchScheduleTimes(source.getAccountSwitchScheduleTimes());
+            }
+        },
+        /**
+         * 轮次状态必须整体写：三项分开写会在写盘之间被别的进程读到「半截状态」，
+         * 恢复出来的轮次进度自相矛盾。
+         */
+        ROUND_STATE {
+            @Override
+            void applyTo(Snapshot target, Snapshot source) {
+                target.setAccountSwitchRoundFinishedAt(source.getAccountSwitchRoundFinishedAt());
+                target.setAccountSwitchRoundResumeAt(source.getAccountSwitchRoundResumeAt());
+                target.setAccountSwitchRoundVisited(source.getAccountSwitchRoundVisited());
+                target.setAccountSwitchRoundSavedAt(source.getAccountSwitchRoundSavedAt());
             }
         },
         AUTO_SLIDE_CAPTCHA {
@@ -358,6 +408,23 @@ public final class AccountSwitchConfig {
             snapshot.setAccountSwitchScheduleTimes(scheduleTimes);
             snapshot.setAutoSlideCaptchaEnabled(json.optBoolean("autoSlideCaptchaEnabled", true));
             snapshot.setUnlockAccountLimitEnabled(json.optBoolean("unlockAccountLimitEnabled", true));
+            snapshot.setAccountSwitchRoundFinishedAt(json.optLong("accountSwitchRoundFinishedAt", 0L));
+            snapshot.setAccountSwitchRoundResumeAt(json.optLong("accountSwitchRoundResumeAt", 0L));
+            snapshot.setAccountSwitchRoundSavedAt(json.optLong("accountSwitchRoundSavedAt", 0L));
+            List<String> roundVisited = new ArrayList<>();
+            JSONArray visitedArray = json.optJSONArray("accountSwitchRoundVisited");
+            if (visitedArray != null) {
+                for (int i = 0; i < visitedArray.length(); i++) {
+                    Object item = visitedArray.opt(i);
+                    if (item != null) {
+                        String uid = String.valueOf(item);
+                        if (!StringUtil.isEmpty(uid)) {
+                            roundVisited.add(uid);
+                        }
+                    }
+                }
+            }
+            snapshot.setAccountSwitchRoundVisited(roundVisited);
             JSONArray array = json.optJSONArray("accountSwitchAccounts");
             List<Account> accounts = new ArrayList<>();
             if (array != null) {
@@ -409,6 +476,14 @@ public final class AccountSwitchConfig {
             json.put("accountSwitchScheduleTimes", scheduleArray);
             json.put("autoSlideCaptchaEnabled", snapshot.isAutoSlideCaptchaEnabled());
             json.put("unlockAccountLimitEnabled", snapshot.isUnlockAccountLimitEnabled());
+            json.put("accountSwitchRoundFinishedAt", snapshot.getAccountSwitchRoundFinishedAt());
+            json.put("accountSwitchRoundResumeAt", snapshot.getAccountSwitchRoundResumeAt());
+            json.put("accountSwitchRoundSavedAt", snapshot.getAccountSwitchRoundSavedAt());
+            JSONArray visitedArray = new JSONArray();
+            for (String uid : snapshot.getAccountSwitchRoundVisited()) {
+                visitedArray.put(uid);
+            }
+            json.put("accountSwitchRoundVisited", visitedArray);
             JSONArray array = new JSONArray();
             for (Account account : snapshot.getAccountSwitchAccounts()) {
                 JSONObject object = new JSONObject();
@@ -591,6 +666,14 @@ public final class AccountSwitchConfig {
         private boolean autoSlideCaptchaEnabled = true;
         /** 解除登录账号数量限制，默认开启 */
         private boolean unlockAccountLimitEnabled = true;
+        /** 本轮所有账号跑完的时刻（毫秒时间戳），0 表示本轮还没走完 */
+        private long accountSwitchRoundFinishedAt;
+        /** 轮次等待的到期时刻（毫秒时间戳），>0 表示正在等轮次间隔 */
+        private long accountSwitchRoundResumeAt;
+        /** 轮次状态最后一次落盘的时刻，用于判断这份状态是不是已经过期 */
+        private long accountSwitchRoundSavedAt;
+        /** 本轮已访问过的账号 uid */
+        private List<String> accountSwitchRoundVisited = new ArrayList<>();
 
         public boolean isAutoSlideCaptchaEnabled() {
             return autoSlideCaptchaEnabled;
@@ -659,6 +742,39 @@ public final class AccountSwitchConfig {
                     ? new ArrayList<>() : accountSwitchScheduleTimes;
         }
 
+        public long getAccountSwitchRoundFinishedAt() {
+            return accountSwitchRoundFinishedAt;
+        }
+
+        public void setAccountSwitchRoundFinishedAt(long accountSwitchRoundFinishedAt) {
+            this.accountSwitchRoundFinishedAt = Math.max(0L, accountSwitchRoundFinishedAt);
+        }
+
+        public long getAccountSwitchRoundResumeAt() {
+            return accountSwitchRoundResumeAt;
+        }
+
+        public void setAccountSwitchRoundResumeAt(long accountSwitchRoundResumeAt) {
+            this.accountSwitchRoundResumeAt = Math.max(0L, accountSwitchRoundResumeAt);
+        }
+
+        public long getAccountSwitchRoundSavedAt() {
+            return accountSwitchRoundSavedAt;
+        }
+
+        public void setAccountSwitchRoundSavedAt(long accountSwitchRoundSavedAt) {
+            this.accountSwitchRoundSavedAt = Math.max(0L, accountSwitchRoundSavedAt);
+        }
+
+        public List<String> getAccountSwitchRoundVisited() {
+            return accountSwitchRoundVisited;
+        }
+
+        public void setAccountSwitchRoundVisited(List<String> accountSwitchRoundVisited) {
+            this.accountSwitchRoundVisited =
+                    accountSwitchRoundVisited == null ? new ArrayList<>() : accountSwitchRoundVisited;
+        }
+
         public Snapshot copy() {
             Snapshot copy = new Snapshot();
             copy.accountSwitchEnabled = accountSwitchEnabled;
@@ -675,6 +791,10 @@ public final class AccountSwitchConfig {
             copy.accountSwitchAccounts = list;
             copy.autoSlideCaptchaEnabled = autoSlideCaptchaEnabled;
             copy.unlockAccountLimitEnabled = unlockAccountLimitEnabled;
+            copy.accountSwitchRoundFinishedAt = accountSwitchRoundFinishedAt;
+            copy.accountSwitchRoundResumeAt = accountSwitchRoundResumeAt;
+            copy.accountSwitchRoundSavedAt = accountSwitchRoundSavedAt;
+            copy.accountSwitchRoundVisited = new ArrayList<>(accountSwitchRoundVisited);
             return copy;
         }
     }
