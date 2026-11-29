@@ -26,10 +26,13 @@ import io.github.aw1y2z.sesame.util.TimeUtil;
  *
  * 触发条件：开关开启 + 当前账号任务全部结束（不含未来到点的定时子任务）
  *          + 当前账号运行时长达到「切号等待间隔」。
- * 轮次：一轮 = 所有可用账号各访问一次，收尾在常态保持账号上；走完后等轮次间隔再开始下一轮。
+ * 轮次：一轮 = 所有可用账号各访问一次，收尾在「轮次收尾账号」上；走完后等轮次间隔再开始下一轮。
+ *          轮次收尾账号 = 常态保持账号；没配常态保持账号（或它没有登录记录）时，
+ *          退回列表里第一个可用账号 —— 早先收尾只认常态保持账号，
+ *          导致没配常态账号时一轮永远走不完、轮次间隔永远不触发。
  * 切号顺序：按 config_common.json 中的账号列表顺序循环；
- *          本轮所有可用账号都访问过、且当前账号就是常态保持账号时，这一轮才算走完，
- *          随即切回常态保持账号并**不启动任务**，等「切号轮次间隔」到了再开始下一轮；
+ *          本轮所有可用账号都访问过、且当前账号或切号目标就是轮次收尾账号时，这一轮才算走完，
+ *          随即切回收尾账号并**不启动任务**，等「切号轮次间隔」到了再开始下一轮；
  *          轮次间隔的计时起点是「本轮走完的那一刻」，不是切入第一个账号时。
  * 轮次状态：本轮已访问的账号、轮次收尾时刻、轮次等待到期时刻都落在 config_common.json 里，
  *          支付宝进程重启后接着上一轮继续，不会因为重启把正在等的轮次间隔作废、
@@ -784,14 +787,29 @@ public final class AccountSwitchController {
              * 挪走会让访问顺序与用户配置不一致
              * （配置 [账号1, 账号3(常态), 账号5] 时会变成 账号1 → 账号5 → 账号3）。
              *
-             * 一轮 = 从常态保持账号起，依次访问其余账号，最后回到常态保持账号收尾；
-             * 收尾后常态账号停着等轮次间隔，间隔到了从它开始下一轮。
+             * 一轮 = 从轮次收尾账号起，依次访问其余账号，最后回到轮次收尾账号收尾；
+             * 收尾后该账号停着等轮次间隔，间隔到了从它开始下一轮。
              * 每个账号在一轮里只该执行一次任务。
              */
             List<AccountSwitchConfig.Account> effective = ordered;
             if (effective.size() < 2) {
                 nextAttemptAt = System.currentTimeMillis() + FAILED_RETRY_MILLIS;
                 return;
+            }
+            /*
+             * 轮次收尾账号：优先用常态保持账号；没配常态账号、或者它没有登录记录时，
+             * 退回列表里第一个可用账号。
+             * <p>早先收尾只认常态保持账号，导致**没配常态账号时一轮永远走不完**：
+             * 轮次间隔永远不触发，账号就一直循环切号、中间没有间隔。
+             */
+            AccountSwitchConfig.Account roundEndAccount = holdUsable ? holdAccount : null;
+            int roundEndIndex = holdUsable ? holdIndex : -1;
+            if (roundEndAccount == null) {
+                int firstIndex = indexOf(effective, firstAvailableUid(effective, hostMap));
+                if (firstIndex >= 0) {
+                    roundEndAccount = effective.get(firstIndex);
+                    roundEndIndex = firstIndex;
+                }
             }
             int currentIndex = indexOf(effective, currentUid);
             // 常态保持账号在生效顺序里的下标：轮次收尾与下一轮起点都以它为基准
@@ -865,17 +883,18 @@ public final class AccountSwitchController {
             Set<String> visitedNow = new HashSet<>(roundVisited);
             visitedNow.add(currentUid);
             /*
-             * 「已访问全部可用账号」意味着常态保持账号这一轮的任务也跑完了
+             * 「已访问全部可用账号」意味着轮次收尾账号这一轮的任务也跑完了
              * （它在集合里，说明它已经被切走过一次，任务早已结束），
              * 所以收尾时让它停着不跑任务不会漏掉任何任务。
              */
             boolean allVisited = visitedNow.containsAll(available);
-            boolean holdIsCurrent = holdAccount != null && holdAccount.getUid().equals(currentUid);
-            boolean holdIsTarget = holdAccount != null && holdAccount.getUid().equals(target.getUid());
-            boolean roundEnd = holdUsable
-                    && holdAccount != null
+            boolean endIsCurrent = roundEndAccount != null
+                    && roundEndAccount.getUid().equals(currentUid);
+            boolean endIsTarget = roundEndAccount != null
+                    && roundEndAccount.getUid().equals(target.getUid());
+            boolean roundEnd = roundEndAccount != null
                     && allVisited
-                    && (holdIsCurrent || holdIsTarget);
+                    && (endIsCurrent || endIsTarget);
 
             String loginId = resolveLoginId(target, hostMap);
             boolean sameAccount = target.getUid().equals(currentUid);
@@ -915,11 +934,10 @@ public final class AccountSwitchController {
                 if (roundFinishedAt <= 0) {
                     roundFinishedAt = System.currentTimeMillis();
                 }
-                // 切号目标改成常态保持账号
-                int holdTargetIndex = holdIndex;
-                if (holdTargetIndex >= 0 && holdTargetIndex != targetIndex) {
-                    target = effective.get(holdTargetIndex);
-                    targetIndex = holdTargetIndex;
+                // 切号目标改成轮次收尾账号（常态保持账号，或没配时列表里第一个可用账号）
+                if (roundEndIndex >= 0 && roundEndIndex != targetIndex) {
+                    target = effective.get(roundEndIndex);
+                    targetIndex = roundEndIndex;
                     loginId = resolveLoginId(target, hostMap);
                     sameAccount = target.getUid().equals(currentUid);
                 }
@@ -977,12 +995,12 @@ public final class AccountSwitchController {
                 if (waitRemainMillis > 0) {
                     awaitingResume = true;
                     /*
-                     * 下一轮从**常态保持账号**开始：一轮 = 常态账号 → 其余账号 → 回到常态账号收尾。
+                     * 下一轮从**轮次收尾账号**开始：一轮 = 收尾账号 → 其余账号 → 回到收尾账号收尾。
                      * <p>原先用「列表里第一个可用账号」，常态账号排在列表中间时
                      * （[账号1, 账号3, 账号4]，常态是账号3），
                      * 下一轮从账号1开始，账号1 一轮会被执行两次。
                      */
-                    pendingSwitchUid = holdAccount.getUid();
+                    pendingSwitchUid = roundEndAccount.getUid();
                     pendingSwitchResolved = true;
                     roundWaitLastLogAt = System.currentTimeMillis();
                     resumeAt = System.currentTimeMillis() + waitRemainMillis;
@@ -990,7 +1008,8 @@ public final class AccountSwitchController {
                     // 不落盘的话，支付宝一重启等待就被作废，模块立刻再跑一轮任务，
                     // 轮次间隔一次都没生效过。
                     persistRoundWait(roundFinishedAt, resumeAt);
-                    Log.record("自动切号🔄️ 本轮所有账号已执行完，已切回常态保持账号 "
+                    Log.record("自动切号🔄️ 本轮所有账号已执行完，已切回"
+                            + (holdUsable ? "常态保持账号 " : "本轮收尾账号 ")
                             + label(target) + "，等待约 "
                             + ((waitRemainMillis + 59_999L) / 60_000L) + " 分钟后开始下一轮");
                 } else {
