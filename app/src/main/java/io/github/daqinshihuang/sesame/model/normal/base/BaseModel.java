@@ -3,10 +3,17 @@ package io.github.daqinshihuang.sesame.model.normal.base;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
+
+import io.github.daqinshihuang.sesame.data.modelFieldExt.AccountSwitchBooleanModelField;
+import io.github.daqinshihuang.sesame.data.modelFieldExt.AccountSwitchFinalAccountModelField;
+import io.github.daqinshihuang.sesame.data.modelFieldExt.AccountSwitchIntervalModelField;
+import io.github.daqinshihuang.sesame.data.modelFieldExt.AccountSwitchListModelField;
+import io.github.daqinshihuang.sesame.data.modelFieldExt.AccountSwitchTimesModelField;
 
 import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectAndCountModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectModelField;
@@ -59,7 +66,26 @@ public class BaseModel extends Model {
     private static final IntegerModelField maxGameTaskSubmitPerDay = new IntegerModelField("maxGameTaskSubmitPerDay", "链接任务单个每日最大执行次数(0仅收集不执行)", 1, 0, 10);
     @Getter
     private static final SelectModelField miniGameTaskDisallowList = new SelectModelField("miniGameTaskDisallowList", "跳转任务 | 不允许执行列表(游戏、第三方)", new LinkedHashSet<>(), MiniGameTaskListMap::getOptions);
-    
+
+    // ===== GR 融合：自动验证 / 解除账号数限制 / 自动切号 =====
+    // 以下字段统一读写 config/config_common.json（全局配置，不区分登录账号）
+    @Getter
+    private static final AccountSwitchBooleanModelField autoSlideCaptchaEnabled = new AccountSwitchBooleanModelField("autoSlideCaptchaEnabled", "自动验证(滑动和拼图)", true, AccountSwitchBooleanModelField.KIND_SLIDE_CAPTCHA);
+    @Getter
+    private static final AccountSwitchBooleanModelField unlockAccountLimitEnabled = new AccountSwitchBooleanModelField("unlockAccountLimitEnabled", "解除登录账号数限制", true, AccountSwitchBooleanModelField.KIND_UNLOCK_ACCOUNT_LIMIT);
+    @Getter
+    private static final AccountSwitchBooleanModelField accountSwitchEnabled = new AccountSwitchBooleanModelField("accountSwitchEnabled", "自动切换登录账号", false, AccountSwitchBooleanModelField.KIND_AUTO_SWITCH);
+    @Getter
+    private static final AccountSwitchIntervalModelField accountSwitchIntervalMinutes = new AccountSwitchIntervalModelField("accountSwitchIntervalMinutes", "切号间隔(分钟,0任务完成立即切)", AccountSwitchIntervalModelField.KIND_SWITCH);
+    @Getter
+    private static final AccountSwitchIntervalModelField accountSwitchRoundIntervalMinutes = new AccountSwitchIntervalModelField("accountSwitchRoundIntervalMinutes", "切号轮次间隔(分钟,0不等待)", AccountSwitchIntervalModelField.KIND_ROUND);
+    @Getter
+    private static final AccountSwitchListModelField accountSwitchAccounts = new AccountSwitchListModelField("accountSwitchAccounts", "账号顺序配置列表", new ArrayList<>());
+    @Getter
+    private static final AccountSwitchFinalAccountModelField accountSwitchFinalAccountUid = new AccountSwitchFinalAccountModelField("accountSwitchFinalAccountUid", "常态保持账号(轮完切入)");
+    @Getter
+    private static final AccountSwitchTimesModelField accountSwitchScheduleTimes = new AccountSwitchTimesModelField("accountSwitchScheduleTimes", "切换账号定时执行(如0800,2000)", new ArrayList<>());
+
     @Override
     public String getName() {
         return "基础";
@@ -97,6 +123,15 @@ public class BaseModel extends Model {
         // 字段早已声明并被 AntForestV2 / OldRpcBridge 读取，但漏了注册，导致界面无法修改、恒为默认 60 分钟
         modelFields.addField(waitWhenException);
         modelFields.addField(backupConfigDays);
+        // GR 融合功能入口：自动验证 / 解除账号数限制 / 自动切号（全局配置）
+        modelFields.addField(autoSlideCaptchaEnabled);
+        modelFields.addField(unlockAccountLimitEnabled);
+        modelFields.addField(accountSwitchEnabled);
+        modelFields.addField(accountSwitchIntervalMinutes);
+        modelFields.addField(accountSwitchRoundIntervalMinutes);
+        modelFields.addField(accountSwitchAccounts);
+        modelFields.addField(accountSwitchFinalAccountUid);
+        modelFields.addField(accountSwitchScheduleTimes);
         modelFields.addField(rpcRequestList);
         modelFields.addField(rpcRequestTaskList);
         modelFields.addField(maxGameTaskSubmitPerDay);
