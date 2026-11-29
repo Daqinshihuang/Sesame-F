@@ -378,10 +378,10 @@ public final class AccountSwitchController {
     }
 
     /**
-     * 列表里第一个有登录记录的账号：下一轮的起点。
+     * 下一轮的起点账号：优先常态保持账号，没有可用登录记录时才退回列表里第一个可用账号。
      * <p>轮次等待结束时才调用（不在每秒的 tick 里调）：反射读支付宝账号列表比较重。
      */
-    private static String resolveFirstAvailableUid() {
+    private static String resolveNextRoundStartUid() {
         try {
             AccountSwitchConfig.Snapshot config = AccountSwitchConfig.readFresh();
             LinkedHashMap<String, AlipayAccountSwitchBridge.HostAccount> hostMap =
@@ -391,7 +391,15 @@ public final class AccountSwitchController {
                     hostMap.put(account.uid, account);
                 }
             }
-            return firstAvailableUid(config.getAccountSwitchAccounts(), hostMap);
+            List<AccountSwitchConfig.Account> ordered = config.getAccountSwitchAccounts();
+            int holdIndex = indexOf(ordered, config.getAccountSwitchFinalAccountUid());
+            if (holdIndex >= 0) {
+                AccountSwitchConfig.Account hold = ordered.get(holdIndex);
+                if (hold != null && !StringUtil.isEmpty(resolveLoginId(hold, hostMap))) {
+                    return hold.getUid();
+                }
+            }
+            return firstAvailableUid(ordered, hostMap);
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#解析下一轮起点账号失败", t);
             return null;
@@ -565,7 +573,7 @@ public final class AccountSwitchController {
                      */
                     if (!pendingSwitchResolved) {
                         pendingSwitchResolved = true;
-                        String resolved = resolveFirstAvailableUid();
+                        String resolved = resolveNextRoundStartUid();
                         if (!StringUtil.isEmpty(resolved)) {
                             pendingSwitchUid = resolved;
                         }
@@ -776,8 +784,9 @@ public final class AccountSwitchController {
              * 挪走会让访问顺序与用户配置不一致
              * （配置 [账号1, 账号3(常态), 账号5] 时会变成 账号1 → 账号5 → 账号3）。
              *
-             * 一轮 = 从列表第一个账号起，依次访问后面的账号，绕回起点即走完；
-             * 其中「当前账号就是常态保持账号、且所有账号都访问过了」的那一刻，这一轮收尾。
+             * 一轮 = 从常态保持账号起，依次访问其余账号，最后回到常态保持账号收尾；
+             * 收尾后常态账号停着等轮次间隔，间隔到了从它开始下一轮。
+             * 每个账号在一轮里只该执行一次任务。
              */
             List<AccountSwitchConfig.Account> effective = ordered;
             if (effective.size() < 2) {
@@ -817,13 +826,24 @@ public final class AccountSwitchController {
 
             /*
             /*
-             * 本轮是否走完：**当前账号就是常态保持账号**，且本轮已访问过所有可用账号。
+             * 本轮是否走完：常态保持账号在本轮的任务已经跑完，且本轮已访问过所有可用账号。
              *
-             * <p>注意判定的主体是「当前账号」而不是「切过去的那个目标」：
-             * 常态保持账号要等它自己这一轮的任务跑完，这一轮才算收尾。
-             * 早先按「目标是常态账号」判定，导致一轮走完时直接进入轮次等待、
-             * **根本没执行切号** —— 账号停在最后跑完的那个账号上，
-             * 表现就是「本轮结束了却没有切回常态保持账号」。
+             * <p>判定分两种落点，缺一不可：
+             * <ul>
+             *   <li><b>当前账号就是常态保持账号</b>：常态账号排在列表靠后时（[账号3, 账号4, 账号1]），
+             *       轮到它时它这一轮的任务刚跑完，这里收尾；</li>
+             *   <li><b>切号目标就是常态保持账号</b>：常态账号排在列表最前时（[账号1, 账号3, 账号4]），
+             *       轮到它之前本轮就已访问过所有账号，这里就该收尾。</li>
+             * </ul>
+             *
+             * <p>早先只认「当前账号」这一种，漏掉了第二种：列表最前是常态账号时，
+             * 轮转会绕回常态账号、让它**再跑一轮任务**，然后才轮到收尾 ——
+             * 常态账号一轮跑两次，同一批每日任务被重复执行。
+             *
+             * <p>两种落点都只判「轮次收尾」，切号本身照常执行：
+             * 切号目标改成常态保持账号、切过去、但**不启动任务**（startMain=false），
+             * 常态账号停着等轮次间隔。早先那种「判定成立就直接进入轮次等待、没执行切号」
+             * 的写法会让账号停在最后跑完的那个账号上，已改成先切再等。
              *
              * <p>用「已访问集合」而不是按下标推算：无论从哪个账号启动、
              * 中途账号是否失效，访问进度都不会算错。
@@ -844,10 +864,18 @@ public final class AccountSwitchController {
              */
             Set<String> visitedNow = new HashSet<>(roundVisited);
             visitedNow.add(currentUid);
+            /*
+             * 「已访问全部可用账号」意味着常态保持账号这一轮的任务也跑完了
+             * （它在集合里，说明它已经被切走过一次，任务早已结束），
+             * 所以收尾时让它停着不跑任务不会漏掉任何任务。
+             */
+            boolean allVisited = visitedNow.containsAll(available);
+            boolean holdIsCurrent = holdAccount != null && holdAccount.getUid().equals(currentUid);
+            boolean holdIsTarget = holdAccount != null && holdAccount.getUid().equals(target.getUid());
             boolean roundEnd = holdUsable
                     && holdAccount != null
-                    && holdAccount.getUid().equals(currentUid)
-                    && visitedNow.containsAll(available);
+                    && allVisited
+                    && (holdIsCurrent || holdIsTarget);
 
             String loginId = resolveLoginId(target, hostMap);
             boolean sameAccount = target.getUid().equals(currentUid);
@@ -948,7 +976,13 @@ public final class AccountSwitchController {
                         - System.currentTimeMillis();
                 if (waitRemainMillis > 0) {
                     awaitingResume = true;
-                    pendingSwitchUid = firstAvailableUid(effective, hostMap);
+                    /*
+                     * 下一轮从**常态保持账号**开始：一轮 = 常态账号 → 其余账号 → 回到常态账号收尾。
+                     * <p>原先用「列表里第一个可用账号」，常态账号排在列表中间时
+                     * （[账号1, 账号3, 账号4]，常态是账号3），
+                     * 下一轮从账号1开始，账号1 一轮会被执行两次。
+                     */
+                    pendingSwitchUid = holdAccount.getUid();
                     pendingSwitchResolved = true;
                     roundWaitLastLogAt = System.currentTimeMillis();
                     resumeAt = System.currentTimeMillis() + waitRemainMillis;
