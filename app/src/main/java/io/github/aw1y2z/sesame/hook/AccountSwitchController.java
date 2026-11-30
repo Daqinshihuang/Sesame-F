@@ -240,17 +240,28 @@ public final class AccountSwitchController {
      * 如果正好有一个定时切号时间点，那一刻就会终止当前任务并切到保持账号重跑一轮 ——
      * 也就是说这一轮里不会有别的动作了，状态栏该显示那个定时点，
      * 而不是更晚的「下次执行」时刻。
+     * <p>已经过去的时间点不参与：定时触发的判定要求时间点落在「上次检查之后」，
+     * 过去的时间点当天不会再触发，显示它等于骗人（比如 07:30 才新增 0720）。
+     * 所以下界取「区间起点」与「当前时刻」的较大者 ——
+     * 这样区间里有多个时间点时，选出的是还没过的最近那个。
      *
      * @param from 区间起点（不含），通常是本轮执行结束的时刻
      * @param to   区间终点（含），通常是执行间隔排出来的下次执行时刻
      * @return 命中的时间点；区间内没有时间点时返回 0
      */
     public static long findSchedulePointIn(long from, long to) {
+        long now = System.currentTimeMillis();
+        if (from < now) {
+            // 下界推到当前时刻：已过去的时间点不会再触发
+            from = now;
+        }
         if (to <= from) {
             return 0L;
         }
         try {
-            AccountSwitchConfig.Snapshot config = AccountSwitchConfig.read();
+            // 用 readFresh 绕过读缓存：公共配置是 App 进程写的，
+            // 宿主这边缓存里可能还是改之前的时间点
+            AccountSwitchConfig.Snapshot config = AccountSwitchConfig.readFresh();
             if (!config.isAccountSwitchEnabled()) {
                 return 0L;
             }
@@ -263,19 +274,39 @@ public final class AccountSwitchController {
                 if (StringUtil.isEmpty(time)) {
                     continue;
                 }
-                Calendar calendar = TimeUtil.getCalendarByTimeStr(System.currentTimeMillis(), time);
-                if (calendar == null) {
-                    continue;
-                }
-                long at = calendar.getTimeInMillis();
-                if (at > from && at <= to && (best == 0L || at < best)) {
-                    best = at;
-                }
+                // 今天与明天各算一次：区间可能跨零点（如 23:00 → 次日 08:55），
+                // 跨天时真正会到点的是明天那一次
+                long today = schedulePointMillis(time, false);
+                long tomorrow = schedulePointMillis(time, true);
+                long at = pickInRange(today, from, to, best);
+                best = pickInRange(tomorrow, from, to, best);
             }
             return best;
         } catch (Throwable t) {
             return 0L;
         }
+    }
+
+    /** 取某个时间点在今天（或明天）的时刻；{@code nextDay} 为真时取明天那一次 */
+    private static long schedulePointMillis(String time, boolean nextDay) {
+        try {
+            Calendar base = TimeUtil.getToday();
+            if (nextDay) {
+                base.add(Calendar.DATE, 1);
+            }
+            Calendar calendar = TimeUtil.getCalendarByTimeStr(base, time);
+            return calendar == null ? 0L : calendar.getTimeInMillis();
+        } catch (Throwable t) {
+            return 0L;
+        }
+    }
+
+    /** 时刻落在 {@code (from, to]} 内就取它，否则保持原值 */
+    private static long pickInRange(long at, long from, long to, long current) {
+        if (at <= 0 || at <= from || at > to) {
+            return current;
+        }
+        return current == 0L || at < current ? at : current;
     }
 
     /**
