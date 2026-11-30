@@ -1255,13 +1255,6 @@ public final class AccountSwitchController {
         scheduledRetryCount = 0;
         scheduledSwitchAt = System.currentTimeMillis() + SCHEDULE_SWITCH_DELAY_MILLIS;
         Log.record("自动切号🔄️ 定时切号时间到，已终止当前账号任务，20 秒后切换到保持账号");
-        /*
-         * 刷新状态栏：任务已被终止，不会再有模块任务跑完，
-         * updateLastExecText 也就不会被调用，通知会停在刚才显示的定时点时刻 ——
-         * 而那个时刻已经到点了。重新算一次，这会儿区间内已经没有定时点了，
-         * 显示的会是执行间隔排出来的下一次执行时刻。
-         */
-        NotificationUtil.updateIdleText();
     }
 
     /**
