@@ -1,10 +1,3 @@
-/*
- * ===== Sesame-F 能力融合 =====
- * 本文件移植自上游：Sesame-GR (Dragon813)
- * 原包名：见对应上游仓库（已隔离）
- * 现包名：io.github.daqinshihuang.sesame
- * 说明：保留上游版权与原有能力，仅统一包名、导入与兼容接口。
- */
 package io.github.daqinshihuang.sesame.util.idMap;
 
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -66,10 +59,12 @@ public class MiniGameTaskListMap {
         GAME_TASK_BLACKLIST.put("AntFarmDoFarmTaskList", new String[]{});
         //庄园装扮抽奖任务
         GAME_TASK_BLACKLIST.put("AntFarmDrawMachineTaskList", new String[]{});
+        //小鸡大厨任务
+        GAME_TASK_BLACKLIST.put("AntKitchenTaskList", new String[]{});
         //芭芭农场肥料任务
         GAME_TASK_BLACKLIST.put("AntOrchardTaskList", new String[]{});
-        //芭芭农场寻宝任务
-        GAME_TASK_BLACKLIST.put("AntOrchardDrawTaskList", new String[]{});
+        //芭芭农场抽抽乐任务
+        GAME_TASK_BLACKLIST.put("OrchardChouChouLeTaskList", new String[]{});
         //森林活力任务
         GAME_TASK_BLACKLIST.put("AntForestVitalityTaskList", new String[]{});
         //森林寻宝任务
@@ -242,14 +237,14 @@ public class MiniGameTaskListMap {
             case "AntFarmDrawMachineTaskList":
                 icon = AntFarmDrawMachineTaskListMap.get(taskTitle);
                 break;
-            case "AntFarmChickenChefTaskList":
-                icon = AntFarmChickenChefTaskListMap.get(taskTitle);
+            case "AntKitchenTaskList":
+                icon = AntKitchenTaskListMap.get(taskTitle);
                 break;
             case "AntOrchardTaskList":
                 icon = AntOrchardTaskListMap.get(taskTitle);
                 break;
-            case "AntOrchardDrawTaskList":
-                icon = AntOrchardDrawTaskListMap.get(taskTitle);
+            case "OrchardChouChouLeTaskList":
+                icon = OrchardChouChouLeTaskListMap.get(taskTitle);
                 break;
             case "AntForestVitalityTaskList":
                 icon = AntForestVitalityTaskListMap.get(taskTitle);

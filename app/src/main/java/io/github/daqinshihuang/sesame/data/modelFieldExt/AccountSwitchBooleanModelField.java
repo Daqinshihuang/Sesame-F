@@ -1,85 +1,52 @@
-/*
- * ===== Sesame-F 能力融合 =====
- * 本文件移植自上游：Sesame-GR (Dragon813)
- * 原包名：见对应上游仓库（已隔离）
- * 现包名：io.github.daqinshihuang.sesame
- * 说明：保留上游版权与原有能力，仅统一包名、导入与兼容接口。
- */
 package io.github.daqinshihuang.sesame.data.modelFieldExt;
 
-import android.content.Context;
-import android.view.View;
-import android.view.ViewGroup;
-import android.widget.LinearLayout;
-import android.widget.Switch;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig;
+import io.github.daqinshihuang.sesame.data.GlobalConfigField;
 
 /**
- * 全局开关（所有账号共用）。
- * 值统一读写 config/config_common.json，不跟随当前账号的 config_v2 保存。
+ * 自动切换登录账号开关（全局配置）。
+ * <p>值统一读写 config/config_common.json，不跟随当前账号的 config_v2 保存。
  */
-public class AccountSwitchBooleanModelField extends BooleanModelField {
+public class AccountSwitchBooleanModelField extends BooleanModelField implements GlobalConfigField {
 
-    /** 自动切换登录账号。 */
-    public static final int KIND_AUTO_SWITCH = 0;
-    /** 自动验证(滑动和拼图)。 */
-    public static final int KIND_SLIDE_CAPTCHA = 1;
-    /** 解除登录账号数限制。 */
-    public static final int KIND_UNLOCK_ACCOUNT_LIMIT = 2;
-
-    private final int kind;
-
-    public AccountSwitchBooleanModelField(String code, String name, Boolean value, int kind) {
+    public AccountSwitchBooleanModelField(String code, String name, Boolean value) {
         super(code, name, value);
-        this.kind = kind;
     }
 
     @Override
     public Boolean getValue() {
-        switch (kind) {
-            case KIND_SLIDE_CAPTCHA:
-                return AccountSwitchConfig.isAutoSlideCaptchaEnabled();
-            case KIND_UNLOCK_ACCOUNT_LIMIT:
-                return AccountSwitchConfig.isUnlockAccountLimitEnabled();
-            default:
-                return AccountSwitchConfig.isAccountSwitchEnabled();
-        }
+        return AccountSwitchConfig.isAccountSwitchEnabled();
     }
 
     @Override
+    @JsonIgnore
     public String getConfigValue() {
         return String.valueOf(getValue());
     }
 
     @Override
+    @JsonIgnore
     public void setConfigValue(String configValue) {
-        boolean enabled = Boolean.parseBoolean(configValue);
-        value = enabled;
-        switch (kind) {
-            case KIND_SLIDE_CAPTCHA:
-                AccountSwitchConfig.setAutoSlideCaptchaEnabled(enabled);
-                break;
-            case KIND_UNLOCK_ACCOUNT_LIMIT:
-                AccountSwitchConfig.setUnlockAccountLimitEnabled(enabled);
-                break;
-            default:
-                AccountSwitchConfig.setAccountSwitchEnabled(enabled);
-                break;
-        }
+        applyGlobalValue(configValue);
+    }
+
+    /**
+     * 只更新内存副本，不落盘：公共配置文件的写入只发生在 {@link #applyGlobalValue(Object)}，
+     * 避免字段构造时（模型初始化）就把默认值写进文件、覆盖用户设置。
+     */
+    @Override
+    public void setObjectValue(Object objectValue) {
+        super.setObjectValue(Boolean.TRUE.equals(objectValue)
+                || "true".equalsIgnoreCase(String.valueOf(objectValue)));
     }
 
     @Override
-    public View getView(Context context) {
-        Switch sw = new Switch(context);
-        sw.setText(getName());
-        sw.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        sw.setMinHeight(150);
-        sw.setMaxHeight(180);
-        sw.setPaddingRelative(40, 0, 40, 0);
-        sw.setChecked(Boolean.TRUE.equals(getValue()));
-        sw.setOnClickListener(v -> setConfigValue(String.valueOf(((Switch) v).isChecked())));
-        return sw;
+    public void applyGlobalValue(Object value) {
+        boolean enabled = Boolean.TRUE.equals(value)
+                || "true".equalsIgnoreCase(String.valueOf(value));
+        AccountSwitchConfig.setAccountSwitchEnabled(enabled);
+        super.setObjectValue(enabled);
     }
 }

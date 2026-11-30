@@ -1,10 +1,3 @@
-/*
- * ===== Sesame-F 能力融合 =====
- * 本文件移植自上游：Sesame-GR (Dragon813)
- * 原包名：见对应上游仓库（已隔离）
- * 现包名：io.github.daqinshihuang.sesame
- * 说明：保留上游版权与原有能力，仅统一包名、导入与兼容接口。
- */
 package io.github.daqinshihuang.sesame.hook;
 
 import java.util.ArrayList;
@@ -20,7 +13,7 @@ final class PuzzleOccludedContourMatcher {
             PuzzleSliderMatcherCore.PixelReader reader,long budgetMs,int sourceOverride) {
         long started=System.nanoTime(),deadline=started+budgetMs*1000000L;
         float sx=width/1264f,sy=height/2780f;
-        int source=sourceOverride>=0?sourceOverride:Math.round(166*sx),tw=Math.max(72,Math.round(180*sx)),th=Math.max(72,Math.round(180*sx));
+        int source=sourceOverride>=0?sourceOverride:Math.round(166*sx),tw=Math.max(72,Math.round(180*sx)),th=Math.max(72,Math.round(180*sy));
         int top=Math.round(sliderY-screenTop)+Math.round(-707*sy),bottom=Math.round(sliderY-screenTop)+Math.round(-287*sy);
         int left=Math.max(1,source-2),roiTop=Math.max(1,top-Math.round(34*sy));
         int w=Math.min(width-1,source+tw+Math.round(800*sx)+2)-left;

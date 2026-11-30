@@ -1,10 +1,3 @@
-/*
- * ===== Sesame-F 能力融合 =====
- * 本文件移植自上游：Sesame-GR (Dragon813)
- * 原包名：见对应上游仓库（已隔离）
- * 现包名：io.github.daqinshihuang.sesame
- * 说明：保留上游版权与原有能力，仅统一包名、导入与兼容接口。
- */
 package io.github.daqinshihuang.sesame.hook;
 
 import android.os.Bundle;
@@ -14,10 +7,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 
-import io.github.daqinshihuang.sesame.util.XHelpers;
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.StringUtil;
+import io.github.daqinshihuang.sesame.util.XHelpers;
 
 /**
  * 直接调用支付宝账号服务读取/切换登录账号。
@@ -29,13 +22,16 @@ import io.github.daqinshihuang.sesame.util.StringUtil;
 public final class AlipayAccountSwitchBridge {
 
     private static final String TAG = "AccountSwitchBridge";
+
     private static final String SERVICE_PREFIX =
             "com.alipay.mobile.framework.service.ext.security.";
+
     private static final int STATUS_SUCCESS = 1000;
-    /** 目标账号登录凭证失效，支付宝要求重新输入账号密码。 */
+
+    /** 目标账号登录凭证失效，支付宝要求重新输入账号密码 */
     private static final int STATUS_NEED_RELOGIN = 1014;
 
-    /** 上一次切号是否被支付宝要求重新输入账号密码（ResultStatus=1014）。 */
+    /** 上一次切号是否被支付宝要求重新输入账号密码（ResultStatus=1014） */
     private static volatile boolean manualLoginRequired;
 
     public static boolean isManualLoginRequired() {
@@ -45,7 +41,7 @@ public final class AlipayAccountSwitchBridge {
     private AlipayAccountSwitchBridge() {
     }
 
-    /** 供全局配置反射调用；模块 App 进程调用会失败并返回空列表。 */
+    /** 供全局配置反射调用；模块 App 进程调用会失败并返回空列表 */
     public static List<AccountSwitchConfig.Account> fetchAccountsForConfig() {
         List<AccountSwitchConfig.Account> result = new ArrayList<>();
         try {
@@ -59,7 +55,7 @@ public final class AlipayAccountSwitchBridge {
         return result;
     }
 
-    /** 当前登录账号 uid，读取失败返回 null。 */
+    /** 当前登录账号 uid，读取失败返回 null */
     public static String currentUid() {
         try {
             Object userInfo = XHelpers.callMethod(service("AuthService"), "getUserInfo");
@@ -75,7 +71,7 @@ public final class AlipayAccountSwitchBridge {
         return ApplicationHook.getUserId();
     }
 
-    /** 支付宝本地保存的全部登录账号。 */
+    /** 支付宝本地保存的全部登录账号 */
     public static List<HostAccount> accounts() throws Throwable {
         LinkedHashMap<String, HostAccount> result = new LinkedHashMap<>();
         Object accountService = service("AccountService");
@@ -178,7 +174,7 @@ public final class AlipayAccountSwitchBridge {
         return true;
     }
 
-    /** 读取返回对象里的结果状态码，取不到返回 null。 */
+    /** 读取返回对象里的结果状态码，取不到返回 null */
     private static Integer readStatus(Object result) {
         try {
             Object status = XHelpers.callMethod(result, "getResultStatus");
@@ -199,7 +195,7 @@ public final class AlipayAccountSwitchBridge {
         return null;
     }
 
-    /** 把切号接口返回值整理成一行日志，未知结构时至少打印类名。 */
+    /** 把切号接口返回值整理成一行日志，未知结构时至少打印类名 */
     private static String describeResult(Object result) {
         if (result == null) {
             return "null";
@@ -262,12 +258,7 @@ public final class AlipayAccountSwitchBridge {
     }
 
     private static Object service(String name) throws Throwable {
-        Object context = ApplicationHook.getMicroApplicationContext();
-        if (context == null) {
-            throw new IllegalStateException("micro application context is null");
-        }
-        Object service = XHelpers.callMethod(
-                context, "findServiceByInterface", SERVICE_PREFIX + name);
+        Object service = ApplicationHook.getServiceObject(SERVICE_PREFIX + name);
         if (service == null) {
             throw new IllegalStateException("service not found: " + name);
         }
@@ -305,8 +296,7 @@ public final class AlipayAccountSwitchBridge {
         if (loginId.length() <= 8) {
             return loginId.substring(0, 2) + "****" + loginId.substring(loginId.length() - 2);
         }
-        return loginId.substring(0, 3) + "****"
-                + loginId.substring(loginId.length() - 4);
+        return loginId.substring(0, 3) + "****" + loginId.substring(loginId.length() - 4);
     }
 
     private static boolean isValidUid(String uid) {
@@ -326,7 +316,9 @@ public final class AlipayAccountSwitchBridge {
         return true;
     }
 
+    /** 支付宝侧账号：uid 为账号唯一标识，loginId 为登录名（切号与展示都要用） */
     public static final class HostAccount {
+
         public final String uid;
         public final String loginId;
         public final String label;

@@ -1,10 +1,3 @@
-/*
- * ===== Sesame-F 能力融合 =====
- * 本文件移植自上游：Sesame-GR (Dragon813)
- * 原包名：见对应上游仓库（已隔离）
- * 现包名：io.github.daqinshihuang.sesame
- * 说明：保留上游版权与原有能力，仅统一包名、导入与兼容接口。
- */
 package io.github.daqinshihuang.sesame.hook;
 
 import android.app.Activity;
@@ -77,8 +70,7 @@ public final class PuzzleCaptchaSolver {
 
     private static final float REFERENCE_WIDTH = 1264f;
     private static final float START_X = 236f;
-    /** 按钮中心相对截图高度的比例（实测 711/1039≈0.684），参考高度 2780 与实际布局不符，改用高度比例。 */
-    private static final float VERTICAL_RATIO = 0.684f;
+    private static final float START_Y = 1787f;
     // 同一验证码在不同设备有不同的水平留白：固定坐标只作宽松候选提示，真正的按钮靠颜色连通块识别
     private static final float START_TOLERANCE = 130f;
     private static final float VERTICAL_TOLERANCE = 700f;
@@ -92,6 +84,12 @@ public final class PuzzleCaptchaSolver {
     private static final Map<View, Integer> CAPTURES = new WeakHashMap<>();
     /** 同一窗口的 no-track 截图存档节流，避免被动扫描 30 秒里把普通页面反复写进 puzzle.zip。 */
     private static final Map<View, Long> NO_TRACK_SAVED = new WeakHashMap<>();
+    /**
+     * 同一窗口的 no-slider 截图存档节流。
+     * <p>识别不到滑块的截图一律存盘，一 PNG 压缩要 1~2 秒，而分析与存盘共用同一个工作线程，
+     * 主动扫描 60 秒窗口期里能存满 60 张，把识别彻底堵死。
+     */
+    private static final Map<View, Long> NO_SLIDER_SAVED = new WeakHashMap<>();
     private static final Map<View, String> LAST_DIAG = new WeakHashMap<>();
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "SesamePuzzleSolver");
@@ -171,7 +169,14 @@ public final class PuzzleCaptchaSolver {
             PuzzleCaptchaSolver.maxPolls = window;
             polls = 0;
             noWebPolls = 0;
-            fallback = onFallback;
+            /*
+             * 兜底只在新的一轮真的带了兜底时才替换。
+             * 否则：H5 风险页调 arm(source)（不带兜底）会把被动扫描挂上的页面级兜底
+             * （Captcha1/2Handler 滑动到底）覆盖成 null，页面级兜底就此永久丢失。
+             */
+            if (onFallback != null) {
+                fallback = onFallback;
+            }
             fallbackFired = false;
             sawPuzzle = false;
             if (polling) {
@@ -223,7 +228,10 @@ public final class PuzzleCaptchaSolver {
             maxPolls = PASSIVE_POLLS;
             polls = 0;
             noWebPolls = 0;
-            fallback = onFallback;
+            // 同 arm()：不带兜底时保留已有的兜底，不把它清成 null
+            if (onFallback != null) {
+                fallback = onFallback;
+            }
             fallbackFired = false;
             sawPuzzle = false;
             Log.i(TAG, "被动扫描开始(" + source + ")，最长 " + PASSIVE_POLLS + " 秒");
@@ -514,9 +522,11 @@ public final class PuzzleCaptchaSolver {
         if (slider == null) {
             diag(root, "未识别到拼图滑块按钮（图片可能还在加载，或布局与参考设备不同）");
             // 没识别到滑块的图（图片还没加载、窗口是别的页面…）先都存着，方便看过程；验证结束后
-            // cleanupNoSlider() 统一删掉，只留包含验证码（识别到滑块）的截图
+            // cleanupNoSlider() 统一删掉，只留包含验证码（识别到滑块）的截图。
+            // 存盘要节流：一张全屏 PNG 压缩 1~2 秒，而分析与存盘共用同一个工作线程，
+            // 不节流的话主动扫描 60 秒窗口能把线程全占在写盘上，真正需要识别时反而排队。
             if (!quiet) {
-                saveSample(bitmap, "no-slider");
+                saveNoSliderThrottled(root, bitmap);
             }
             bitmap.recycle();
             MAIN.post(release);
@@ -539,12 +549,8 @@ public final class PuzzleCaptchaSolver {
         float startY = location[1] + slider.centerY;
         float trackEndX = location[0] + slider.trackEndX;
         int sourceLeft = Math.round(slider.centerX - slider.buttonWidth / 2f);
-        PuzzleSliderMatcher.Result algorithm = PuzzleSliderMatcher.estimate(
+        PuzzleSliderMatcher.Result match = PuzzleSliderMatcher.estimate(
                 bitmap, startY, location[1], MATCH_BUDGET_MS, sourceLeft);
-        // 第三种：算法；再叠加第一条（历史成功位置）与第二条（同图完整图差异），差异优先。
-        PuzzleHistory.Choice choice = PuzzleHistory.choose(
-                bitmap, sourceLeft, startY, location[1], algorithm);
-        PuzzleSliderMatcher.Result match = choice.result;
         if (!match.success) {
             diag(root, "缺口位移识别失败（不拖动）：" + match.error);
             saveSample(bitmap, "match-failed");
@@ -554,12 +560,9 @@ public final class PuzzleCaptchaSolver {
         }
         // 先把拖动排到主线程，再做整屏截图存档：PNG 压缩一张 1080x2400 的图要 1~2 秒，
         // 放在拖动前会把验证页等没（实测 08:39 那次就是存档期间页面已被关掉）。
-        MAIN.post(() -> swipe(target, web, slider, match, startX, startY, trackEndX,
-                choice.pending, release));
+        MAIN.post(() -> swipe(target, web, slider, match, startX, startY, trackEndX, "异步保存", release));
         try {
             String sampleName = saveSample(bitmap, "matched-d" + match.displacement);
-            // 成功时要把“补齐缺口的完整图”落盘，PNG 压缩同样放到拖动之后的工作线程做。
-            PuzzleHistory.prepare(bitmap, choice.pending);
             Log.i(TAG, "拖动前截图已保存: " + sampleName + "（位移=" + match.displacement
                     + " 方法=" + match.method + " 匹配耗时=" + match.elapsedMs + "ms）");
         } finally {
@@ -569,8 +572,7 @@ public final class PuzzleCaptchaSolver {
 
     /** 主线程：窗口仍然有效才拖动，并只拖一次。 */
     private static void swipe(Target target, View web, Slider slider, PuzzleSliderMatcher.Result match,
-                              float startX, float startY, float trackEndX,
-                              PuzzleHistory.Pending pending, Runnable release) {
+                              float startX, float startY, float trackEndX, String sampleName, Runnable release) {
         View root = target.root;
         if (!handling || fallbackFired || !web.isShown() || !web.isAttachedToWindow()
                 || attemptsOf(web) >= maxAttempts()) {
@@ -593,7 +595,7 @@ public final class PuzzleCaptchaSolver {
         Log.i(TAG, String.format(java.util.Locale.ROOT,
                 "第%d/" + maxAttempts() + "次识别成功，开始拖动：缺口位移=%dpx 触摸距离=%.0fpx 终点=%.0f 时长=%dms 轨道截断=%s 方法=%s 分数=%.3f 耗时=%dms 滑块=%s 截图=%s",
                 attempt, match.displacement, mapping.touchDistance, mapping.endX, duration, mapping.clamped,
-                match.method, match.bestScore, match.elapsedMs, slider.describe(), "异步保存"));
+                match.method, match.bestScore, match.elapsedMs, slider.describe(), sampleName));
         sawPuzzle = true;
         PuzzleSwipe.start(web, startX, startY, mapping.endX, startY, duration, 4f,
                 (sent, reason) -> {
@@ -615,10 +617,16 @@ public final class PuzzleCaptchaSolver {
                     // 验证成功会先显示“验证通过”几秒、窗口随后才关闭，固定 1.5 秒只判一次会把成功误判成失败，
                     // 进而多拖几次并记一条错误的失败。这里改成轮询等窗口真正关闭（最长 6 秒）。
                     awaitWindowClosed(web, downRejected ? 800L : 6000L, () -> {
+                        if (downRejected) {
+                            // 按下就被拒绝，这次拖动根本没生效：窗口关闭与本次尝试无关，
+                            // 不能记成"验证成功"，否则会清零尝试次数并误报成功。
+                            Log.i("按下未生效期间验证窗口关闭，视为本次未通过，稍后重试");
+                            retry(root);
+                            return;
+                        }
                         handling = false;
                         ATTEMPTS.remove(web); // 验证成功：尝试次数归零
                         Log.record("拼图验证✅成功（拖动后验证窗口已关闭）");
-                        commitHistory(pending); // 记录成功位移，并保存补齐缺口的完整图
                         cleanupNoSlider(); // 验证结束：只留包含验证码的截图
                     }, () -> {
                         if (downRejected) {
@@ -672,18 +680,6 @@ public final class PuzzleCaptchaSolver {
      */
     private static void saveAfterShot(Target target, View web, int displacement, int attempt) {
         saveShot(target, web, "matched-after-d" + displacement + "-a" + attempt);
-    }
-
-    /** 验证成功后在工作线程记录位移/保存完整图，避免主线程做文件与压缩。 */
-    private static void commitHistory(PuzzleHistory.Pending pending) {
-        if (pending == null) {
-            return;
-        }
-        try {
-            WORKER.execute(() -> PuzzleHistory.commit(pending));
-        } catch (Throwable t) {
-            Log.printStackTrace(TAG, t);
-        }
     }
 
     /** 截图并按名字存进 puzzle.zip（matched 前缀的会保留）。 */
@@ -746,6 +742,10 @@ public final class PuzzleCaptchaSolver {
 
     /** 同一窗口 10 秒内只存一张 no-track，避免普通页面被误判后反复写盘。 */
     private static void saveNoTrackThrottled(View root, Bitmap bitmap) {
+        // 被动扫描（quiet）不写盘：被动期只是"盯着看"，写满 puzzle.zip 也没有诊断价值
+        if (quiet) {
+            return;
+        }
         long now = SystemClock.uptimeMillis();
         Long last = NO_TRACK_SAVED.get(root);
         if (last != null && now - last < 10_000L) {
@@ -753,6 +753,17 @@ public final class PuzzleCaptchaSolver {
         }
         NO_TRACK_SAVED.put(root, now);
         saveSample(bitmap, "no-track");
+    }
+
+    /** 同一窗口 10 秒内只存一张 no-slider，避免存盘把工作线程占死。 */
+    private static void saveNoSliderThrottled(View root, Bitmap bitmap) {
+        long now = SystemClock.uptimeMillis();
+        Long last = NO_SLIDER_SAVED.get(root);
+        if (last != null && now - last < 10_000L) {
+            return;
+        }
+        NO_SLIDER_SAVED.put(root, now);
+        saveSample(bitmap, "no-slider");
     }
 
     /**
@@ -774,7 +785,7 @@ public final class PuzzleCaptchaSolver {
                 try {
                     int deleted = PuzzleSampleArchive.deleteNonMatched();
                     if (deleted > 0) {
-                        Log.i(TAG, "已清理 " + deleted + " 张没有拖动过的截图，puzzle.zip 保留 matched 和成功完整图");
+                        Log.i(TAG, "已清理 " + deleted + " 张没有拖动过的截图，puzzle.zip 只保留 matched");
                     }
                 } catch (Throwable t) {
                     Log.printStackTrace(TAG, t);
@@ -819,12 +830,11 @@ public final class PuzzleCaptchaSolver {
             return null;
         }
         try {
-            float expectedY = bitmap.getHeight() * VERTICAL_RATIO;
-            int scanTop = Math.max(0, Math.round(expectedY - VERTICAL_TOLERANCE * scale));
-            int scanBottom = Math.min(bitmap.getHeight(), Math.round(expectedY + VERTICAL_TOLERANCE * scale));
+            int scanTop = Math.max(0, Math.round((START_Y - VERTICAL_TOLERANCE) * scale));
+            int scanBottom = Math.min(bitmap.getHeight(), Math.round((START_Y + VERTICAL_TOLERANCE) * scale));
             int scanLeft = Math.max(0, Math.round((START_X - 180f) * scale));
             int scanRight = Math.min(bitmap.getWidth(), Math.round((START_X + 220f) * scale));
-            int[] c = findButtonComponent(bitmap, scanLeft, scanTop, scanRight, scanBottom, scale, expectedY);
+            int[] c = findButtonComponent(bitmap, scanLeft, scanTop, scanRight, scanBottom, scale);
             if (c == null) {
                 return null;
             }
@@ -840,8 +850,7 @@ public final class PuzzleCaptchaSolver {
      * 取一个连通的彩色块（蓝/红按钮）而不是所有蓝/红像素的包围盒：错误页常带另一块彩色插图，
      * 合并会让坐标漂移。返回 {left, top, right, bottom}，找不到返回 null。
      */
-    private static int[] findButtonComponent(Bitmap bitmap, int left, int top, int right, int bottom,
-                                             float scale, float expectedY) {
+    private static int[] findButtonComponent(Bitmap bitmap, int left, int top, int right, int bottom, float scale) {
         int width = right - left;
         int height = bottom - top;
         if (width <= 0 || height <= 0) {
@@ -855,6 +864,7 @@ public final class PuzzleCaptchaSolver {
         int maxHeight = Math.max(minHeight, Math.round(180f * scale));
         int minPixels = Math.max(400, Math.round(1800f * scale * scale));
         float expectedX = START_X * scale;
+        float expectedY = START_Y * scale;
         int[] best = null;
         float bestDistance = Float.MAX_VALUE;
         for (int index = 0; index < visited.length; index++) {

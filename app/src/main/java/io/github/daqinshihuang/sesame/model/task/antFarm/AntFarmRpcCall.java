@@ -18,7 +18,6 @@ import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
 
 public class AntFarmRpcCall {
     public static final String VERSION = "1.8.2302070202.46";
-    public static final String AI_KITCHEN_TASK_SCENE = "AI_KITCHEN";
 
     public static String enterFarm(String userId) {
         String args = "[{\"queryLastRecordNum\":true,\"recall\":false,\"requestType\":\"NORMAL\"," + "\"sceneCode" + "\":\"ANTFARM\",\"source\":\"H5\",\"userId\":\"" + userId + "\"}]";
@@ -156,6 +155,15 @@ public class AntFarmRpcCall {
     public static String doFarmTask(String bizKey, String taskSceneCode) {
         // 另一种实现方案 payload 只剩一份实现，见 TaskAlternative.request（version 沿用本模块的 VERSION）
         return TaskAlternative.request(bizKey, taskSceneCode, VERSION);
+    }
+
+    /**
+     * 家庭任务专用：单次尝试（tryCount=1），避免 RPC 桥超时后长时间阻塞整个家庭任务循环。
+     * <p>家庭任务循环里对每个任务自己控制重试与间隔，不走默认的 3 次重试。
+     */
+    public static String doFamilyFarmTask(String bizKey) {
+        String args1 = "[{\"bizKey\":\"" + bizKey + "\",\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"taskSceneCode\":\"ANTFARM_FAMILY_TASK\",\"version\":\"" + VERSION + "\"}]";
+        return ApplicationHook.requestString("com.alipay.antfarm.doFarmTask", args1, 1, 0);
     }
 
     //{"bizKey":"SHH_liyunrui","requestType":"NORMAL","sceneCode":"ANTFARM","source":"H5","version":"1.8.2302070202.46"}]}
@@ -373,6 +381,11 @@ public class AntFarmRpcCall {
         return ApplicationHook.requestString("com.alipay.antfarm.useFarmFood", sb.toString());
     }
 
+    /** 两参重载：GR 小鸡大厨调用入口，委托给 byff 的四参完整实现 */
+    public static String useFarmFood(String cookbookId, String cuisineId) {
+        return useFarmFood(cookbookId, cuisineId, null, null);
+    }
+
     public static String collectKitchenGarbage() {
         return ApplicationHook.requestString("com.alipay.antfarm.collectKitchenGarbage", "[{\"requestType\":\"RPC\"," + "\"sceneCode\":\"ANTFARM\",\"source\":\"VILLA\"," + "\"version" + "\":\"unknown\"}]");
     }
@@ -432,7 +445,17 @@ public class AntFarmRpcCall {
     }
 
     public static String getMallHome(String bizType) {
-        return ApplicationHook.requestString("com.alipay.charitygamecenter.getMallHome", "[{\"bizType\":\"" + bizType + "\",\"pageSize\":10,\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"startIndex\":0}]");
+        return getMallHome(bizType, 0);
+    }
+
+    /**
+     * 乐园商店分页查询：服务端按下发 hasMore/nextStartIndex 分页，
+     * 只查 startIndex=0 那一页会漏掉后面的道具，导致该兑换的没兑换。
+     *
+     * @param startIndex 起始位置，由上一页响应里的 nextStartIndex 推进
+     */
+    public static String getMallHome(String bizType, int startIndex) {
+        return ApplicationHook.requestString("com.alipay.charitygamecenter.getMallHome", "[{\"bizType\":\"" + bizType + "\",\"pageSize\":10,\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"startIndex\":" + startIndex + "}]");
     }
 
     public static String getMallItemDetail(String spuId) {
@@ -814,36 +837,47 @@ public class AntFarmRpcCall {
         return ApplicationHook.requestString("com.alipay.charitygamecenter.queryGameList", data);
     }
 
-    // ===== Sesame-F 兼容：GR 鸡大厨辅助类所需的接口签名 =====
-    public static String enterAiKitchen() {
-        return "";
-    }
+    // ===== Sesame-F 融合补回（GR 能力，byff 未包含） =====
 
     public static String cookAiKitchen(String a, String b) {
         return "";
     }
 
-    public static String getAiKitchenCookbookInfo(String a) {
+    // ===== Sesame-F 融合补回（GR 能力，byff 未包含） =====
+    public static String enterAiKitchen() {
         return "";
     }
 
-    public static String queryAiKitchenDishDetail(String a, String b) {
-        return "";
-    }
-
-    public static String listAiKitchenTask() {
-        return "";
-    }
-
-    public static String shareAiKitchenIngredient(String a, String b, String c) {
-        return "";
-    }
+    // ===== Sesame-F 融合补回（GR 能力，byff 未包含） =====
 
     public static String finishTaskantfarm(String a, String b, String c, String d) {
         return "";
     }
 
-    public static String useFarmFood(String cookbookId, String cuisineId) {
+    // ===== Sesame-F 融合补回（GR 能力，byff 未包含） =====
+
+    public static String getAiKitchenCookbookInfo(String a) {
         return "";
     }
+
+    // ===== Sesame-F 融合补回（GR 能力，byff 未包含） =====
+
+    public static String listAiKitchenTask() {
+        return "";
+    }
+
+    // ===== Sesame-F 融合补回（GR 能力，byff 未包含） =====
+
+    public static String queryAiKitchenDishDetail(String a, String b) {
+        return "";
+    }
+
+    // ===== Sesame-F 融合补回（GR 能力，byff 未包含） =====
+
+    public static String shareAiKitchenIngredient(String a, String b, String c) {
+        return "";
+    }
+
+    // ===== Sesame-F 融合补回（GR 能力，byff 未包含） =====
+    public static final String AI_KITCHEN_TASK_SCENE = "AI_KITCHEN";
 }

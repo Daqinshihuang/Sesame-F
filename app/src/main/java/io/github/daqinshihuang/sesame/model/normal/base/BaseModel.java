@@ -3,17 +3,10 @@ package io.github.daqinshihuang.sesame.model.normal.base;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
-
-import io.github.daqinshihuang.sesame.data.modelFieldExt.AccountSwitchBooleanModelField;
-import io.github.daqinshihuang.sesame.data.modelFieldExt.AccountSwitchFinalAccountModelField;
-import io.github.daqinshihuang.sesame.data.modelFieldExt.AccountSwitchIntervalModelField;
-import io.github.daqinshihuang.sesame.data.modelFieldExt.AccountSwitchListModelField;
-import io.github.daqinshihuang.sesame.data.modelFieldExt.AccountSwitchTimesModelField;
 
 import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectAndCountModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectModelField;
@@ -34,6 +27,8 @@ import io.github.daqinshihuang.sesame.data.modelFieldExt.ListModelField;
 import io.github.daqinshihuang.sesame.model.task.protectEcology.ProtectEcology;
 import io.github.daqinshihuang.sesame.util.*;
 import io.github.daqinshihuang.sesame.util.idMap.*;
+
+import java.util.ArrayList;
 
 /**
  * 基础配置模块
@@ -61,31 +56,30 @@ public class BaseModel extends Model {
     private static final SelectAndCountModelField rpcRequestList = new SelectAndCountModelField("rpcRequestList", "RPC请求列表及每日执行数(慎用)", new LinkedHashMap<>(), AlipayrpcRequest::getList, "请填写每日执行次数", 1, 100);
     @Getter
     private static final SelectModelField rpcRequestTaskList= new SelectModelField("rpcRequestTaskList", "RPC可选任务列表(长按列表中的项仅移除用，内容需打开rpcResquest.json文件配置)", new LinkedHashSet<>(), AlipayrpcRequest::getList,"长按删除RPC列表项用");
-    // ===== Sesame-F 兼容：GR 小游戏任务频率与黑名单配置 =====
+    /** 链接任务单个每日最大执行次数（0 = 只收集不执行） */
     @Getter
     private static final IntegerModelField maxGameTaskSubmitPerDay = new IntegerModelField("maxGameTaskSubmitPerDay", "链接任务单个每日最大执行次数(0仅收集不执行)", 1, 0, 10);
+    /**
+     * 每个账号独立配置：勾选的「游戏任务 + 任务列表」不执行，默认空 = 全部执行。
+     */
     @Getter
     private static final SelectModelField miniGameTaskDisallowList = new SelectModelField("miniGameTaskDisallowList", "跳转任务 | 不允许执行列表(游戏、第三方)", new LinkedHashSet<>(), MiniGameTaskListMap::getOptions);
 
-    // ===== GR 融合：自动验证 / 解除账号数限制 / 自动切号 =====
-    // 以下字段统一读写 config/config_common.json（全局配置，不区分登录账号）
-    @Getter
-    private static final AccountSwitchBooleanModelField autoSlideCaptchaEnabled = new AccountSwitchBooleanModelField("autoSlideCaptchaEnabled", "自动验证(滑动和拼图)", true, AccountSwitchBooleanModelField.KIND_SLIDE_CAPTCHA);
-    @Getter
-    private static final AccountSwitchBooleanModelField unlockAccountLimitEnabled = new AccountSwitchBooleanModelField("unlockAccountLimitEnabled", "解除登录账号数限制", true, AccountSwitchBooleanModelField.KIND_UNLOCK_ACCOUNT_LIMIT);
-    @Getter
-    private static final AccountSwitchBooleanModelField accountSwitchEnabled = new AccountSwitchBooleanModelField("accountSwitchEnabled", "自动切换登录账号", false, AccountSwitchBooleanModelField.KIND_AUTO_SWITCH);
-    @Getter
-    private static final AccountSwitchIntervalModelField accountSwitchIntervalMinutes = new AccountSwitchIntervalModelField("accountSwitchIntervalMinutes", "切号间隔(分钟,0任务完成立即切)", AccountSwitchIntervalModelField.KIND_SWITCH);
-    @Getter
-    private static final AccountSwitchIntervalModelField accountSwitchRoundIntervalMinutes = new AccountSwitchIntervalModelField("accountSwitchRoundIntervalMinutes", "切号轮次间隔(分钟,0不等待)", AccountSwitchIntervalModelField.KIND_ROUND);
-    @Getter
-    private static final AccountSwitchListModelField accountSwitchAccounts = new AccountSwitchListModelField("accountSwitchAccounts", "账号顺序配置列表", new ArrayList<>());
-    @Getter
-    private static final AccountSwitchFinalAccountModelField accountSwitchFinalAccountUid = new AccountSwitchFinalAccountModelField("accountSwitchFinalAccountUid", "常态保持账号(轮完切入)");
-    @Getter
-    private static final AccountSwitchTimesModelField accountSwitchScheduleTimes = new AccountSwitchTimesModelField("accountSwitchScheduleTimes", "切换账号定时执行(如0800,2000)", new ArrayList<>());
+    public static boolean isMiniGameTaskDisallowed(String taskTitle, String listTitle) {
+        return isMiniGameTaskDisallowed(taskTitle, "", listTitle);
+    }
 
+    /**
+     * 带描述的判定：新键为「任务名[描述] + 任务列表类」，同时兼容历史只存任务名的旧键。
+     */
+    public static boolean isMiniGameTaskDisallowed(String taskTitle, String desc, String listTitle) {
+        Set<String> value = miniGameTaskDisallowList.getValue();
+        if (value == null) {
+            return false;
+        }
+        return value.contains(MiniGameTaskListMap.key(MiniGameTaskListMap.name(taskTitle, desc), listTitle))
+                || value.contains(MiniGameTaskListMap.key(taskTitle, listTitle));
+    }
     @Override
     public String getName() {
         return "基础";
@@ -123,19 +117,12 @@ public class BaseModel extends Model {
         // 字段早已声明并被 AntForestV2 / OldRpcBridge 读取，但漏了注册，导致界面无法修改、恒为默认 60 分钟
         modelFields.addField(waitWhenException);
         modelFields.addField(backupConfigDays);
-        // GR 融合功能入口：自动验证 / 解除账号数限制 / 自动切号（全局配置）
-        modelFields.addField(autoSlideCaptchaEnabled);
-        modelFields.addField(unlockAccountLimitEnabled);
-        modelFields.addField(accountSwitchEnabled);
-        modelFields.addField(accountSwitchIntervalMinutes);
-        modelFields.addField(accountSwitchRoundIntervalMinutes);
-        modelFields.addField(accountSwitchAccounts);
-        modelFields.addField(accountSwitchFinalAccountUid);
-        modelFields.addField(accountSwitchScheduleTimes);
         modelFields.addField(rpcRequestList);
         modelFields.addField(rpcRequestTaskList);
         modelFields.addField(maxGameTaskSubmitPerDay);
         modelFields.addField(miniGameTaskDisallowList);
+        // 多账号切换相关（自动切号、验证处理、账号限制）都是全局配置，
+        // 已移到「多账号切换」统一设置页（AccountSwitchFields），不在基础分组里重复渲染
         return modelFields;
     }
     
@@ -254,19 +241,5 @@ public class BaseModel extends Model {
                 Log.debug("JSON解析失败，字符串内容：" + StringUtil.truncate(taskRpcRequestMethodAndData, 200));
             }
         }
-    }
-
-    // ===== Sesame-F 兼容：GR 按「任务名[描述]+列表」判断是否禁止执行 =====
-    public static boolean isMiniGameTaskDisallowed(String taskTitle, String listTitle) {
-        return isMiniGameTaskDisallowed(taskTitle, "", listTitle);
-    }
-
-    public static boolean isMiniGameTaskDisallowed(String taskTitle, String desc, String listTitle) {
-        Set<String> value = miniGameTaskDisallowList.getValue();
-        if (value == null) {
-            return false;
-        }
-        return value.contains(MiniGameTaskListMap.key(MiniGameTaskListMap.name(taskTitle, desc), listTitle))
-                || value.contains(MiniGameTaskListMap.key(taskTitle, listTitle));
     }
 }

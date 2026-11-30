@@ -177,6 +177,25 @@ public class AntOrchardRpcCall {
         return ApplicationHook.requestString("com.alipay.antieptask.receiveTaskAwardantorchard", args1);
     }
 
+    /**
+     * 领取农场任务奖励（不带 awardCountForReceive）。
+     *
+     * @param taskType 任务类型
+     * @param taskSceneCode 任务场景码，如 ANTORCHARD_DRAW_TIMES_TASK
+     */
+    public static String receiveTaskAwardantorchard(String taskType, String taskSceneCode) {
+        String args1 = "[{\"ignoreLimit\":true,\"requestType\":\"RPC\",\"sceneCode\":\"" + taskSceneCode + "\",\"source\":\"antorchard\",\"taskType\":\"" + taskType + "\"}]";
+        return ApplicationHook.requestString("com.alipay.antieptask.receiveTaskAwardantorchard", args1);
+    }
+
+    /**
+     * 农场抽抽乐任务列表（阿肥寻宝记等按次抽奖任务）。
+     */
+    public static String orchardDrawListTask() {
+        String args = "[{\"extend\":{\"appMode\":\"normal\"},\"requestType\":\"RPC\",\"sceneCode\":\"ANTORCHARD_DRAW_TIMES_TASK\",\"source\":\"antorchard\"}]";
+        return ApplicationHook.requestString("com.alipay.antieptask.listTaskantorchard", args);
+    }
+
     /* ============ 农场抽抽乐（阿肥寻宝记 / 农场抽抽乐普通版） ============ */
 
     /**
@@ -247,25 +266,21 @@ public class AntOrchardRpcCall {
         return orchardSyncIndex();
     }
 
-    // ===== Sesame-F 兼容：供移植的果园抽奖/金豆任务调用 =====
+
+    // ===== Sesame-F 融合补回（GR 能力，byff 未包含） =====
     public static String gamepreloadConsult(String a, String b) {
         return "";
     }
 
-    public static String orchardDrawListTask() {
-        return "";
-    }
+    // ===== Sesame-F 融合补回（GR 能力，byff 未包含） =====
 
     public static String submitDrawGameDuration(String a, int b, String c) {
         return "";
     }
 
+    // ===== Sesame-F 融合补回（GR 能力，byff 未包含） =====
+
     public static String submitDrawGameEvent(String a, String b, long c, Object d) {
         return "";
     }
-
-    public static String receiveTaskAwardantorchard(String taskType, String scene) {
-        return "";
-    }
-
 }

@@ -1,10 +1,3 @@
-/*
- * ===== Sesame-F 能力融合 =====
- * 本文件移植自上游：Sesame-GR (Dragon813)
- * 原包名：见对应上游仓库（已隔离）
- * 现包名：io.github.daqinshihuang.sesame
- * 说明：保留上游版权与原有能力，仅统一包名、导入与兼容接口。
- */
 package io.github.daqinshihuang.sesame.model.task.antMember;
 
 import org.json.JSONArray;
@@ -18,6 +11,7 @@ import java.util.Map;
 import java.util.Locale;
 import java.util.Set;
 
+import io.github.daqinshihuang.sesame.data.Model;
 import io.github.daqinshihuang.sesame.data.RuntimeInfo;
 import io.github.daqinshihuang.sesame.model.task.antGame.MiniGameTaskTable;
 import io.github.daqinshihuang.sesame.model.task.antGame.MiniGameVendorReporter;
@@ -293,10 +287,15 @@ public class GameCenter {
 
     private static boolean doPlatformTasks() {
         // 平台任务（乐豆任务）由 com.alipay.gamecenteruprod.biz.rpc.v3.queryModularTaskList 下发，
-        // 直接复用 GR 原有实现；早期版本误用 v4.queryTaskList 取不到 taskModuleList，
+        // 直接复用 AntMember 原有实现；早期版本误用 v4.queryTaskList 取不到 taskModuleList，
         // 日志只剩「暂无平台任务模块」，导致 AG 能做的那批平台任务全部空转。
         try {
-            AntMember.queryAndProcessTaskListStatic();
+            AntMember member = Model.getModel(AntMember.class);
+            if (member == null) {
+                Log.i(TAG, "游戏中心🎮[会员模块未初始化，跳过平台任务]");
+                return false;
+            }
+            member.queryAndProcessTaskList();
             return true;
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);

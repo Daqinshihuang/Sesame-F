@@ -42,6 +42,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import io.github.daqinshihuang.sesame.util.compat.XC_MethodReplacement;
 import io.github.daqinshihuang.sesame.BuildConfig;
+import io.github.daqinshihuang.sesame.data.AccountSwitchConfig;
 import io.github.daqinshihuang.sesame.data.ConfigV2;
 import io.github.daqinshihuang.sesame.data.Model;
 import io.github.daqinshihuang.sesame.data.ModelGroup;
@@ -65,6 +66,7 @@ import io.github.daqinshihuang.sesame.rpc.bridge.RpcVersion;
 import io.github.daqinshihuang.sesame.rpc.intervallimit.RpcIntervalLimit;
 import io.github.daqinshihuang.sesame.util.ClassUtil;
 import io.github.daqinshihuang.sesame.util.FileUtil;
+import io.github.daqinshihuang.sesame.util.FeatureFlagStore;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.NotificationUtil;
 import io.github.daqinshihuang.sesame.util.PermissionUtil;
@@ -82,6 +84,9 @@ import io.github.libxposed.api.XposedModuleInterface;
 public class ApplicationHook extends XposedModule {
 
     private static final String TAG = ApplicationHook.class.getSimpleName();
+
+    /** 旧版滑动手势支持的最高支付宝版本，超过则走拼图/RDS 验证链路 */
+    private static final String LEGACY_SLIDER_MAX_VERSION = "10.6.58.99999";
 
     /** 好友个人主页所属的小程序 appId（抓包取证）。 */
     private static final String PROFILE_APP_ID = "20002167";
@@ -125,15 +130,17 @@ public class ApplicationHook extends XposedModule {
     private static final int SHELL_UID = 2000;
 
     /** App → 宿主：请求配对。无校验（回包定向且幂等），第三方触发也拿不到令牌 */
-    public static final String ACTION_PAIR_REQUEST = HOST_PACKAGE_NAME + ".sesame_f.pair.request";
+    public static final String ACTION_PAIR_REQUEST = HOST_PACKAGE_NAME + ".sesame.pair.request";
     /** 宿主 → App：配对回包，带令牌与 challenge，必须 setPackage 定向 */
     public static final String ACTION_PAIR_RESULT = MODULE_PACKAGE_NAME + ".pair.result";
     /** 系统代发：定时唤醒。靠 alarm_nonce 校验，不依赖发送方 uid */
-    public static final String ACTION_ALARM_EXECUTE = HOST_PACKAGE_NAME + ".sesame_f.alarm.execute";
+    public static final String ACTION_ALARM_EXECUTE = HOST_PACKAGE_NAME + ".sesame.alarm.execute";
     /** App → 宿主：带令牌的受控通道（restart/reloadConfig/execute/status/openProfile） */
-    public static final String ACTION_CONTROL = HOST_PACKAGE_NAME + ".sesame_f.control";
+    public static final String ACTION_CONTROL = HOST_PACKAGE_NAME + ".sesame.control";
     /** 宿主 → App：control 的 status 回包，必须 setPackage 定向 */
     public static final String ACTION_STATUS_REPLY = MODULE_PACKAGE_NAME + ".status";
+    /** 宿主 → App：账号列表同步结果回包，必须 setPackage 定向 */
+    public static final String ACTION_ACCOUNT_SYNC_REPLY = MODULE_PACKAGE_NAME + ".accountsync";
 
     /**
      * control 通道接受的 op。{@code rpctest} 绝不入内：那是「任意 method + data 打进 RPC 层」，
@@ -141,7 +148,8 @@ public class ApplicationHook extends XposedModule {
      * method 由宿主侧按枚举校验，等价于固定动作。
      */
     private static final java.util.Set<String> CONTROL_OPS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "restart", "reloadConfig", "execute", "status", "openProfile", "forestQuery", "walkPath"));
+            "restart", "reloadConfig", "execute", "status", "openProfile", "forestQuery", "walkPath",
+            "syncAccounts", "refreshNotice"));
     /** 森林查询允许的 method，与扩展页按钮一一对应 */
     private static final java.util.Set<String> FOREST_QUERY_METHODS = new java.util.HashSet<>(java.util.Arrays.asList(
             "getWateredItems", "getWateringItems", "getTreeItems", "getNewTreeItems",
@@ -158,6 +166,14 @@ public class ApplicationHook extends XposedModule {
     private static final long CONTROL_MIN_INTERVAL_EXECUTE = 60_000L;
     /** 跳转兜底是 App 侧 1.5s 后补发，窗口必须比它短，否则连点不同好友时兜底会被吞掉 */
     private static final long CONTROL_MIN_INTERVAL_OPEN_PROFILE = 1_000L;
+    /** 手动刷新账号列表：允许连续点，窗口只挡住狂刷 */
+    private static final long CONTROL_MIN_INTERVAL_SYNC_ACCOUNTS = 3_000L;
+    /**
+     * 刷新状态栏：窗口要比 restart 短。
+     * <p>改定时执行时间点时用户可能连着改好几次，每次都要能刷到，
+     * 落在 restart 的 10 秒窗口里就会被吞掉。
+     */
+    private static final long CONTROL_MIN_INTERVAL_REFRESH_NOTICE = 1_000L;
     private static final java.util.Map<String, java.util.concurrent.atomic.AtomicLong> lastControlAt =
             new java.util.concurrent.ConcurrentHashMap<>();
     /** 配对请求的频控：第三方刷这条 action 只会让我们多发定向广播 */
@@ -198,6 +214,85 @@ public class ApplicationHook extends XposedModule {
 
     private static BaseTask mainTask;
 
+    /** 自动切号调度器与宿主交互入口 */
+    private final AccountSwitchController.Host accountSwitchHost =
+            new AccountSwitchController.Host() {
+                @Override
+                public String currentUid() {
+                    // 统一用账号服务：与 initialize/resume 的判定口径一致，
+                    // 否则同一个账号会被两套数据源判成不同而反复重载
+                    return resolveLoggedUid();
+                }
+
+                @Override
+                public boolean isReadyForSwitch() {
+                    return init && !offline && service != null && resolveLoggedUid() != null;
+                }
+
+                @Override
+                public boolean initialize(String uid, boolean startMain) {
+                    // 判定用支付宝账号服务（AuthService）而不是社交服务（getUserId）：
+                    // 切号刚生效时社交服务可能还没刷新，两者不一致会被误判成「切号失败」，
+                    // 于是走了 resume() 分支用旧账号的配置继续跑新账号。
+                    String current = resolveLoggedUid();
+                    if (!StringUtil.isEmpty(uid) && !uid.equals(current)) {
+                        // 实际登录账号还没切过来时不能初始化，否则会把上一个账号的配置加载进内存
+                        Log.record("自动切号🔄️ 已登录账号与目标不一致，跳过配置加载: 目标["
+                                + uid + "] 实际[" + current + "]");
+                        return false;
+                    }
+                    Boolean result = initHandler(true, startMain);
+                    return Boolean.TRUE.equals(result);
+                }
+
+                @Override
+                public void pause() {
+                    try {
+                        if (mainTask != null) {
+                            mainTask.stopTask();
+                        }
+                    } catch (Throwable t) {
+                        Log.printStackTrace(TAG + "#暂停主任务失败", t);
+                    }
+                    ModelTask.stopAllTask();
+                    // 任务停止后把当前账号的内存配置落盘，保证切完号后 UI 从磁盘读到的是最新配置
+                    try {
+                        ConfigV2.save(UserIdMap.getCurrentUid(), false);
+                    } catch (Throwable t) {
+                        Log.printStackTrace(TAG + "#切号前保存配置失败", t);
+                    }
+                }
+
+                @Override
+                public void resume() {
+                    offline = false;
+                    String uid = resolveLoggedUid();
+                    // 失败恢复：登录账号与内存配置不一致（切号已生效但初始化失败/登录态抖动）时，
+                    // 按实际登录的账号重新加载配置，避免用上一个账号的配置继续跑任务
+                    if (!StringUtil.isEmpty(uid) && !uid.equals(UserIdMap.getCurrentUid())) {
+                        Log.record("自动切号🔄️ 恢复运行：登录账号与内存配置不一致，重新加载配置");
+                        if (Boolean.TRUE.equals(initHandler(true, true))) {
+                            return;
+                        }
+                    }
+                    AccountSwitchController.onRunResumed(uid);
+                    // pause() 刚停掉主任务时，它的执行槽可能还没被上一代线程归还：
+                    // 此时 startTask 会因抢不到槽而放弃，本轮就白跑（下次要等一整个执行间隔）。
+                    // startMainTask 内部会重试，等上一代线程退出后再起跑。
+                    startMainTask();
+                }
+            };
+
+    /**
+     * 当前支付宝真实登录账号：优先用账号服务（AuthService），取不到再退回社交服务。
+     * <p>切号判定必须用这一个数据源：社交服务 {@code getUserId()} 在切号后可能滞后，
+     * 两个数据源混用会把「切号已生效」误判成「切号失败」。
+     */
+    private static String resolveLoggedUid() {
+        String uid = AlipayAccountSwitchBridge.currentUid();
+        return StringUtil.isEmpty(uid) ? getUserId() : uid;
+    }
+
     private static RpcBridge rpcBridge;
 
     @Getter
@@ -217,12 +312,6 @@ public class ApplicationHook extends XposedModule {
 
     /** 主进程"模块初始化开始"标记是否已打印（供日志查看器按轮分组，每个主进程加载周期只打一次） */
     private static volatile boolean initStartLogged = false;
-
-    private static final long MTOP_DUMP_DEDUP_MS = 1000L;
-    private static volatile boolean mtopDumpHooksInstalled = false;
-    private static final AtomicInteger mtopRetryCount = new AtomicInteger(0);
-    private static final Map<Object, Long> mtopDumpRecent = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
-    private static volatile boolean fusionFeatureHooksDone = false;
 
     public static void setOffline(boolean offline) {
         ApplicationHook.offline = offline;
@@ -344,7 +433,7 @@ public class ApplicationHook extends XposedModule {
                         MiniProgramHook.install(classLoader, processName);
                         // 同步调用：异步写法会被当成不阻塞，实际这里会等初始化完成
                         // 启动时不再调 getAuthCode：返回值被丢弃，且在当前版本必然失败（facade 为 null）
-                        initSimplePageManager();
+                        installFeatureHooks();
                     } catch (Exception e) {
                         Log.printStackTrace(e);
                     }
@@ -360,8 +449,9 @@ public class ApplicationHook extends XposedModule {
                 XHelpers.findAndHookMethod("com.alipay.mobile.quinox.LauncherActivity", classLoader, "onResume", new XC_MethodHook() {
                     @Override
                     protected void afterHookedMethod(MethodHookParam param) {
-                        AccountSwitchController.hostReady();
-                        String targetUid = getUserId();
+                        // 用账号服务判定登录账号：切号刚生效时社交服务 getUserId() 还没刷新，
+                        // 用它会误判成「用户已切换」→ 触发整轮重载 → 打断正在进行的切号
+                        String targetUid = resolveLoggedUid();
                         if (targetUid == null) {
                             Log.record("用户未登录");
                             Toast.show("用户未登录");
@@ -389,7 +479,7 @@ public class ApplicationHook extends XposedModule {
                                 }, 1000);
                                 return;
                             }
-                            UserIdMap.initUser(targetUid);
+                            UserIdMap.initUser(resolveLoggedUid());
                         }
                         if (offline) {
                             offline = false;
@@ -511,33 +601,6 @@ public class ApplicationHook extends XposedModule {
 
                         context = appService.getApplicationContext();
                         service = appService;
-                        AccountSwitchController.configure(new AccountSwitchController.Host() {
-                            @Override
-                            public String currentUid() {
-                                return ApplicationHook.getUserId();
-                            }
-
-                            @Override
-                            public boolean initialize(String uid, TaskLifecycle.Freeze freeze) {
-                                UserIdMap.initUser(uid);
-                                ApplicationHook.restartByBroadcast();
-                                return true;
-                            }
-
-                            @Override
-                            public String readiness() {
-                                if (ApplicationHook.isOffline() || ApplicationHook.getUserId() == null) {
-                                    return "WAIT_IDENTITY";
-                                }
-                                return "READY";
-                            }
-
-                            @Override
-                            public void resume() {
-                                ModelTask.startAllTask(false);
-                            }
-                        });
-                        AccountSwitchController.hostReady();
                         mainHandler = new Handler(Looper.getMainLooper());
                         mainTask = BaseTask.newInstance("MAIN_TASK", new Runnable() {
 
@@ -551,6 +614,35 @@ public class ApplicationHook extends XposedModule {
                                     if (!init) {
                                         return;
                                     }
+                                    // 自动切号：切号中/轮次等待中不再启动新一轮任务
+                                    if (AccountSwitchController.isPaused()) {
+                                        Log.record("自动切号中，暂停任务执行");
+                                        return;
+                                    }
+                                    /*
+                                     * 轮次等待期间：常态保持账号已经切回来了，
+                                     * 要停着等「切号轮次间隔」再开始下一轮 ——
+                                     * 这里不能让它按执行间隔自己跑一轮，
+                                     * 否则「切回常态账号 → 又执行一次任务」。
+                                     * <p>这一轮不跑任务，但要排上下一跳，
+                                     * 否则任务链会断。
+                                     */
+                                    if (AccountSwitchController.isRoundWaiting()) {
+                                        Log.record("轮次等待中，暂不执行任务");
+                                        execDelayedHandler(checkInterval > 0 ? checkInterval : FALLBACK_INTERVAL);
+                                        /*
+                                         * 这一轮不跑任务 ⇒ 没有任何模块任务起跑/收尾 ⇒
+                                         * trackTaskStart/trackTaskEnd 不会被触发 ⇒
+                                         * updateLastExecText() 也就不会被调用，
+                                         * 通知正文会一直停在 runInit 里写下的「启动中」。
+                                         * <p>这里显式写一次「等待执行 + 下次执行」。
+                                         * 下次执行时间用轮次到期时刻而不是排期里的执行间隔：
+                                         * 轮次等待中真正开始下一轮的时刻是 resumeAt。
+                                         */
+                                        NotificationUtil.updateIdleText(
+                                                AccountSwitchController.getRoundResumeAt());
+                                        return;
+                                    }
                                     Log.record("应用版本：" + alipayVersion.getVersionString());
                                     Log.record("模块版本：" + modelVersion);
                                     Log.record("开始执行");
@@ -560,17 +652,29 @@ public class ApplicationHook extends XposedModule {
                                         return;
                                     }
                                     updateDay();
-                                    String targetUid = getUserId();
+                                    /*
+                                     * 用支付宝账号服务判定登录账号，不用社交服务的 getUserId()：
+                                     * 切号刚生效时社交服务还没刷新，两者会短暂不一致，
+                                     * 于是这里会误判成「用户变了」→ 拉起登录页 + 置 offline，
+                                     * 切号流程被当场打断，账号就在两个之间反复横跳。
+                                     */
+                                    String targetUid = resolveLoggedUid();
                                     String currentUid = UserIdMap.getCurrentUid();
                                     if (targetUid == null || currentUid == null) {
                                         Log.record("用户为空，放弃执行");
-                                        reLogin();
+                                        // 切号过程中登录态正在变动，读不到属正常，等切号流程接管
+                                        if (!AccountSwitchController.isPaused()) {
+                                            reLogin();
+                                        }
                                         return;
                                     }
                                     if (!targetUid.equals(currentUid)) {
                                         Log.record("开始切换用户");
-                                        Toast.show("开始切换用户");
-                                        reLogin();
+                                        // 切号过程中两个 uid 本来就会短暂不一致，别去拉登录页打断切号
+                                        if (!AccountSwitchController.isPaused()) {
+                                            Toast.show("开始切换用户");
+                                            reLogin();
+                                        }
                                         return;
                                     }
                                     // 本轮 check 的起点单独留一份：waitTime 只依赖它，不再依赖会被后续重写的 lastExecTime
@@ -580,7 +684,17 @@ public class ApplicationHook extends XposedModule {
                                         FutureTask<Boolean> checkTask = new FutureTask<>(AntMemberRpcCall::check);
                                         Thread checkThread = new Thread(checkTask);
                                         checkThread.start();
-                                        if (!checkTask.get(CHECK_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+                                        boolean checkOk;
+                                        try {
+                                            checkOk = checkTask.get(CHECK_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+                                        } catch (TimeoutException timeout) {
+                                            /*
+                                             * 超时后必须 cancel：否则这条线程仍在发 RPC，
+                                             * 下一轮 check 又起一条 —— 每轮泄漏一条，
+                                             * 长时间运行会把宿主的连接数打满。
+                                             */
+                                            checkTask.cancel(true);
+                                            checkThread.interrupt();
                                             long waitTime = CHECK_TIMEOUT_MS - (System.currentTimeMillis() - checkStartTimestamp);
                                             if (waitTime > 0) {
                                                 Thread.sleep(waitTime);
@@ -589,9 +703,20 @@ public class ApplicationHook extends XposedModule {
                                             reLogin();
                                             return;
                                         }
+                                        if (!checkOk) {
+                                            Log.record("执行失败：检查未通过");
+                                            reLogin();
+                                            return;
+                                        }
                                         reLoginCount.set(0);
-                                    } catch (InterruptedException | ExecutionException |
-                                             TimeoutException e) {
+                                    } catch (InterruptedException | ExecutionException e) {
+                                        // 切号/重载会中断本线程（stopTask 里 old.interrupt()），
+                                        // 这属于正常收尾，不能当成"检查失败"去拉起登录页：
+                                        // 登录页会打断切号流程，表现为切号频繁失败。
+                                        if (AccountSwitchController.isPaused()) {
+                                            Log.record("自动切号中，结束本轮检查");
+                                            return;
+                                        }
                                         Log.record("执行失败：检查中断");
                                         reLogin();
                                         return;
@@ -603,6 +728,7 @@ public class ApplicationHook extends XposedModule {
                                     }
                                     TaskCommon.update();
                                     ModelTask.startAllTask(false);
+                                    AccountSwitchController.onTasksStarted();
                                     lastExecTime = System.currentTimeMillis();
 
                                     try {
@@ -814,9 +940,20 @@ public class ApplicationHook extends XposedModule {
         if (service == null) {
             return false;
         }
+        /*
+         * 切号过程中不重载：切号自己会走一次 initialize()，
+         * 这里再重载一遍会把刚切入的账号又刷一次，
+         * 而且重载不判 paused，会在切号中途把流程打断（账号来回横跳）。
+         */
+        if (force && AccountSwitchController.isPaused()) {
+            Log.record("自动切号中，跳过配置重载");
+            return false;
+        }
         // 快速前置检查：未登录 / 无闹钟权限，留在调用线程同步返回（Toast 内部已切主线程，后台调用也安全）
         if (force) {
-            String userId = getUserId();
+            // 同样用账号服务判定：切号瞬间社交服务可能返回 null 或旧值，
+            // 那会让 initialize() 直接失败 → 切号被判失败 → 走 resume() 兜底 → 再次重载并弹登录页
+            String userId = resolveLoggedUid();
             if (userId == null) {
                 Log.record("用户未登录");
                 Toast.show("用户未登录");
@@ -937,9 +1074,17 @@ public class ApplicationHook extends XposedModule {
      */
     private synchronized Boolean runInit(Boolean force, boolean exec) {
         destroyHandler(force);
+        // destroyHandler 只是通知旧模型线程作废，它们要到下一个检查点才真正退出。
+        // 这里等它们退完再建新模型，否则新旧两代任务会同时跑 ——
+        // 切号时就是「上一个账号的收尾动作」与「新账号的任务」重叠。
+        if (!ModelTask.waitForAllTaskStopped(TASK_STOP_WAIT_MILLIS)) {
+            Log.record("旧任务未在 " + (TASK_STOP_WAIT_MILLIS / 1000) + " 秒内退出，继续重载");
+        }
         try {
             if (force) {
-                String userId = getUserId();
+                // 用账号服务取登录账号：切号后社交服务 getUserId() 可能还没刷新，
+                // 拿它去加载配置会把上一个账号的配置加载进来
+                String userId = resolveLoggedUid();
                 if (userId == null) {
                     Log.record("用户未登录");
                     Toast.show("用户未登录");
@@ -947,11 +1092,18 @@ public class ApplicationHook extends XposedModule {
                 }
 
                 //调用 startIfNeeded 方法，参数与 Kotlin 保持一致
-                ModuleHttpServerManager.getInstance().startIfNeeded(18081, resolveHttpToken(), processName, "com.eg.android.AlipayGphone");
+                ModuleHttpServerManager.getInstance().startIfNeeded(8080, resolveHttpToken(), processName, "com.eg.android.AlipayGphone");
 
                 UserIdMap.initUser(userId);
                 Model.initAllModel();
                 ConfigV2.load(userId);
+                // 验证/账号限制 Hook：配置加载后按最新的全局开关再装一次
+                // （开关在公共配置文件里，不随账号配置走，这里保证改开关后重载配置即可生效）
+                installFeatureHooks();
+                // 自动切号：启动调度器，并在后台线程同步支付宝登录账号
+                // （反射调用支付宝服务不能在主线程做，否则会卡住宿主）
+                AccountSwitchController.configure(accountSwitchHost);
+                AccountSwitchController.requestAccountSync();
 
                 boolean enableModule = Model.getModel(BaseModel.class).getEnableField().getValue();
                 if (!enableModule) {
@@ -985,29 +1137,45 @@ public class ApplicationHook extends XposedModule {
                 }
                 setWakenAtTimeAlarm();
                 installRpcRecordHook();
-                installMtopDumpHooks(classLoader);
                 NotificationUtil.start(service);
                 CaptchaHook.setupHook(classLoader);
-                scheduleFusionFeatureHooks();
                 Model.bootAllModel(classLoader);
                 Status.load();
                 TokenConfig.load();
                 updateDay();
                 BaseModel.initData();
                 BaseModel.initRpcRequest();
+                Log.record("自动切换登录账号：" + (AccountSwitchConfig.isAccountSwitchEnabled() ? "已开启" : "已关闭")
+                        + "，切号间隔：" + AccountSwitchConfig.getAccountSwitchIntervalMinutes() + " 分钟"
+                        + "，轮次间隔：" + AccountSwitchConfig.getAccountSwitchRoundIntervalMinutes() + " 分钟"
+                        + "，账号数：" + AccountSwitchConfig.getAccountSwitchAccounts().size());
                 Toast.show("芝麻粒加载成功");
                 init = true;
             }
             offline = false;
             if (exec) {
+                AccountSwitchController.onRunResumed(resolveLoggedUid());
                 execHandler();
+                /*
+                 * 轮次等待中的兜底：这一轮不会跑任务，没人刷新通知正文，
+                 * 状态栏会停在 runInit 里写下的「启动中」。
+                 * MAIN_TASK 线程起跳后也会写一次（那里写得更准），
+                 * 这里只是防止线程没抢到执行槽时正文一直停在「启动中」。
+                 */
+                refreshRoundWaitingNotice();
             } else {
                 // 只重载、不执行：但仍要排上下一跳——destroyHandler 已把旧排期清掉，
                 // 不补一条的话任务链就断了，之后无论等多久都不会再跑
                 execDelayedHandler(Math.max(BaseModel.getCheckInterval().getValue(), FALLBACK_INTERVAL));
                 // 重载会重建通知（stop + start），而这一轮不跑任务、没人再刷新正文，
                 // 状态栏会停在没有文字的空通知上；这里补一次，写上下次执行时间
-                NotificationUtil.updateIdleText();
+                // 轮次等待中要用轮次到期时刻：那才是下一轮真正开跑的时刻，
+                // 用执行间隔排出来的时刻会偏早
+                if (AccountSwitchController.isRoundWaiting()) {
+                    NotificationUtil.updateIdleText(AccountSwitchController.getRoundResumeAt());
+                } else {
+                    NotificationUtil.updateIdleText();
+                }
                 Log.record("配置已重载#未触发执行，下一跳按间隔排队");
             }
             return true;
@@ -1113,306 +1281,6 @@ public class ApplicationHook extends XposedModule {
         }
     }
 
-    /** 捕获宿主 MTOP 请求；明文 dump 仅由抓包开关控制。 */
-    private static void installMtopDumpHooks(final ClassLoader cl) {
-        if (mtopDumpHooksInstalled || cl == null) {
-            return;
-        }
-        try {
-            Class<?> mtopBuilderClazz = XHelpers.findClassIfExists("mtopsdk.mtop.intf.MtopBuilder", cl);
-            if (mtopBuilderClazz == null) {
-                Log.i(TAG, "mtopsdk.mtop.intf.MtopBuilder not ready, retry later");
-                scheduleMtopRetry(cl);
-                return;
-            }
-            int overloads = hookAllMtopSendMethods(mtopBuilderClazz);
-            if (overloads == 0) {
-                Log.i(TAG, "no sync/async send method hooked, enable Mtop.build fallback");
-                hookMtopBuild(cl);
-            }
-            mtopDumpHooksInstalled = true;
-            Log.debug(TAG + ", install mtop dump hooks successfully, sendOverloads=" + overloads);
-        } catch (Throwable t) {
-            Log.err(TAG, "install mtop dump hooks err:", t);
-        }
-    }
-
-    private static void scheduleMtopRetry(final ClassLoader cl) {
-        if (mtopRetryCount.getAndIncrement() >= 5) {
-            return;
-        }
-        try {
-            new Handler(Looper.getMainLooper()).postDelayed(() -> installMtopDumpHooks(cl), 4000L);
-        } catch (Throwable t) {
-            Log.err(TAG, "schedule mtop retry err:", t);
-        }
-    }
-
-    private static int hookAllMtopSendMethods(Class<?> clazz) {
-        int hooked = 0;
-        try {
-            for (java.lang.reflect.Method method : clazz.getDeclaredMethods()) {
-                String name = method.getName();
-                if (!name.startsWith("syncRequest") && !name.startsWith("asyncRequest")) {
-                    continue;
-                }
-                try {
-                    method.setAccessible(true);
-                    XHelpers.hookMember(method, new XC_MethodHook() {
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) throws Throwable {
-                            MtopSender.captureBuilder(param.thisObject, param.args);
-                            if (AppConfig.INSTANCE.getEnableDebugLog()) {
-                                logMtopRequestDump(param.thisObject, "MTOP");
-                                logMtopResponseDump(param);
-                            }
-                        }
-                    });
-                    hooked++;
-                } catch (Throwable t) {
-                    Log.i(TAG, "hook overload " + name + " err: " + t);
-                }
-            }
-        } catch (Throwable t) {
-            Log.err(TAG, "enumerate MtopBuilder methods err:", t);
-        }
-        return hooked;
-    }
-
-    private static void hookMtopBuild(ClassLoader cl) {
-        try {
-            Class<?> mtopClazz = XHelpers.findClassIfExists("mtopsdk.mtop.intf.Mtop", cl);
-            if (mtopClazz == null) {
-                return;
-            }
-            int hooked = 0;
-            for (java.lang.reflect.Method method : mtopClazz.getDeclaredMethods()) {
-                if (!"build".equals(method.getName()) || !java.lang.reflect.Modifier.isStatic(method.getModifiers())) {
-                    continue;
-                }
-                try {
-                    method.setAccessible(true);
-                    XHelpers.hookMember(method, new XC_MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                            if (param.args != null && param.args.length > 0 && param.args[0] != null
-                                    && "mtopsdk.mtop.intf.MtopBuilder".equals(param.args[0].getClass().getName())) {
-                                MtopSender.captureBuilder(param.args[0], param.args);
-                                if (AppConfig.INSTANCE.getEnableDebugLog()) {
-                                    logMtopRequestDump(param.args[0], "MTOP");
-                                }
-                            }
-                        }
-                    });
-                    hooked++;
-                } catch (Throwable t) {
-                    Log.i(TAG, "hook Mtop.build err: " + t);
-                }
-            }
-            Log.i(TAG, "hook Mtop.build fallback overloads=" + hooked);
-        } catch (Throwable t) {
-            Log.err(TAG, "locate Mtop.build err:", t);
-        }
-    }
-
-    private static void logMtopRequestDump(Object builder, String tag) {
-        if (builder == null) {
-            return;
-        }
-        long now = System.currentTimeMillis();
-        Long last = mtopDumpRecent.get(builder);
-        if (last != null && now - last < MTOP_DUMP_DEDUP_MS) {
-            return;
-        }
-        mtopDumpRecent.put(builder, now);
-        try {
-            Object request = getMtopRequest(builder);
-            String api = "", version = "", data = "";
-            if (request != null) {
-                api = tryGetStr(request, "getApiName");
-                version = tryGetStr(request, "getVersion");
-                data = tryGetStr(request, "getData", "getDataText");
-            }
-            if (data.isEmpty()) {
-                data = tryGetStr(builder, "getData");
-            }
-            String host = tryGetStr(builder, "getCustomHost", "getCustomDomain");
-            String wua = tryGetStr(builder, "getNeedWua");
-            String ttid = tryGetStr(builder, "getTtid");
-            String extra = "";
-            if (api.isEmpty() && data.isEmpty()) {
-                extra = request == null ? "" : dumpObjectFields(request);
-                if (extra.isEmpty()) {
-                    extra = dumpObjectFields(builder);
-                }
-                if (api.isEmpty()) {
-                    api = pickField(extra, "apiName", "api");
-                }
-                if (data.isEmpty()) {
-                    data = pickField(extra, "data", "reqData", "requestData", "req");
-                }
-            }
-            StringBuilder sb = new StringBuilder("\n[" + tag + " REQ]");
-            if (!api.isEmpty()) {
-                sb.append(" api=").append(api);
-            }
-            if (!version.isEmpty()) {
-                sb.append(" v=").append(version);
-            }
-            sb.append(" host=").append(host).append(" wua=").append(wua).append(" ttid=").append(ttid);
-            sb.append("\n").append(data);
-            if (!extra.isEmpty()) {
-                sb.append("\n").append(extra);
-            }
-            if (api.isEmpty() && version.isEmpty() && data.isEmpty() && host.isEmpty() && wua.isEmpty() && ttid.isEmpty()) {
-                return;
-            }
-            Log.debug(sb.toString());
-        } catch (Throwable t) {
-            Log.printStackTrace(t);
-        }
-    }
-
-    private static String dumpObjectFields(Object obj) {
-        if (obj == null) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder(256);
-        java.util.Set<String> seen = new java.util.HashSet<>();
-        for (Class<?> clazz = obj.getClass(); clazz != null && clazz != Object.class; clazz = clazz.getSuperclass()) {
-            try {
-                for (java.lang.reflect.Field field : clazz.getDeclaredFields()) {
-                    try {
-                        if (!seen.add(field.getName())) {
-                            continue;
-                        }
-                        field.setAccessible(true);
-                        Object value = field.get(obj);
-                        if (value == null) {
-                            continue;
-                        }
-                        String text = String.valueOf(value);
-                        if (text.isEmpty() || text.length() > 2000) {
-                            continue;
-                        }
-                        if (sb.length() + text.length() > 8000) {
-                            break;
-                        }
-                        sb.append(' ').append(field.getName()).append('=').append(text);
-                    } catch (Throwable ignored) {
-                    }
-                }
-            } catch (Throwable ignored) {
-            }
-        }
-        return sb.toString();
-    }
-
-    private static String pickField(String dump, String... fieldNames) {
-        if (dump == null || dump.isEmpty()) {
-            return "";
-        }
-        for (String fieldName : fieldNames) {
-            int index = dump.indexOf(' ' + fieldName + '=');
-            if (index < 0) {
-                continue;
-            }
-            int start = index + fieldName.length() + 2;
-            int end = dump.indexOf(' ', start);
-            String value = dump.substring(start, end < 0 ? dump.length() : end).trim();
-            if (!value.isEmpty()) {
-                return value;
-            }
-        }
-        return "";
-    }
-
-    private static boolean hasNoArgMethod(Class<?> clazz, String name) {
-        for (Class<?> current = clazz; current != null && current != Object.class; current = current.getSuperclass()) {
-            try {
-                for (java.lang.reflect.Method method : current.getDeclaredMethods()) {
-                    if (name.equals(method.getName()) && method.getParameterTypes().length == 0) {
-                        return true;
-                    }
-                }
-            } catch (Throwable ignored) {
-            }
-        }
-        return false;
-    }
-
-    private static void logMtopResponseDump(XC_MethodHook.MethodHookParam param) {
-        try {
-            Object response = param.getResult();
-            if (response == null || !hasNoArgMethod(response.getClass(), "getRetCode")) {
-                return;
-            }
-            StringBuilder sb = new StringBuilder("\n[MTOP RESP]");
-            sb.append(" retCode=").append(safeStr(XHelpers.callMethod(response, "getRetCode")));
-            sb.append(" retMsg=").append(safeStr(XHelpers.callMethod(response, "getRetMsg")));
-            try {
-                sb.append("\n").append(safeStr(XHelpers.callMethod(response, "getDataJsonObject")));
-            } catch (Throwable ignored) {
-            }
-            Log.debug(sb.toString());
-        } catch (Throwable t) {
-            Log.printStackTrace(t);
-        }
-    }
-
-    private static String tryGetStr(Object obj, String... getterNames) {
-        if (obj == null) {
-            return "";
-        }
-        for (String getterName : getterNames) {
-            try {
-                Object value = XHelpers.callMethod(obj, getterName);
-                if (value != null) {
-                    return safeStr(value);
-                }
-            } catch (Throwable ignored) {
-            }
-        }
-        return "";
-    }
-
-    private static Object getMtopRequest(Object builder) {
-        if (builder == null) {
-            return null;
-        }
-        try {
-            Object request = XHelpers.callMethod(builder, "getRequest");
-            if (request != null) {
-                return request;
-            }
-        } catch (Throwable ignored) {
-        }
-        try {
-            for (java.lang.reflect.Field field : builder.getClass().getDeclaredFields()) {
-                if (field.getType().getName().contains("MtopRequest")) {
-                    field.setAccessible(true);
-                    Object request = field.get(builder);
-                    if (request != null) {
-                        return request;
-                    }
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        return null;
-    }
-
-    private static String safeStr(Object value) {
-        if (value == null) {
-            return "";
-        }
-        try {
-            return String.valueOf(value);
-        } catch (Throwable ignored) {
-            return "";
-        }
-    }
-
     private synchronized static void destroyHandler(Boolean force) {
         try {
             if (force) {
@@ -1453,23 +1321,88 @@ public class ApplicationHook extends XposedModule {
         startMainTask();
     }
 
+    /**
+     * 轮次等待期间刷新一次通知正文。
+     * <p>轮次等待中这一轮不跑任务，没人调用 trackTaskStart/trackTaskEnd，
+     * updateLastExecText 也就不会被触发，通知正文会停在「启动中」。
+     * 这里补写「等待执行 + 下次执行」，下次执行用轮次到期时刻（resumeAt）。
+     * <p>不在轮次等待中时什么都不做：正常路径由模块任务收尾写「等待执行」。
+     */
+    private static void refreshRoundWaitingNotice() {
+        try {
+            if (!AccountSwitchController.isRoundWaiting()) {
+                return;
+            }
+            NotificationUtil.updateIdleText(AccountSwitchController.getRoundResumeAt());
+        } catch (Exception e) {
+            Log.printStackTrace(e);
+        }
+    }
+
+    /**
+     * 改了「切换账号定时执行」之后刷新状态栏的「下次执行」。
+     * <p>多账号设置页的改动是「即时写盘」，不走重载流程 —— 宿主进程完全不知情，
+     * 通知正文会一直停在旧的「下次执行」时刻，要等下一次任务跑完才更新。
+     * <p>这里只重算显示内容：不触发任务、不重排期、不动任何轮次状态。
+     */
+    private static void refreshNoticeForScheduleChange() {
+        try {
+            // 读配置要走盘（readFresh），不能占用广播接收的主线程
+            new Thread(() -> {
+                try {
+                    NotificationUtil.refreshNextExecTime();
+                } catch (Exception e) {
+                    Log.printStackTrace(e);
+                }
+            }, "Sesame-RefreshNotice").start();
+        } catch (Exception e) {
+            Log.printStackTrace(e);
+        }
+    }
+
     /** 起跳失败或取不到间隔时的兜底排期间隔（下限 1 分钟，避免自旋） */
     private static final long FALLBACK_INTERVAL = 60_000;
 
     /** 单轮 check 的超时窗口：既是 FutureTask.get 的上限，也是失败后补齐到整轮网格的基准 */
     private static final long CHECK_TIMEOUT_MS = 10_000;
 
+    /** 重载/切号时等待旧任务线程真正退出的超时 */
+    private static final long TASK_STOP_WAIT_MILLIS = 30_000L;
+
     /** 起跳的公共实现：线程起不来等异常不能逃到宿主主线程（执行槽已由 BaseTask 归还） */
     private static void startMainTask() {
+        startMainTaskWithRetry(MAIN_TASK_SLOT_RETRY_TIMES, MAIN_TASK_SLOT_RETRY_INTERVAL);
+    }
+
+    /** 主任务执行槽未就绪时的重试次数与间隔（切号后上一代线程退出需要一点时间） */
+    private static final int MAIN_TASK_SLOT_RETRY_TIMES = 6;
+    private static final long MAIN_TASK_SLOT_RETRY_INTERVAL = 500L;
+
+    /**
+     * 起跳并在执行槽被占用时重试。
+     * <p>{@code BaseTask.startTask} 抢不到槽就放弃本轮；切号暂停任务后立刻恢复时，
+     * 上一代线程可能还没退出，这一轮就白跑了（要等一整个执行间隔才会再来）。
+     * <p>重试用尽后走常规兜底续排，保证任务链不断。
+     */
+    private static void startMainTaskWithRetry(int remainTimes, long intervalMillis) {
         try {
             if (Boolean.TRUE.equals(mainTask.startTask(false)) || tickScheduled) {
                 return;
             }
-            // 没跑起来（check 不通过等）又无人排期：兜底续排，否则链断
-            execDelayedHandler(Math.max(BaseModel.getCheckInterval().getValue(), FALLBACK_INTERVAL));
         } catch (Throwable t) {
             Log.printStackTrace(t);
         }
+        if (remainTimes <= 0) {
+            // 重试用尽：按常规间隔续排，别让任务链断掉
+            execDelayedHandler(Math.max(BaseModel.getCheckInterval().getValue(), FALLBACK_INTERVAL));
+            return;
+        }
+        Handler handler = mainHandler;
+        if (handler == null) {
+            execDelayedHandler(Math.max(BaseModel.getCheckInterval().getValue(), FALLBACK_INTERVAL));
+            return;
+        }
+        handler.postDelayed(MAIN_RETRY, intervalMillis);
     }
 
     /** 是否已有待发的下一跳：单链之下既用它兜底续排，又不覆盖本轮更早的显式排期（定时执行、reLogin 快重试） */
@@ -1488,6 +1421,17 @@ public class ApplicationHook extends XposedModule {
             Log.printStackTrace(e);
         }
         startMainTask();
+    };
+
+    /** 起跳重试的具名 Runnable：可被 removeCallbacks 移除。
+     * <p>原实现用 lambda 投递，stopHandler() 摘不掉它：
+     * 重载后旧链仍会 startMainTask()，与新一轮抢同一个执行槽。
+     */
+    private static final Runnable MAIN_RETRY = new Runnable() {
+        @Override
+        public void run() {
+            startMainTaskWithRetry(MAIN_TASK_SLOT_RETRY_TIMES - 1, MAIN_TASK_SLOT_RETRY_INTERVAL);
+        }
     };
 
     /** 只收能量窗口内的重收间隔：好友能量 7:00 起陆续成熟，5 分钟一轮足够兜住 */
@@ -1559,6 +1503,7 @@ public class ApplicationHook extends XposedModule {
         ModelTask.stopAllTask();
         // 一并清掉待发 tick：否则重载后新周期第一轮会误判「已排期」而跳过续排，下一跳由上一周期的时刻决定
         mainHandler.removeCallbacks(MAIN_TICK);
+        mainHandler.removeCallbacks(MAIN_RETRY);
         tickScheduled = false;
         scheduledExecAt = 0;
     }
@@ -1684,6 +1629,14 @@ public class ApplicationHook extends XposedModule {
     }
 
     /**
+     * 原样发送调用方拼好的信封 JSON，不做任何字段加工（供逐字节复现抓包请求）。
+     * <p>当前桥接实现不支持时返回 null，调用方自行回落完整信封。
+     */
+    public static String requestRawEnvelope(String method, String envelopeJson) {
+        return rpcBridge.requestRawEnvelope(method, envelopeJson);
+    }
+
+    /**
      * 在本进程内重载 hook，效果等同 restart 广播；同进程自救绕广播只会多依赖一次分发，
      * 而服务刚被销毁时那恰恰是最不可靠的一环。
      */
@@ -1772,6 +1725,10 @@ public class ApplicationHook extends XposedModule {
                 return CONTROL_MIN_INTERVAL_EXECUTE;
             case "openProfile":
                 return CONTROL_MIN_INTERVAL_OPEN_PROFILE;
+            case "syncAccounts":
+                return CONTROL_MIN_INTERVAL_SYNC_ACCOUNTS;
+            case "refreshNotice":
+                return CONTROL_MIN_INTERVAL_REFRESH_NOTICE;
             case "restart":
             case "reloadConfig":
             default:
@@ -1798,7 +1755,7 @@ public class ApplicationHook extends XposedModule {
     }
 
     /**
-     * 受控通道统一入口：广播（{@code sesame_f.control}）与 HTTP 都从这里进，保证语义与副作用一致。
+     * 受控通道统一入口：广播（{@code sesame.control}）与 HTTP 都从这里进，保证语义与副作用一致。
      * @return null 表示已受理，否则是拒绝原因
      */
     public static String dispatchControl(String op, String userId, String group, String data, boolean exec) {
@@ -1827,6 +1784,20 @@ public class ApplicationHook extends XposedModule {
                 return null;
             case "status":
                 hook.replyStatus();
+                return null;
+            case "syncAccounts":
+                // 界面点「刷新账号列表」：让宿主进程重新读取支付宝登录账号并写回公共配置。
+                // 反射调用较重，必须丢到后台线程，不能在广播接收的主线程上跑。
+                AccountSwitchController.requestAccountSyncNow();
+                return null;
+            case "refreshNotice":
+                /*
+                 * 改了「切换账号定时执行」之后刷新状态栏。
+                 * <p>多账号设置页的改动是「即时写盘」，不走重载流程，宿主进程这边没人通知，
+                 * 通知正文会一直停在旧的「下次执行」时刻，要等下一次任务跑完才更新。
+                 * 这里只重算显示内容，不触发任何任务。
+                 */
+                refreshNoticeForScheduleChange();
                 return null;
             case "openProfile":
                 openFriendProfile(context, userId);
@@ -1868,7 +1839,6 @@ public class ApplicationHook extends XposedModule {
             // 「抓包记录」开关即时装卸钩子（原来只在 initHandler 判定，改了必须重启进程才生效）
             if (AppConfig.INSTANCE.getEnableDebugLog()) {
                 installRpcRecordHook();
-                installMtopDumpHooks(classLoader);
                 MiniProgramHook.install(classLoader, processName);
                 // 调试模式一开就把令牌镜像到共享目录，PC 侧立刻可读，不必等进程重启或下次解析令牌
                 String mirrorToken = resolveHttpToken();
@@ -1946,6 +1916,39 @@ public class ApplicationHook extends XposedModule {
             ctx.sendBroadcast(reply);
         } catch (Throwable th) {
             Log.err(TAG, "sesame sendBroadcast status err:", th);
+        }
+    }
+
+    /**
+     * 账号列表同步结果回包：界面点「刷新账号列表」后，宿主同步完成时定向回一条结果。
+     * <p>没有这条回包时，界面只能靠「列表内容有没有变」判断同步是否成功：
+     * 列表本来就没有新账号时内容不变，界面会一直等到超时，并误报「支付宝没在运行」。
+     */
+    public static void replyAccountSync(boolean success, int count, String message) {
+        Context ctx = context;
+        if (ctx == null) {
+            return;
+        }
+        try {
+            if (httpToken == null) {
+                resolveHttpToken();
+            }
+            String token = httpToken;
+            if (token == null || token.isEmpty()) {
+                Log.record("账号列表同步回包未发送#令牌不可用");
+                return;
+            }
+            Intent reply = new Intent(ACTION_ACCOUNT_SYNC_REPLY);
+            reply.setPackage(MODULE_PACKAGE_NAME);
+            reply.putExtra("token", token);
+            reply.putExtra("success", success);
+            reply.putExtra("count", count);
+            if (message != null) {
+                reply.putExtra("message", message);
+            }
+            ctx.sendBroadcast(reply);
+        } catch (Throwable th) {
+            Log.err(TAG, "sesame sendBroadcast accountsync err:", th);
         }
     }
 
@@ -2414,14 +2417,83 @@ public class ApplicationHook extends XposedModule {
             return false;
         }
 
-        AlipayVersion maxSupported = new AlipayVersion("10.6.58.99999");
+        AlipayVersion maxSupported = new AlipayVersion(LEGACY_SLIDER_MAX_VERSION);
         if (alipayVersion.compareTo(maxSupported) > 0) {
             // 只有在不支持时才打印警告
-            Log.record("目标应用版本[" + alipayVersion.getVersionString() + "]高于[10.6.58.99999]不支持自动过滑块验证");
+            Log.record("目标应用版本[" + alipayVersion.getVersionString() + "]高于[" + LEGACY_SLIDER_MAX_VERSION + "]改用拼图/RDS 验证链路");
             return false;
         }
 
         return true;
+    }
+
+    /**
+     * @return 支付宝版本低于等于 10.6.58.99999 时走旧版滑动手势；否则走拼图/RDS 验证链路
+     */
+    private boolean isLegacySliderVersion() {
+        if (alipayVersion == null || alipayVersion.toString().isEmpty()) {
+            return false;
+        }
+        return alipayVersion.compareTo(new AlipayVersion(LEGACY_SLIDER_MAX_VERSION)) <= 0;
+    }
+
+    /**
+     * 安装验证类与账号限制相关 Hook。
+     * <p>旧版本（≤10.6.58.99999）沿用项目原有的 SimplePageManager + MotionEvent 滑动手势；
+     * 新版本走拼图/RDS 验证链路，命中后阻断原流程并直接返回结果。
+     * <p>拼图链路的每个回调都会实时检查开关，所以这里始终安装，
+     * 避免用户在进程启动后才打开开关时必须重启支付宝才生效。
+     */
+    private void installFeatureHooks() {
+        try {
+            if (isLegacySliderVersion()) {
+                // 旧版本沿用项目原有的滑动手势，受「自动处理滑动/拼图验证」开关控制
+                if (FeatureFlagStore.isSlideCaptchaEnabled()) {
+                    initSimplePageManager();
+                }
+            } else {
+                // 新版拼图 Hook 的每个回调都会实时检查开关，这里始终安装，
+                // 避免开关在进程启动之后才打开时必须重启支付宝才生效
+                PuzzleCaptchaHook.install(classLoader);
+                // 部分验证以 XRiverActivity 页面形式弹出（H5 滑动/拼图），不经过 RDS Dialog Hook，
+                // 这里同时注册页面处理器作为补充
+                registerPageCaptchaHandler();
+            }
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + "#安装滑动/拼图验证 Hook", t);
+        }
+        try {
+            // 自动切号也需要保护本地登录账号记录，否则超过 5 个会被账号管理页清理
+            if (FeatureFlagStore.isAccountListProtected()) {
+                AccountLimitHook.install(classLoader);
+            }
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + "#安装账号限制 Hook", t);
+        }
+    }
+
+    /**
+     * 注册 XRiver 页面的验证码处理器：高版本先用拼图方案（截图+缺口识别+拖动）自动过验证，
+     * 处理期间先让路，避免“滑动到底”把拼图拖坏；拼图失败后自动回调本地滑动逻辑。
+     */
+    private void registerPageCaptchaHandler() {
+        try {
+            enableWindowMonitoring(classLoader);
+            final Captcha1Handler legacy = new Captcha1Handler();
+            addHandler("com.alipay.mobile.nebulax.xriver.activity.XRiverActivity",
+                    (activity, root) -> {
+                        if (!FeatureFlagStore.isSlideCaptchaEnabled()) {
+                            return false;
+                        }
+                        if (PuzzleCaptchaSolver.isHandling()) {
+                            Log.i(TAG, "XRiver 拼图自动验证进行中，暂缓本地滑动");
+                            return true;
+                        }
+                        return legacy.handleActivity(activity, root);
+                    });
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + "#注册页面验证处理器失败", t);
+        }
     }
 
     // ----------------------------------------------------------------
@@ -2502,46 +2574,5 @@ public class ApplicationHook extends XposedModule {
         honestAnswerLogged = true;
         // 运行事件（非成功记录），写入运行日志便于核对；运行日志受「查看运行日志」开关控制
         Log.i("风控/滑块链路在后台询问前后台状态：已如实回答，避免在后台创建滑块界面（界面出不来、切回支付宝卡死）");
-    }
-
-    public static String requestRawEnvelope(String method, String data) {
-        return requestString(method, data);
-    }
-
-    private void scheduleFusionFeatureHooks() {
-        if (fusionFeatureHooksDone) {
-            return;
-        }
-        Thread thread = new Thread(() -> {
-            try {
-                installFusionFeatureHooks();
-            } finally {
-                fusionFeatureHooksDone = true;
-            }
-        }, "Sesame-FeatureHooks");
-        thread.setDaemon(true);
-        thread.start();
-    }
-
-    private void installFusionFeatureHooks() {
-        try {
-            PuzzleCaptchaHook.install(classLoader);
-        } catch (Throwable t) {
-            Log.printStackTrace(TAG + "#安装拼图验证码Hook", t);
-        }
-        try {
-            if (io.github.daqinshihuang.sesame.util.FeatureFlagStore.isAccountListProtected()) {
-                AccountLimitHook.install(classLoader);
-            }
-        } catch (Throwable t) {
-            Log.printStackTrace(TAG + "#安装账号限制Hook", t);
-        }
-    }
-
-    public static void restartByBroadcast() {
-        ApplicationHook hook = self;
-        if (hook != null) {
-            hook.restartSelf(true);
-        }
     }
 }

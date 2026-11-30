@@ -1,10 +1,3 @@
-/*
- * ===== Sesame-F 能力融合 =====
- * 本文件移植自上游：Sesame-GR (Dragon813)
- * 原包名：见对应上游仓库（已隔离）
- * 现包名：io.github.daqinshihuang.sesame
- * 说明：保留上游版权与原有能力，仅统一包名、导入与兼容接口。
- */
 package io.github.daqinshihuang.sesame.data;
 
 import org.json.JSONArray;
@@ -13,26 +6,40 @@ import org.json.JSONObject;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
 
 import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.StringUtil;
 
 /**
- * 所有账号共用的全局配置，统一保存在 config/config_common.json。
+ * 自动切换登录账号的全局配置，统一保存在 config/config_common.json。
  *
  * 该文件不区分账号，模块 App 与支付宝注入进程共用同一份：
- * accountSwitchEnabled                    是否开启自动切换登录账号
- * accountSwitchIntervalMinutes            切号间隔(分钟，0=任务完成立即切)
- * accountSwitchRoundIntervalMinutes       切号轮次间隔(分钟)
- * accountSwitchAccounts                   账号列表，顺序即切号顺序；未勾选(switchEnabled=false)的账号不参与切换
- * accountSwitchFinalAccountUid            切号最终保持账号（一轮结束后切换到该账号等待轮次间隔）
- * accountSwitchScheduleTimes              切换账号定时执行时间点，如 ["0800","2000"]
- * autoSlideCaptchaEnabled                 自动验证(滑动和拼图)
- * unlockAccountLimitEnabled               解除登录账号数限制
+ * accountSwitchEnabled              是否开启自动切换登录账号
+ * accountSwitchIntervalMinutes      切号等待间隔(分钟，每个账号的最短停留时长；0=按一个执行周期)
+ * accountSwitchRoundIntervalMinutes 切号轮次间隔(分钟，0=按执行间隔)
+ * accountSwitchAccounts             账号列表，顺序即切号顺序，循环执行
+ * accountSwitchFinalAccountUid      常态保持账号(一轮走完后切入该账号，本轮跑完再等轮次间隔)
+ * accountSwitchScheduleTimes        切换账号定时执行时间点，如 ["0800","2000"]
+ * autoSlideCaptchaEnabled           自动处理滑动/拼图验证
+ * unlockAccountLimitEnabled         解除登录账号数量限制
+ * accountSwitchRoundFinishedAt      本轮所有账号跑完的时刻(毫秒时间戳，0=本轮未走完)
+ * accountSwitchRoundResumeAt        轮次等待的到期时刻(毫秒时间戳，>0=正在等待轮次间隔)
+ * accountSwitchRoundSavedAt         轮次状态最后一次落盘的时刻(用于判断状态是否过期)
+ * accountSwitchRoundVisited         本轮已访问过的账号 uid 列表
+ * accountSwitchScheduledSwitchAt    已触发但还没切完的定时切号时刻(毫秒时间戳，0=没有待执行的定时切号)
+ *
+ * 中间四项是**轮次状态**。切号进度原先只存在注入进程的内存里，
+ * 支付宝进程一重启（切号后重启、被系统回收、手动强停）就全丢了：
+ * 轮次等待被作废、模块按「刚启动」立刻再跑一轮任务，
+ * 于是「切号轮次间隔」形同虚设、同一个账号还会连跑两轮。
+ * 把轮次状态落盘后，进程重启能接着上一轮继续。
+ *
+ * 最后一项是**待执行的定时切号**。定时切号到点后会先终止当前任务，
+ * 20 秒后再切到常态保持账号。这 20 秒里进程可能被杀，
+ * 此时定时切号就丢了：支付宝会一直停在非常态保持账号上，直到下一个定时点。
+ * 落盘后重启能接着把这个切号做完。
  *
  * 任意一项保存时都会把全部配置一起写回，避免多个字段分别落盘互相覆盖。
  */
@@ -40,182 +47,89 @@ public final class AccountSwitchConfig {
 
     public static final String FILE_NAME = "config_common.json";
 
-    private static final String TAG = "AccountSwitchConfig";
+    private static final String TAG = AccountSwitchConfig.class.getSimpleName();
     private static final int MAX_INTERVAL_MINUTES = 24 * 60;
-    /** 后台检查配置文件修改时间的最小间隔，用于跨进程同步配置。 */
-    private static final long FILE_POLL_INTERVAL_MILLIS = 1000L;
+    /** 读缓存有效期：任务与界面都会高频读取，过期后重新读盘 */
+    private static final long CACHE_TTL_MILLIS = 1000L;
 
     private static final Object LOCK = new Object();
 
     private static volatile Snapshot cache;
     private static volatile long cacheModified = Long.MIN_VALUE;
-    private static Thread fileWatcher;
+    private static volatile long cacheTime;
 
     private AccountSwitchConfig() {
     }
 
     public static File getFile() {
-        return new File(FileUtil.CONFIG_DIRECTORY_FILE, FILE_NAME);
+        return new File(FileUtil.MAIN_DIRECTORY_FILE, FILE_NAME);
     }
 
-    /** 读取配置：纯内存快照，不做磁盘 IO；文件变化由后台线程刷新。 */
+    /** 读取配置（1 秒内复用缓存） */
     public static Snapshot read() {
-        return ensureLoaded().copy();
+        File file = getFile();
+        long modified = file.exists() ? file.lastModified() : -1;
+        long now = System.currentTimeMillis();
+        Snapshot value = cache;
+        if (value != null && modified == cacheModified && now - cacheTime < CACHE_TTL_MILLIS) {
+            return value.copy();
+        }
+        synchronized (LOCK) {
+            value = cache;
+            if (value != null && modified == cacheModified
+                    && System.currentTimeMillis() - cacheTime < CACHE_TTL_MILLIS) {
+                return value.copy();
+            }
+            Snapshot loaded = load(file);
+            cache = loaded;
+            cacheModified = file.exists() ? file.lastModified() : -1;
+            cacheTime = System.currentTimeMillis();
+            return loaded.copy();
+        }
     }
 
-    /** 开关类高频读取：直接返回内存快照，不复制账号列表。 */
-    private static Snapshot peek() {
-        return ensureLoaded();
-    }
-
-    /** 绕过缓存读取磁盘最新内容，用于跨进程写入前的读取。 */
+    /** 绕过缓存读取磁盘最新内容，用于写盘前合并其它进程的改动 */
     public static Snapshot readFresh() {
         synchronized (LOCK) {
             File file = getFile();
             Snapshot loaded = load(file);
             cache = loaded;
             cacheModified = file.exists() ? file.lastModified() : -1;
-            startFileWatcherLocked();
+            cacheTime = System.currentTimeMillis();
             return loaded.copy();
-        }
-    }
-
-    /** 首次读取时加载一次配置，之后全部走内存快照。 */
-    private static Snapshot ensureLoaded() {
-        Snapshot value = cache;
-        if (value != null) {
-            return value;
-        }
-        synchronized (LOCK) {
-            if (cache == null) {
-                File file = getFile();
-                cache = load(file);
-                cacheModified = file.exists() ? file.lastModified() : -1;
-                startFileWatcherLocked();
-            }
-            return cache;
-        }
-    }
-
-    /**
-     * 启动后台文件监视：配置文件可能被模块 App 进程改写，
-     * 这里按修改时间异步刷新内存快照，避免每次读取都在调用线程 stat 文件。
-     */
-    private static void startFileWatcherLocked() {
-        if (fileWatcher != null) {
-            return;
-        }
-        Thread watcher = new Thread(() -> {
-            while (!Thread.currentThread().isInterrupted()) {
-                try {
-                    Thread.sleep(FILE_POLL_INTERVAL_MILLIS);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    return;
-                }
-                try {
-                    refreshFromDiskIfChanged();
-                } catch (Throwable ignored) {
-                    // 单次刷新失败不影响后续轮询
-                }
-            }
-        }, "AccountSwitchConfig-FileWatcher");
-        watcher.setDaemon(true);
-        fileWatcher = watcher;
-        watcher.start();
-    }
-
-    private static void refreshFromDiskIfChanged() {
-        File file = getFile();
-        if (!file.exists() || file.lastModified() == cacheModified) {
-            return;
-        }
-        synchronized (LOCK) {
-            if (!file.exists() || file.lastModified() == cacheModified) {
-                return;
-            }
-            cache = load(file);
-            cacheModified = file.lastModified();
         }
     }
 
     public static boolean isAccountSwitchEnabled() {
         try {
-            return peek().isAccountSwitchEnabled();
+            return read().isAccountSwitchEnabled();
         } catch (Throwable t) {
             return false;
         }
     }
 
     public static int getAccountSwitchIntervalMinutes() {
-        return read().getAccountSwitchIntervalMinutes();
-    }
-
-    public static int getAccountSwitchRoundIntervalMinutes() {
-        return read().getAccountSwitchRoundIntervalMinutes();
-    }
-
-    public static boolean isAutoSlideCaptchaEnabled() {
         try {
-            return peek().isAutoSlideCaptchaEnabled();
+            return read().getAccountSwitchIntervalMinutes();
         } catch (Throwable t) {
-            return true;
+            return 0;
         }
     }
 
-    public static boolean isUnlockAccountLimitEnabled() {
+    public static int getAccountSwitchRoundIntervalMinutes() {
         try {
-            return peek().isUnlockAccountLimitEnabled();
+            return read().getAccountSwitchRoundIntervalMinutes();
         } catch (Throwable t) {
-            return true;
+            return 0;
         }
     }
 
     public static List<Account> getAccountSwitchAccounts() {
-        return read().getAccountSwitchAccounts();
-    }
-
-    /** 参与自动切换的账号（列表中勾选的），顺序即切换顺序。 */
-    public static List<Account> getSwitchEnabledAccounts() {
-        return read().getSwitchEnabledAccounts();
-    }
-
-    public static List<String> getAccountSwitchAccountUids() {
-        List<String> uids = new ArrayList<>();
-        for (Account account : read().getAccountSwitchAccounts()) {
-            uids.add(account.getUid());
+        try {
+            return read().getAccountSwitchAccounts();
+        } catch (Throwable t) {
+            return new ArrayList<>();
         }
-        return uids;
-    }
-
-    public static synchronized boolean setAccountSwitchEnabled(boolean enabled) {
-        Snapshot snapshot = readFresh();
-        snapshot.setAccountSwitchEnabled(enabled);
-        return write(snapshot);
-    }
-
-    public static synchronized boolean setAccountSwitchIntervalMinutes(int minutes) {
-        Snapshot snapshot = readFresh();
-        snapshot.setAccountSwitchIntervalMinutes(clampMinutes(minutes));
-        return write(snapshot);
-    }
-
-    public static synchronized boolean setAccountSwitchRoundIntervalMinutes(int minutes) {
-        Snapshot snapshot = readFresh();
-        snapshot.setAccountSwitchRoundIntervalMinutes(clampMinutes(minutes));
-        return write(snapshot);
-    }
-
-    public static synchronized boolean setAutoSlideCaptchaEnabled(boolean enabled) {
-        Snapshot snapshot = readFresh();
-        snapshot.setAutoSlideCaptchaEnabled(enabled);
-        return write(snapshot);
-    }
-
-    public static synchronized boolean setUnlockAccountLimitEnabled(boolean enabled) {
-        Snapshot snapshot = readFresh();
-        snapshot.setUnlockAccountLimitEnabled(enabled);
-        return write(snapshot);
     }
 
     public static String getAccountSwitchFinalAccountUid() {
@@ -226,63 +140,249 @@ public final class AccountSwitchConfig {
         }
     }
 
-    public static synchronized boolean setAccountSwitchFinalAccountUid(String uid) {
-        Snapshot snapshot = readFresh();
-        snapshot.setAccountSwitchFinalAccountUid(uid);
-        return write(snapshot);
+    public static List<String> getAccountSwitchScheduleTimes() {
+        try {
+            return read().getAccountSwitchScheduleTimes();
+        } catch (Throwable t) {
+            return new ArrayList<>();
+        }
     }
 
-    public static List<String> getAccountSwitchScheduleTimes() {
-        return read().getAccountSwitchScheduleTimes();
+    public static synchronized boolean setAccountSwitchEnabled(boolean enabled) {
+        return mutateAndWrite(Field.ENABLED, s -> s.setAccountSwitchEnabled(enabled));
+    }
+
+    public static synchronized boolean setAccountSwitchIntervalMinutes(int minutes) {
+        int clamped = clampMinutes(minutes);
+        return mutateAndWrite(Field.INTERVAL, s -> s.setAccountSwitchIntervalMinutes(clamped));
+    }
+
+    public static synchronized boolean setAccountSwitchRoundIntervalMinutes(int minutes) {
+        int clamped = clampMinutes(minutes);
+        return mutateAndWrite(Field.ROUND_INTERVAL, s -> s.setAccountSwitchRoundIntervalMinutes(clamped));
+    }
+
+    /** 按传入顺序整体替换账号列表（界面上下移动后保存） */
+    public static synchronized boolean setAccountSwitchAccounts(List<Account> accounts) {
+        List<Account> normalized = normalize(accounts);
+        return mutateAndWrite(Field.ACCOUNTS, s -> s.setAccountSwitchAccounts(normalized));
+    }
+
+    public static synchronized boolean setAccountSwitchFinalAccountUid(String uid) {
+        return mutateAndWrite(Field.FINAL_ACCOUNT, s -> s.setAccountSwitchFinalAccountUid(uid));
     }
 
     public static synchronized boolean setAccountSwitchScheduleTimes(List<String> times) {
-        Snapshot snapshot = readFresh();
-        snapshot.setAccountSwitchScheduleTimes(normalizeScheduleTimes(times));
-        return write(snapshot);
-    }
-
-    /** 按传入顺序整体替换账号列表（界面上下移动后保存）。 */
-    public static synchronized boolean setAccountSwitchAccounts(List<Account> accounts) {
-        Snapshot snapshot = readFresh();
-        snapshot.setAccountSwitchAccounts(normalize(accounts));
-        return write(snapshot);
+        List<String> normalized = normalizeScheduleTimes(times);
+        return mutateAndWrite(Field.SCHEDULE_TIMES, s -> s.setAccountSwitchScheduleTimes(normalized));
     }
 
     /**
-     * 把支付宝当前有登录状态的账号合并进配置：
-     * 已有账号保持原位置和勾选状态，新账号追加到末尾；
-     * 支付宝里已删除（无登录状态）的账号同步从配置中移除。
+     * 持久化轮次状态：本轮跑完的时刻、轮次等待的到期时刻、本轮已访问过的账号。
+     * <p>
+     * 这三项原本只存在注入进程的静态变量里，支付宝进程一重启就丢：
+     * 轮次等待被作废、模块按「刚启动」立刻再跑一轮任务，
+     * 轮次间隔形同虚设、同一个账号还会连跑两轮。落盘后进程重启能接着上一轮继续。
+     *
+     * @param roundFinishedAt 本轮所有账号跑完的时刻，0 表示本轮还没走完
+     * @param resumeAt        轮次等待的到期时刻，0 表示当前不在轮次等待中
+     * @param visited         本轮已访问过的账号 uid
+     */
+    public static synchronized boolean setRoundState(long roundFinishedAt, long resumeAt,
+                                                     List<String> visited) {
+        List<String> normalized = visited == null ? new ArrayList<>() : new ArrayList<>(visited);
+        return mutateAndWrite(Field.ROUND_STATE, s -> {
+            s.setAccountSwitchRoundFinishedAt(roundFinishedAt);
+            s.setAccountSwitchRoundResumeAt(resumeAt);
+            s.setAccountSwitchRoundVisited(normalized);
+            s.setAccountSwitchRoundSavedAt(System.currentTimeMillis());
+        });
+    }
+
+    /** 清除轮次状态：轮次恢复完成、开关关闭或切号流程作废时调用 */
+    public static synchronized boolean clearRoundState() {
+        return setRoundState(0L, 0L, new ArrayList<>());
+    }
+
+    /**
+     * 记录「已触发但还没切完」的定时切号。
+     * <p>
+     * 定时切号到点后会先终止当前任务，20 秒后再切到常态保持账号。
+     * 这 20 秒里进程可能被杀（清后台、系统回收、支付宝自己重启），
+     * 此时定时切号就丢了：支付宝会一直停在非常态保持账号上，直到下一个定时点。
+     * 把待执行的切号时刻落盘，进程重启后能接着把它做完。
+     * <p>
+     * 这一项**不能**放进轮次状态一起写：定时切号是抢占式的，
+     * 触发时会先清掉轮次状态，一起写会把刚记下的定时切号一起清掉。
+     *
+     * @param at 待执行定时切号的时刻，0 表示没有待执行的定时切号
+     */
+    public static synchronized boolean setScheduledSwitchAt(long at) {
+        return mutateAndWrite(Field.SCHEDULED_SWITCH, s -> s.setAccountSwitchScheduledSwitchAt(at));
+    }
+
+    /** 清除待执行的定时切号：定时切号已完成或已放弃时调用 */
+    public static synchronized boolean clearScheduledSwitchAt() {
+        return setScheduledSwitchAt(0L);
+    }
+
+    /** 待执行的定时切号时刻（毫秒时间戳），0 表示没有 */
+    public static long getAccountSwitchScheduledSwitchAt() {
+        try {
+            return read().getAccountSwitchScheduledSwitchAt();
+        } catch (Throwable t) {
+            return 0L;
+        }
+    }
+
+    /**
+     * 改一个字段并落盘。
+     * <p>写盘前**重新读一次磁盘**，只把本次真正改动的那个字段套到最新磁盘内容上：
+     * 模块 App 进程与支付宝注入进程共用这一个文件，两边的 {@code synchronized}
+     * 互不相干。原先是「readFresh → 改字段 → write」三步，
+     * 另一个进程若在这两步之间改了同一文件，本次写回就会把它的改动覆盖掉
+     * （表现为用户在设置里改的「切号等待间隔」被注入进程悄悄还原成默认值）。
+     * 真正要彻底消除丢更新需要文件锁，但两个进程都要改，代价大，这里先合并到最新磁盘状态。
+     *
+     * @param field   本次改动的字段
+     * @param mutator 在快照上施加改动
+     */
+    private static boolean mutateAndWrite(Field field, java.util.function.Consumer<Snapshot> mutator) {
+        Snapshot snapshot = readFresh();
+        mutator.accept(snapshot);
+        // 再读一次磁盘拿到别的进程写入的内容，只把本次改动的字段覆盖上去
+        Snapshot latest = load(getFile());
+        field.applyTo(latest, snapshot);
+        return write(latest);
+    }
+
+    /** 可写字段：用于跨进程写盘时只合并本次真正改动的那一项 */
+    private enum Field {
+        ENABLED {
+            @Override
+            void applyTo(Snapshot target, Snapshot source) {
+                target.setAccountSwitchEnabled(source.isAccountSwitchEnabled());
+            }
+        },
+        INTERVAL {
+            @Override
+            void applyTo(Snapshot target, Snapshot source) {
+                target.setAccountSwitchIntervalMinutes(source.getAccountSwitchIntervalMinutes());
+            }
+        },
+        ROUND_INTERVAL {
+            @Override
+            void applyTo(Snapshot target, Snapshot source) {
+                target.setAccountSwitchRoundIntervalMinutes(source.getAccountSwitchRoundIntervalMinutes());
+            }
+        },
+        ACCOUNTS {
+            @Override
+            void applyTo(Snapshot target, Snapshot source) {
+                target.setAccountSwitchAccounts(source.getAccountSwitchAccounts());
+            }
+        },
+        FINAL_ACCOUNT {
+            @Override
+            void applyTo(Snapshot target, Snapshot source) {
+                target.setAccountSwitchFinalAccountUid(source.getAccountSwitchFinalAccountUid());
+            }
+        },
+        SCHEDULE_TIMES {
+            @Override
+            void applyTo(Snapshot target, Snapshot source) {
+                target.setAccountSwitchScheduleTimes(source.getAccountSwitchScheduleTimes());
+            }
+        },
+        /**
+         * 轮次状态必须整体写：三项分开写会在写盘之间被别的进程读到「半截状态」，
+         * 恢复出来的轮次进度自相矛盾。
+         */
+        ROUND_STATE {
+            @Override
+            void applyTo(Snapshot target, Snapshot source) {
+                target.setAccountSwitchRoundFinishedAt(source.getAccountSwitchRoundFinishedAt());
+                target.setAccountSwitchRoundResumeAt(source.getAccountSwitchRoundResumeAt());
+                target.setAccountSwitchRoundVisited(source.getAccountSwitchRoundVisited());
+                target.setAccountSwitchRoundSavedAt(source.getAccountSwitchRoundSavedAt());
+            }
+        },
+        /**
+         * 待执行的定时切号单独写：定时切号是抢占式的，触发时会清掉轮次状态，
+         * 两者写在同一项里会把刚记下的定时切号一起清掉。
+         */
+        SCHEDULED_SWITCH {
+            @Override
+            void applyTo(Snapshot target, Snapshot source) {
+                target.setAccountSwitchScheduledSwitchAt(source.getAccountSwitchScheduledSwitchAt());
+            }
+        },
+        AUTO_SLIDE_CAPTCHA {
+            @Override
+            void applyTo(Snapshot target, Snapshot source) {
+                target.setAutoSlideCaptchaEnabled(source.isAutoSlideCaptchaEnabled());
+            }
+        },
+        UNLOCK_ACCOUNT_LIMIT {
+            @Override
+            void applyTo(Snapshot target, Snapshot source) {
+                target.setUnlockAccountLimitEnabled(source.isUnlockAccountLimitEnabled());
+            }
+        };
+
+        abstract void applyTo(Snapshot target, Snapshot source);
+    }
+
+    /** 是否自动处理滑动/拼图验证（默认开启） */
+    public static boolean isAutoSlideCaptchaEnabled() {
+        try {
+            return read().isAutoSlideCaptchaEnabled();
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /** 是否解除登录账号数量限制（默认开启） */
+    public static boolean isUnlockAccountLimitEnabled() {
+        try {
+            return read().isUnlockAccountLimitEnabled();
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /**
+     * 是否需要保护本地账号登录记录。
+     * 解除账号数量限制或自动切号任一开启时都必须保护，
+     * 否则账号超过 5 个会被账号管理页清理，导致切号列表失效。
+     */
+    public static boolean isAccountListProtected() {
+        return isUnlockAccountLimitEnabled() || isAccountSwitchEnabled();
+    }
+
+    public static synchronized boolean setAutoSlideCaptchaEnabled(boolean enabled) {
+        return mutateAndWrite(Field.AUTO_SLIDE_CAPTCHA, s -> s.setAutoSlideCaptchaEnabled(enabled));
+    }
+
+    public static synchronized boolean setUnlockAccountLimitEnabled(boolean enabled) {
+        return mutateAndWrite(Field.UNLOCK_ACCOUNT_LIMIT, s -> s.setUnlockAccountLimitEnabled(enabled));
+    }
+
+    /**
+     * 模块启动时把支付宝已登录账号合并进配置：已有账号保持原位置，新账号追加到末尾。
      */
     public static synchronized boolean mergeHostAccounts(List<Account> hostAccounts) {
         if (hostAccounts == null || hostAccounts.isEmpty()) {
             return false;
         }
-        Set<String> hostUids = new LinkedHashSet<>();
-        for (Account host : hostAccounts) {
-            if (host != null && isValidUid(host.getUid())) {
-                hostUids.add(host.getUid());
-            }
-        }
-        if (hostUids.isEmpty()) {
-            // 读取结果异常时不做清理，避免把配置误删
-            return false;
-        }
         Snapshot snapshot = readFresh();
         LinkedHashMap<String, Account> merged = new LinkedHashMap<>();
-        boolean changed = false;
         for (Account account : snapshot.getAccountSwitchAccounts()) {
-            if (account == null || !isValidUid(account.getUid())) {
-                continue;
+            if (account != null && isValidUid(account.getUid())) {
+                merged.put(account.getUid(), account);
             }
-            if (!hostUids.contains(account.getUid())) {
-                // 支付宝已删除该账号的登录状态，配置里也一并移除
-                Log.record("自动切号🔄️ 支付宝已无该账号登录状态，从配置移除: " + account.getUid());
-                changed = true;
-                continue;
-            }
-            merged.put(account.getUid(), account);
         }
+        boolean changed = false;
         for (Account host : hostAccounts) {
             if (host == null || !isValidUid(host.getUid())) {
                 continue;
@@ -303,24 +403,30 @@ public final class AccountSwitchConfig {
                 changed = true;
             }
         }
-        // 常态保持账号被删除时清空，避免配置指向不存在的账号
-        if (!StringUtil.isEmpty(snapshot.getAccountSwitchFinalAccountUid())
-                && !merged.containsKey(snapshot.getAccountSwitchFinalAccountUid())) {
-            snapshot.setAccountSwitchFinalAccountUid("");
-            changed = true;
-        }
         if (!changed) {
             return true;
         }
+        /*
+         * 合并结果必须写回快照再落盘。
+         * <p>早先只把 merged 放进局部变量、却没写回 snapshot，导致新登录的账号从未真正写进
+         * config_common.json —— 界面上「基础设置」里的账号列表始终只有旧的那几个。
+         */
         snapshot.setAccountSwitchAccounts(new ArrayList<>(merged.values()));
-        return write(snapshot);
+        /*
+         * 写盘前再读一次磁盘，只把账号列表这一项套到最新磁盘内容上。
+         * 本方法只负责账号列表，却会把整份配置写回；
+         * 不做这一步的话，用户刚在设置里改的「切号等待间隔」等会被这里的旧快照覆盖掉
+         * —— 表现为设置改了不生效。
+         */
+        Snapshot latest = load(getFile());
+        Field.ACCOUNTS.applyTo(latest, snapshot);
+        return write(latest);
     }
 
     private static Snapshot load(File file) {
         Snapshot snapshot = new Snapshot();
         if (file == null || !file.exists() || !file.isFile()) {
-            // 文件不存在：先按空列表处理，支付宝登录账号由调度器在后台线程补全，
-            // 避免在主线程/持锁状态下反射调用支付宝服务导致宿主卡死。
+            // 文件不存在：账号列表由调度器在后台线程补全，避免在主线程反射调用支付宝服务导致宿主卡死
             return snapshot;
         }
         String text = FileUtil.readFromFile(file);
@@ -334,8 +440,6 @@ public final class AccountSwitchConfig {
                     clampMinutes(json.optInt("accountSwitchIntervalMinutes", 0)));
             snapshot.setAccountSwitchRoundIntervalMinutes(
                     clampMinutes(json.optInt("accountSwitchRoundIntervalMinutes", 0)));
-            snapshot.setAutoSlideCaptchaEnabled(json.optBoolean("autoSlideCaptchaEnabled", true));
-            snapshot.setUnlockAccountLimitEnabled(json.optBoolean("unlockAccountLimitEnabled", true));
             snapshot.setAccountSwitchFinalAccountUid(
                     json.optString("accountSwitchFinalAccountUid", ""));
             List<String> scheduleTimes = new ArrayList<>();
@@ -349,6 +453,26 @@ public final class AccountSwitchConfig {
                 }
             }
             snapshot.setAccountSwitchScheduleTimes(scheduleTimes);
+            snapshot.setAutoSlideCaptchaEnabled(json.optBoolean("autoSlideCaptchaEnabled", true));
+            snapshot.setUnlockAccountLimitEnabled(json.optBoolean("unlockAccountLimitEnabled", true));
+            snapshot.setAccountSwitchRoundFinishedAt(json.optLong("accountSwitchRoundFinishedAt", 0L));
+            snapshot.setAccountSwitchRoundResumeAt(json.optLong("accountSwitchRoundResumeAt", 0L));
+            snapshot.setAccountSwitchRoundSavedAt(json.optLong("accountSwitchRoundSavedAt", 0L));
+            List<String> roundVisited = new ArrayList<>();
+            JSONArray visitedArray = json.optJSONArray("accountSwitchRoundVisited");
+            if (visitedArray != null) {
+                for (int i = 0; i < visitedArray.length(); i++) {
+                    Object item = visitedArray.opt(i);
+                    if (item != null) {
+                        String uid = String.valueOf(item);
+                        if (!StringUtil.isEmpty(uid)) {
+                            roundVisited.add(uid);
+                        }
+                    }
+                }
+            }
+            snapshot.setAccountSwitchRoundVisited(roundVisited);
+            snapshot.setAccountSwitchScheduledSwitchAt(json.optLong("accountSwitchScheduledSwitchAt", 0L));
             JSONArray array = json.optJSONArray("accountSwitchAccounts");
             List<Account> accounts = new ArrayList<>();
             if (array != null) {
@@ -356,13 +480,10 @@ public final class AccountSwitchConfig {
                     Object item = array.opt(i);
                     if (item instanceof JSONObject) {
                         JSONObject object = (JSONObject) item;
-                        Account account = new Account(
+                        accounts.add(new Account(
                                 object.optString("uid", null),
                                 object.optString("loginId", null),
-                                object.optString("name", null));
-                        // 旧配置没有该字段时默认勾选，保持原有行为
-                        account.setSwitchEnabled(object.optBoolean("switchEnabled", true));
-                        accounts.add(account);
+                                object.optString("name", null)));
                     } else if (item != null) {
                         accounts.add(new Account(String.valueOf(item), null, null));
                     }
@@ -371,6 +492,16 @@ public final class AccountSwitchConfig {
             snapshot.setAccountSwitchAccounts(normalize(accounts));
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#解析 config_common.json 失败", t);
+            /*
+             * 解析失败时**保留上一次读到的有效配置**，不要回落默认值：
+             * 回落默认值会让「自动切号开关」变成关、「切号等待间隔」变成 0，
+             * 而紧接着的任何一次 write 都会把这份默认值写回磁盘，
+             * 用户的切号配置就被静默清空了。
+             */
+            Snapshot previous = cache;
+            if (previous != null) {
+                return previous.copy();
+            }
             snapshot.setAccountSwitchAccounts(new ArrayList<>());
         }
         return snapshot;
@@ -384,8 +515,6 @@ public final class AccountSwitchConfig {
                     clampMinutes(snapshot.getAccountSwitchIntervalMinutes()));
             json.put("accountSwitchRoundIntervalMinutes",
                     clampMinutes(snapshot.getAccountSwitchRoundIntervalMinutes()));
-            json.put("autoSlideCaptchaEnabled", snapshot.isAutoSlideCaptchaEnabled());
-            json.put("unlockAccountLimitEnabled", snapshot.isUnlockAccountLimitEnabled());
             json.put("accountSwitchFinalAccountUid",
                     snapshot.getAccountSwitchFinalAccountUid());
             JSONArray scheduleArray = new JSONArray();
@@ -393,11 +522,21 @@ public final class AccountSwitchConfig {
                 scheduleArray.put(time);
             }
             json.put("accountSwitchScheduleTimes", scheduleArray);
+            json.put("autoSlideCaptchaEnabled", snapshot.isAutoSlideCaptchaEnabled());
+            json.put("unlockAccountLimitEnabled", snapshot.isUnlockAccountLimitEnabled());
+            json.put("accountSwitchRoundFinishedAt", snapshot.getAccountSwitchRoundFinishedAt());
+            json.put("accountSwitchRoundResumeAt", snapshot.getAccountSwitchRoundResumeAt());
+            json.put("accountSwitchRoundSavedAt", snapshot.getAccountSwitchRoundSavedAt());
+            JSONArray visitedArray = new JSONArray();
+            for (String uid : snapshot.getAccountSwitchRoundVisited()) {
+                visitedArray.put(uid);
+            }
+            json.put("accountSwitchRoundVisited", visitedArray);
+            json.put("accountSwitchScheduledSwitchAt", snapshot.getAccountSwitchScheduledSwitchAt());
             JSONArray array = new JSONArray();
             for (Account account : snapshot.getAccountSwitchAccounts()) {
                 JSONObject object = new JSONObject();
                 object.put("uid", account.getUid());
-                object.put("switchEnabled", account.isSwitchEnabled());
                 if (!StringUtil.isEmpty(account.getLoginId())) {
                     object.put("loginId", account.getLoginId());
                 }
@@ -410,13 +549,9 @@ public final class AccountSwitchConfig {
             File file = getFile();
             boolean success = FileUtil.write2File(json.toString(2), file);
             if (success) {
-                // 写入后立即更新内存快照，读侧不再需要任何磁盘检查；
-                // 与后台文件监视共用 LOCK，避免旧内容覆盖刚写入的快照
-                synchronized (LOCK) {
-                    cache = snapshot.copy();
-                    cacheModified = file.exists() ? file.lastModified() : -1;
-                }
-                cleanupLegacyFlagFiles();
+                cache = snapshot.copy();
+                cacheModified = file.exists() ? file.lastModified() : -1;
+                cacheTime = System.currentTimeMillis();
             }
             return success;
         } catch (Throwable t) {
@@ -425,22 +560,7 @@ public final class AccountSwitchConfig {
         }
     }
 
-    /**
-     * 清理旧版本用于保存全局开关的空标识文件（slide_captcha_on/_off 等）。
-     * 这些值现在统一记录在 config_common.json 中。
-     */
-    private static void cleanupLegacyFlagFiles() {
-        for (String name : new String[]{
-                "slide_captcha_on", "slide_captcha_off",
-                "unlock_account_limit_on", "unlock_account_limit_off"}) {
-            File legacy = new File(FileUtil.CONFIG_DIRECTORY_FILE, name);
-            if (legacy.exists() && !legacy.delete()) {
-                Log.error(TAG + "#清理旧标识文件失败: " + legacy.getPath());
-            }
-        }
-    }
-
-    /** 过滤非法时间点并去重，保留用户输入顺序。支持 2/4/6 位：HH、HHmm、HHmmss。 */
+    /** 过滤非法时间点并去重，保留用户输入顺序。支持 2/4/6 位：HH、HHmm、HHmmss */
     private static List<String> normalizeScheduleTimes(List<String> source) {
         List<String> result = new ArrayList<>();
         if (source == null) {
@@ -496,9 +616,7 @@ public final class AccountSwitchConfig {
                         ? null : account.getLoginId().trim();
                 String name = StringUtil.isEmpty(account.getName())
                         ? null : account.getName().trim();
-                Account normalized = new Account(uid, loginId, name);
-                normalized.setSwitchEnabled(account.isSwitchEnabled());
-                unique.put(uid, normalized);
+                unique.put(uid, new Account(uid, loginId, name));
             }
         }
         return new ArrayList<>(unique.values());
@@ -528,12 +646,12 @@ public final class AccountSwitchConfig {
         return Math.min(minutes, MAX_INTERVAL_MINUTES);
     }
 
+    /** 一个支付宝登录账号：uid 为账号唯一标识，loginId 为登录名（界面显示用） */
     public static final class Account {
+
         private String uid;
         private String loginId;
         private String name;
-        /** 是否参与自动切换：列表里勾选的账号才会按顺序切换，未勾选的账号保留但不切换。 */
-        private boolean switchEnabled = true;
 
         public Account() {
         }
@@ -568,30 +686,61 @@ public final class AccountSwitchConfig {
             this.name = name;
         }
 
-        public boolean isSwitchEnabled() {
-            return switchEnabled;
-        }
-
-        public void setSwitchEnabled(boolean switchEnabled) {
-            this.switchEnabled = switchEnabled;
+        /** 界面统一显示登录名，其次显示昵称，最后退回 uid */
+        public String getDisplayName() {
+            if (!StringUtil.isEmpty(loginId)) {
+                return loginId;
+            }
+            if (!StringUtil.isEmpty(name)) {
+                return name;
+            }
+            return StringUtil.isEmpty(uid) ? "未知" : uid;
         }
 
         public Account copy() {
-            Account copy = new Account(uid, loginId, name);
-            copy.switchEnabled = switchEnabled;
-            return copy;
+            return new Account(uid, loginId, name);
         }
     }
 
+    /** 一份配置快照：读取时返回副本，避免调用方就地改到缓存 */
     public static final class Snapshot {
+
         private boolean accountSwitchEnabled;
         private int accountSwitchIntervalMinutes;
         private int accountSwitchRoundIntervalMinutes;
-        private boolean autoSlideCaptchaEnabled = true;
-        private boolean unlockAccountLimitEnabled = true;
         private String accountSwitchFinalAccountUid = "";
         private List<String> accountSwitchScheduleTimes = new ArrayList<>();
         private List<Account> accountSwitchAccounts = new ArrayList<>();
+        /** 自动处理滑动/拼图验证，默认开启 */
+        private boolean autoSlideCaptchaEnabled = true;
+        /** 解除登录账号数量限制，默认开启 */
+        private boolean unlockAccountLimitEnabled = true;
+        /** 本轮所有账号跑完的时刻（毫秒时间戳），0 表示本轮还没走完 */
+        private long accountSwitchRoundFinishedAt;
+        /** 轮次等待的到期时刻（毫秒时间戳），>0 表示正在等轮次间隔 */
+        private long accountSwitchRoundResumeAt;
+        /** 轮次状态最后一次落盘的时刻，用于判断这份状态是不是已经过期 */
+        private long accountSwitchRoundSavedAt;
+        /** 本轮已访问过的账号 uid */
+        private List<String> accountSwitchRoundVisited = new ArrayList<>();
+        /** 已触发但还没切完的定时切号时刻（毫秒时间戳），0 表示没有待执行的定时切号 */
+        private long accountSwitchScheduledSwitchAt;
+
+        public boolean isAutoSlideCaptchaEnabled() {
+            return autoSlideCaptchaEnabled;
+        }
+
+        public void setAutoSlideCaptchaEnabled(boolean autoSlideCaptchaEnabled) {
+            this.autoSlideCaptchaEnabled = autoSlideCaptchaEnabled;
+        }
+
+        public boolean isUnlockAccountLimitEnabled() {
+            return unlockAccountLimitEnabled;
+        }
+
+        public void setUnlockAccountLimitEnabled(boolean unlockAccountLimitEnabled) {
+            this.unlockAccountLimitEnabled = unlockAccountLimitEnabled;
+        }
 
         public boolean isAccountSwitchEnabled() {
             return accountSwitchEnabled;
@@ -614,24 +763,16 @@ public final class AccountSwitchConfig {
         }
 
         public void setAccountSwitchRoundIntervalMinutes(int accountSwitchRoundIntervalMinutes) {
-            this.accountSwitchRoundIntervalMinutes =
-                    clampMinutes(accountSwitchRoundIntervalMinutes);
+            this.accountSwitchRoundIntervalMinutes = clampMinutes(accountSwitchRoundIntervalMinutes);
         }
 
-        public boolean isAutoSlideCaptchaEnabled() {
-            return autoSlideCaptchaEnabled;
+        public List<Account> getAccountSwitchAccounts() {
+            return accountSwitchAccounts;
         }
 
-        public void setAutoSlideCaptchaEnabled(boolean autoSlideCaptchaEnabled) {
-            this.autoSlideCaptchaEnabled = autoSlideCaptchaEnabled;
-        }
-
-        public boolean isUnlockAccountLimitEnabled() {
-            return unlockAccountLimitEnabled;
-        }
-
-        public void setUnlockAccountLimitEnabled(boolean unlockAccountLimitEnabled) {
-            this.unlockAccountLimitEnabled = unlockAccountLimitEnabled;
+        public void setAccountSwitchAccounts(List<Account> accountSwitchAccounts) {
+            this.accountSwitchAccounts =
+                    accountSwitchAccounts == null ? new ArrayList<>() : accountSwitchAccounts;
         }
 
         public String getAccountSwitchFinalAccountUid() {
@@ -652,24 +793,45 @@ public final class AccountSwitchConfig {
                     ? new ArrayList<>() : accountSwitchScheduleTimes;
         }
 
-        public List<Account> getAccountSwitchAccounts() {
-            return accountSwitchAccounts;
+        public long getAccountSwitchRoundFinishedAt() {
+            return accountSwitchRoundFinishedAt;
         }
 
-        /** 参与自动切换的账号（勾选的），保持列表中的先后顺序。 */
-        public List<Account> getSwitchEnabledAccounts() {
-            List<Account> result = new ArrayList<>();
-            for (Account account : accountSwitchAccounts) {
-                if (account != null && account.isSwitchEnabled()) {
-                    result.add(account);
-                }
-            }
-            return result;
+        public void setAccountSwitchRoundFinishedAt(long accountSwitchRoundFinishedAt) {
+            this.accountSwitchRoundFinishedAt = Math.max(0L, accountSwitchRoundFinishedAt);
         }
 
-        public void setAccountSwitchAccounts(List<Account> accountSwitchAccounts) {
-            this.accountSwitchAccounts =
-                    accountSwitchAccounts == null ? new ArrayList<>() : accountSwitchAccounts;
+        public long getAccountSwitchRoundResumeAt() {
+            return accountSwitchRoundResumeAt;
+        }
+
+        public void setAccountSwitchRoundResumeAt(long accountSwitchRoundResumeAt) {
+            this.accountSwitchRoundResumeAt = Math.max(0L, accountSwitchRoundResumeAt);
+        }
+
+        public long getAccountSwitchRoundSavedAt() {
+            return accountSwitchRoundSavedAt;
+        }
+
+        public void setAccountSwitchRoundSavedAt(long accountSwitchRoundSavedAt) {
+            this.accountSwitchRoundSavedAt = Math.max(0L, accountSwitchRoundSavedAt);
+        }
+
+        public List<String> getAccountSwitchRoundVisited() {
+            return accountSwitchRoundVisited;
+        }
+
+        public void setAccountSwitchRoundVisited(List<String> accountSwitchRoundVisited) {
+            this.accountSwitchRoundVisited =
+                    accountSwitchRoundVisited == null ? new ArrayList<>() : accountSwitchRoundVisited;
+        }
+
+        public long getAccountSwitchScheduledSwitchAt() {
+            return accountSwitchScheduledSwitchAt;
+        }
+
+        public void setAccountSwitchScheduledSwitchAt(long accountSwitchScheduledSwitchAt) {
+            this.accountSwitchScheduledSwitchAt = Math.max(0L, accountSwitchScheduledSwitchAt);
         }
 
         public Snapshot copy() {
@@ -677,8 +839,6 @@ public final class AccountSwitchConfig {
             copy.accountSwitchEnabled = accountSwitchEnabled;
             copy.accountSwitchIntervalMinutes = accountSwitchIntervalMinutes;
             copy.accountSwitchRoundIntervalMinutes = accountSwitchRoundIntervalMinutes;
-            copy.autoSlideCaptchaEnabled = autoSlideCaptchaEnabled;
-            copy.unlockAccountLimitEnabled = unlockAccountLimitEnabled;
             copy.accountSwitchFinalAccountUid = accountSwitchFinalAccountUid;
             copy.accountSwitchScheduleTimes = new ArrayList<>(accountSwitchScheduleTimes);
             List<Account> list = new ArrayList<>();
@@ -688,6 +848,13 @@ public final class AccountSwitchConfig {
                 }
             }
             copy.accountSwitchAccounts = list;
+            copy.autoSlideCaptchaEnabled = autoSlideCaptchaEnabled;
+            copy.unlockAccountLimitEnabled = unlockAccountLimitEnabled;
+            copy.accountSwitchRoundFinishedAt = accountSwitchRoundFinishedAt;
+            copy.accountSwitchRoundResumeAt = accountSwitchRoundResumeAt;
+            copy.accountSwitchRoundSavedAt = accountSwitchRoundSavedAt;
+            copy.accountSwitchRoundVisited = new ArrayList<>(accountSwitchRoundVisited);
+            copy.accountSwitchScheduledSwitchAt = accountSwitchScheduledSwitchAt;
             return copy;
         }
     }

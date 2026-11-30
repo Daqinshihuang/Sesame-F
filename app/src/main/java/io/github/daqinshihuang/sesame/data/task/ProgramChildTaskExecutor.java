@@ -17,6 +17,11 @@ public class ProgramChildTaskExecutor implements ChildTaskExecutor {
     @Override
     public Boolean addChildTask(ModelTask.ChildModelTask childTask) {
         ThreadPoolExecutor threadPoolExecutor = getChildGroupThreadPool(childTask.getGroup());
+        // 线程池可能刚被 clearAllChildTask 关掉（切号时）：submit 会抛 RejectedExecutionException
+        if (threadPoolExecutor.isShutdown()) {
+            Log.record("子任务提交失败：线程池已关闭");
+            return false;
+        }
         Future<?> future;
         long execTime = childTask.getExecTime();
         if (execTime > 0) {
@@ -38,7 +43,7 @@ public class ProgramChildTaskExecutor implements ChildTaskExecutor {
                 } catch (Exception e) {
                     Log.printStackTrace(e);
                 } finally {
-                    childTask.getModelTask().removeChildTask(childTask.getId());
+                    childTask.getModelTask().removeChildTask(childTask);
                 }
             });
         } else {
@@ -48,7 +53,7 @@ public class ProgramChildTaskExecutor implements ChildTaskExecutor {
                 } catch (Exception e) {
                     Log.printStackTrace(e);
                 } finally {
-                    childTask.getModelTask().removeChildTask(childTask.getId());
+                    childTask.getModelTask().removeChildTask(childTask);
                 }
             });
         }
@@ -90,6 +95,12 @@ public class ProgramChildTaskExecutor implements ChildTaskExecutor {
         }
         groupChildTaskExecutorMap.clear();
         return true;
+    }
+
+    @Override
+    public Boolean isUsable() {
+        // 线程池被 clearAllChildTask 关掉后 map 会清空，视为不可用，需要重建
+        return !groupChildTaskExecutorMap.isEmpty();
     }
 
     private ThreadPoolExecutor getChildGroupThreadPool(String group) {

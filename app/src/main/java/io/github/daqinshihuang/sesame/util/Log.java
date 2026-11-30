@@ -65,7 +65,7 @@ public class Log {
     /** 通用运行日志（不在模块上下文时使用），tag 为 RUNTIME */
     private static final Logger runtimeLogger = XLog.tag("RUNTIME").printers(RUNTIME_FILE_PRINTER).build();
 
-    // Sesame-F 兼容：Xu 自动切号日志与通用简写，独立于原日志分类。
+    /** 切号日志（Sesame-F 融合补回，供 switchLog 使用），tag 为 SWITCH */
     private static final Logger switchLogger = XLog.tag("SWITCH").printers(RUNTIME_FILE_PRINTER).build();
 
     /**
@@ -179,8 +179,35 @@ public class Log {
      */
     private static volatile String accountLabel = null;
 
+    /**
+     * 当前线程绑定的账号简称。
+     * <p>切号时全局 {@link #accountLabel} 会立刻变成新账号，而旧账号的线程要等到下一个检查点
+     * 才真正退出，这期间它的日志会被打成新账号——看上去就是「两个账号在处理同一个任务」。
+     * 任务线程起跑时把当时的账号简称快照进本字段，日志就始终归到它自己所属的账号。
+     */
+    private static final ThreadLocal<String> THREAD_ACCOUNT_LABEL = new ThreadLocal<>();
+
     public static void setAccountLabel(String label) {
         accountLabel = StringUtil.isEmpty(label) ? null : label;
+    }
+
+    /** 当前全局账号简称（切号后会立刻变成新账号） */
+    public static String getAccountLabel() {
+        return accountLabel;
+    }
+
+    /** 绑定当前线程的账号简称：任务线程起跑时调用，使本线程的日志不再受切号影响 */
+    public static void bindThreadAccountLabel(String label) {
+        if (StringUtil.isEmpty(label)) {
+            THREAD_ACCOUNT_LABEL.remove();
+        } else {
+            THREAD_ACCOUNT_LABEL.set(label);
+        }
+    }
+
+    /** 解绑当前线程的账号简称（任务线程收尾时调用） */
+    public static void unbindThreadAccountLabel() {
+        THREAD_ACCOUNT_LABEL.remove();
     }
 
     /**
@@ -190,7 +217,11 @@ public class Log {
      * <p>查看器按「时间 tag: 正文」解析，前缀会落在正文里，不影响解析。
      */
     private static String withUser(String msg) {
-        String label = accountLabel;
+        // 线程绑定优先：切号期间旧账号线程的日志仍归旧账号，不会被新账号"抢走"
+        String label = THREAD_ACCOUNT_LABEL.get();
+        if (label == null) {
+            label = accountLabel;
+        }
         return label == null ? msg : "[" + label + "]" + msg;
     }
 
@@ -251,6 +282,22 @@ public class Log {
 
     public static void i(String s) {
         runtimeWrite(s);
+    }
+
+    /**
+     * 信息记录：模块一轮结束时输出的一行概况（如「游戏中心🎮[账号1]金币:120;今日签到:已签」）。
+     * <p>只写运行日志，不写模块分类文件——它是汇总行，不属于某个模块的「动作记录」，
+     * 写进分类文件会污染动作计数（模块汇总会误判本轮有操作）。
+     */
+    public static void info(String s) {
+        runtimeWrite(s);
+    }
+
+    /**
+     * 信息记录里的数值展示：null（接口失败/字段缺失）显示空格，读到真实值（含 0）正常显示。
+     */
+    public static String n(Integer value) {
+        return value == null ? " " : Integer.toString(value);
     }
 
     public static void i(String tag, String s) {
@@ -482,17 +529,9 @@ public class Log {
         }
     }
 
-    // ===== Sesame-F 兼容层：供移植自 Xu / GR 的能力调用，不改动原有逻辑 =====
+
+    // ===== Sesame-F 融合补回（GR 能力，byff 未包含） =====
     public static void switchLog(String s) {
         switchLogger.i(withUser(s));
     }
-
-    public static void info(String s) {
-        i(s);
-    }
-
-    public static String n(int v) {
-        return String.valueOf(v);
-    }
-
 }

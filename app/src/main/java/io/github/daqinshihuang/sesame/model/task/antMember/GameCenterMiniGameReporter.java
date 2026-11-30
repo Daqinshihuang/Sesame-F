@@ -1,10 +1,3 @@
-/*
- * ===== Sesame-F 能力融合 =====
- * 本文件移植自上游：Sesame-GR (Dragon813)
- * 原包名：见对应上游仓库（已隔离）
- * 现包名：io.github.daqinshihuang.sesame
- * 说明：保留上游版权与原有能力，仅统一包名、导入与兼容接口。
- */
 package io.github.daqinshihuang.sesame.model.task.antMember;
 
 import org.json.JSONObject;
@@ -100,7 +93,7 @@ public class GameCenterMiniGameReporter {
         public final String submitPath;
         /**
          * 部分厂商（mihuangame 系列）登录体必须带 channelAppId，值随游戏/平台不同，
-         * 例：躺平发育在支付宝通道是 529 ���微信 536）。0 表示不发送该字段。
+         * 例：躺平发育在支付宝通道是 529 、微信 536）。0 表示不发送该字段。
          */
         public final int channelAppId;
         /**
@@ -1369,7 +1362,7 @@ public class GameCenterMiniGameReporter {
     private static final String JY_SDK_TYPE = "minigame";
     private static final String JY_SDK_VER = "1.0.1";
     private static final String JY_CLIENT_VER = "7.2.5";
-    private static final String JY_PREF = "sesame_f_jingyou_sdk";
+    private static final String JY_PREF = "sesame_jingyou_sdk";
     private static final String[] JY_SIGN_KEYS = {"app_id", "channel_id", "aid", "ad_group", "sdk_ver",
             "sdk_type", "client_ver", "t", "trace_id", "device_id", "os", "os_ver"};
     private static final String JY_NUMBER_KEYS = ",t,aid,ad_group,user_id,";

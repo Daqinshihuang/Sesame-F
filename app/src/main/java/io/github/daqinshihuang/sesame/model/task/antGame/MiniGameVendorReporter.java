@@ -1,10 +1,3 @@
-/*
- * ===== Sesame-F 能力融合 =====
- * 本文件移植自上游：Sesame-GR (Dragon813)
- * 原包名：见对应上游仓库（已隔离）
- * 现包名：io.github.daqinshihuang.sesame
- * 说明：保留上游版权与原有能力，仅统一包名、导入与兼容接口。
- */
 package io.github.daqinshihuang.sesame.model.task.antGame;
 
 import android.content.Context;
@@ -2727,7 +2720,7 @@ public final class MiniGameVendorReporter {
 
     /** 流量学习到的 shryou 账号 uid（key=游戏 code，如 chengzhubiehuangzhang-zfb）。 */
     private static final Map<String, String> SHRYOU_UIDS = new HashMap<>();
-    private static final String SHRYOU_UID_PREF = "sesame_f_shryou_uid";
+    private static final String SHRYOU_UID_PREF = "sesame_shryou_uid";
 
     /**
      * 从游戏流量里学习 shryou 账号 uid。

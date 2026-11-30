@@ -1,69 +1,51 @@
-/*
- * ===== Sesame-F 能力融合 =====
- * 本文件移植自上游：Sesame-GR (Dragon813)
- * 原包名：见对应上游仓库（已隔离）
- * 现包名：io.github.daqinshihuang.sesame
- * 说明：保留上游版权与原有能力，仅统一包名、导入与兼容接口。
- */
 package io.github.daqinshihuang.sesame.data.modelFieldExt;
-
-import android.content.Context;
-import android.view.Gravity;
-import android.view.View;
-import android.view.ViewGroup;
-import android.widget.Button;
-import android.widget.LinearLayout;
-
-import androidx.appcompat.app.AlertDialog;
-import androidx.core.content.ContextCompat;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
+import java.util.ArrayList;
 import java.util.List;
 
-import io.github.daqinshihuang.sesame.R;
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig;
-import io.github.daqinshihuang.sesame.data.ModelField;
+import io.github.daqinshihuang.sesame.data.GlobalConfigField;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.StringUtil;
-import io.github.daqinshihuang.sesame.util.ToastUtil;
 
 /**
- * 切号最终保持账号（单选）：
- * 选项动态取自 config/config_common.json 的账号列表，选中项也保存到该文件。
- * 一轮账号全部切完后，切换到该账号等待「切号轮次间隔」，再开始运行。
+ * 常态保持账号（单选，全局配置）。
+ * <p>选项动态取自 config/config_common.json 的账号列表，选中项也保存到该文件。
+ * 一轮账号全部切完后，切换到该账号等待「切号轮次间隔」，再开始下一轮。
  */
-public class AccountSwitchFinalAccountModelField extends ModelField<Integer> {
+public class AccountSwitchFinalAccountModelField extends ChoiceModelField implements GlobalConfigField {
 
-    /** 界面加载时的账号 uid 顺序，用于把单选下标还原成 uid（避免保存时列表顺序刚被调整而选错账号）。 */
-    private volatile List<String> optionUids = java.util.Collections.emptyList();
+    /** 界面加载时的账号 uid 顺序，用于把单选下标还原成 uid（避免保存时列表顺序刚被调整而选错账号） */
+    private volatile List<String> optionUids = new ArrayList<>();
 
     public AccountSwitchFinalAccountModelField(String code, String name) {
-        super(code, name, 0);
+        super(code, name, 0, new String[]{"暂无账号"});
     }
 
     @Override
     @JsonIgnore
-    public String getType() {
-        return "CHOICE";
-    }
-
-    @Override
-    @JsonIgnore
-    public Object getExpandKey() {
-        List<AccountSwitchConfig.Account> accounts = AccountSwitchConfig.getSwitchEnabledAccounts();
+    public String[] getExpandKey() {
+        List<AccountSwitchConfig.Account> accounts = AccountSwitchConfig.getAccountSwitchAccounts();
         if (accounts.isEmpty()) {
-            optionUids = java.util.Collections.emptyList();
+            optionUids = new ArrayList<>();
             return new String[]{"暂无账号"};
         }
         String[] keys = new String[accounts.size()];
-        List<String> uids = new java.util.ArrayList<>(accounts.size());
+        List<String> uids = new ArrayList<>(accounts.size());
         for (int i = 0; i < accounts.size(); i++) {
-            keys[i] = displayName(accounts.get(i));
+            keys[i] = accounts.get(i).getDisplayName();
             uids.add(accounts.get(i).getUid());
         }
         optionUids = uids;
         return keys;
+    }
+
+    @Override
+    public void clampValue() {
+        // 选项是动态的（账号列表会变），不能按构造时的固定选项数组判定越界：
+        // 下标由 selectedIndex() 自己保证落在当前账号列表范围内
     }
 
     @Override
@@ -74,7 +56,10 @@ public class AccountSwitchFinalAccountModelField extends ModelField<Integer> {
     @Override
     @JsonIgnore
     public String getConfigValue() {
-        return String.valueOf(selectedIndex());
+        // 用 uid 而不是下标：账号列表会变（新增/删除账号、支付宝侧登录了新账号），
+        // 下标会指向别的账号，常态保持账号就悄悄变成了另一个账号。
+        String uid = AccountSwitchConfig.getAccountSwitchFinalAccountUid();
+        return StringUtil.isEmpty(uid) ? "" : uid;
     }
 
     @Override
@@ -84,65 +69,68 @@ public class AccountSwitchFinalAccountModelField extends ModelField<Integer> {
             return;
         }
         try {
-            int index = Integer.parseInt(configValue.trim());
-            String uid = null;
-            List<String> uids = optionUids;
-            if (index >= 0 && index < uids.size()) {
-                uid = uids.get(index);
-            }
-            if (StringUtil.isEmpty(uid)) {
-                List<AccountSwitchConfig.Account> accounts = AccountSwitchConfig.getSwitchEnabledAccounts();
-                if (index >= 0 && index < accounts.size()) {
-                    uid = accounts.get(index).getUid();
-                }
-            }
-            if (!StringUtil.isEmpty(uid)) {
-                AccountSwitchConfig.setAccountSwitchFinalAccountUid(uid);
-            }
+            applyGlobalValue(configValue.trim());
         } catch (Throwable t) {
-            Log.printStackTrace("AccountSwitchFinalAccountModelField#保存最终保持账号失败", t);
+            Log.printStackTrace("AccountSwitchFinalAccountModelField#保存常态保持账号失败", t);
         }
+    }
+
+    /**
+     * 只更新内存副本，不落盘：公共配置文件的写入只发生在 {@link #applyGlobalValue(Object)}，
+     * 避免字段构造时（模型初始化）就把默认值写进文件、覆盖用户设置。
+     */
+    @Override
+    public void setObjectValue(Object objectValue) {
+        super.setObjectValue(selectedIndex());
     }
 
     @Override
-    public View getView(Context context) {
-        Button btn = new Button(context);
-        btn.setText(getName());
-        btn.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        btn.setTextColor(ContextCompat.getColor(context, R.color.button));
-        btn.setBackground(ContextCompat.getDrawable(context, R.drawable.button));
-        btn.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        btn.setMinHeight(150);
-        btn.setMaxHeight(180);
-        btn.setPaddingRelative(40, 0, 40, 0);
-        btn.setAllCaps(false);
-        btn.setOnClickListener(v -> showChoiceDialog(v.getContext()));
-        return btn;
-    }
-
-    private void showChoiceDialog(Context context) {
-        List<AccountSwitchConfig.Account> accounts = AccountSwitchConfig.getSwitchEnabledAccounts();
-        if (accounts.isEmpty()) {
-            ToastUtil.show(context, "暂无参与切换的账号，请先在账号顺序配置列表里勾选");
+    public void applyGlobalValue(Object value) {
+        if (value == null) {
+            super.setObjectValue(selectedIndex());
             return;
         }
-        String[] keys = new String[accounts.size()];
-        for (int i = 0; i < accounts.size(); i++) {
-            keys[i] = displayName(accounts.get(i));
+        String raw = String.valueOf(value).trim();
+        if (StringUtil.isEmpty(raw)) {
+            super.setObjectValue(selectedIndex());
+            return;
         }
-        final int[] checked = {selectedIndex()};
-        new AlertDialog.Builder(context)
-                .setTitle(getName())
-                .setSingleChoiceItems(keys, checked[0], (dialog, which) -> checked[0] = which)
-                .setPositiveButton(R.string.ok,
-                        (dialog, which) -> setConfigValue(String.valueOf(checked[0])))
-                .setNegativeButton(R.string.cancel, null)
-                .show();
+        /*
+         * 值是账号 uid，直接按 uid 保存 —— 账号列表变化不会让常态保持账号指错人。
+         * 兼容旧数据：老版本存的是下标，若这个「uid」在账号列表里找不到，
+         * 但它又是个纯数字，就当作旧下标处理（按当前列表重新定位）。
+         */
+        List<AccountSwitchConfig.Account> accounts =
+                AccountSwitchConfig.getAccountSwitchAccounts();
+        boolean found = false;
+        for (AccountSwitchConfig.Account account : accounts) {
+            if (account != null && raw.equals(account.getUid())) {
+                found = true;
+                break;
+            }
+        }
+        if (!found && raw.chars().allMatch(Character::isDigit)) {
+            try {
+                int index = Integer.parseInt(raw);
+                if (index >= 0 && index < accounts.size()
+                        && accounts.get(index) != null) {
+                    AccountSwitchConfig.setAccountSwitchFinalAccountUid(
+                            accounts.get(index).getUid());
+                    super.setObjectValue(selectedIndex());
+                    return;
+                }
+            } catch (Exception ignored) {
+                // 不是合法下标，按 uid 处理
+            }
+        }
+        if (found) {
+            AccountSwitchConfig.setAccountSwitchFinalAccountUid(raw);
+        }
+        super.setObjectValue(selectedIndex());
     }
 
     private int selectedIndex() {
-        List<AccountSwitchConfig.Account> accounts = AccountSwitchConfig.getSwitchEnabledAccounts();
+        List<AccountSwitchConfig.Account> accounts = AccountSwitchConfig.getAccountSwitchAccounts();
         if (accounts.isEmpty()) {
             return 0;
         }
@@ -156,19 +144,5 @@ public class AccountSwitchFinalAccountModelField extends ModelField<Integer> {
             }
         }
         return 0;
-    }
-
-    private static String displayName(AccountSwitchConfig.Account account) {
-        if (account == null) {
-            return "未知";
-        }
-        // 与账号列表保持一致，用登录名(loginId)显示
-        if (!StringUtil.isEmpty(account.getLoginId())) {
-            return account.getLoginId();
-        }
-        if (!StringUtil.isEmpty(account.getName())) {
-            return account.getName();
-        }
-        return StringUtil.isEmpty(account.getUid()) ? "未知" : account.getUid();
     }
 }

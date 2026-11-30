@@ -26,7 +26,7 @@ public class FileUtil {
     /** 账号目录名白名单：uid 由宿主给出，拼进路径前必须挡住「..」与路径分隔符 */
     private static final Pattern USER_ID_PATTERN = Pattern.compile("[0-9A-Za-z_-]+");
     //路径
-    public static final String CONFIG_DIRECTORY_NAME = "sesame-F";
+    public static final String CONFIG_DIRECTORY_NAME = "sesame-M";
     public static final File MAIN_DIRECTORY_FILE = getMainDirectoryFile();
     public static final File CONFIG_DIRECTORY_FILE = getConfigDirectoryFile();
     public static final File LOG_DIRECTORY_FILE = getLogDirectoryFile();
@@ -477,7 +477,7 @@ public class FileUtil {
     }
 
     /**
-     * 宿主私有目录 sesame-F（与共享目录同名，仅宿主可读写）。必须在读令牌前调用：
+     * 宿主私有目录 sesame-M（与共享目录同名，仅宿主可读写）。必须在读令牌前调用：
      * 未初始化时 {@link #getHttpTokenFile()} 直接抛错而不回退共享目录——那里的令牌等于公开。
      */
     public static void initPrivateDirectory(Context context) {
@@ -726,6 +726,26 @@ public class FileUtil {
 
     public static File getGoldenBeansMallItemMapFile() {
         return getFile(MAIN_DIRECTORY_FILE, "GoldenBeansMallItem.json");
+    }
+
+    /**
+     * 游戏任务收集表（MiniGameTaskListMap），所有账号共用：
+     * key=任务名[描述]，value=出现过的任务列表类集合。
+     */
+    public static File getMiniGameTaskListMapFile() {
+        return getFile(MAIN_DIRECTORY_FILE, "MiniGameTask.json");
+    }
+
+    /**
+     * 游戏任务收集表的图标缓存（key=任务名[描述]，value=图标地址），与 MiniGameTask.json 平级。
+     */
+    public static File getMiniGameTaskIconMapFile() {
+        return getFile(MAIN_DIRECTORY_FILE, "MiniGameTaskIcon.json");
+    }
+
+    /** 游戏任务适配表（MiniGameTaskTable），与 MiniGameTask.json 平级；缺失/损坏时由默认表重建。 */
+    public static File getMiniGameTaskTableFile() {
+        return getFile(MAIN_DIRECTORY_FILE, "MiniGameTaskTable.json");
     }
     
     /** 自动拉黑记录（含日期），用于"超期自动解禁重试" */
@@ -1136,27 +1156,18 @@ public class FileUtil {
         return file.delete();
     }
 
-    // ===== Sesame-F 兼容：供移植自 GR 的任务映射表读取本地文件 =====
+    // ===== Sesame-F 融合补回（GR 能力，byff 未包含） =====
     public static File getAntFarmChickenChefTaskListMapFile() {
         return fusionMapFile("AntFarmChickenChefTask.json");
     }
+
+    // ===== Sesame-F 融合补回（GR 能力，byff 未包含） =====
 
     public static File getAntOrchardDrawTaskListMapFile() {
         return fusionMapFile("AntOrchardDrawTask.json");
     }
 
-    public static File getMiniGameTaskListMapFile() {
-        return fusionMapFile("MiniGameTask.json");
-    }
-
-    public static File getMiniGameTaskTableFile() {
-        return fusionMapFile("MiniGameTaskTable.json");
-    }
-
-    public static File getMiniGameTaskIconMapFile() {
-        return fusionMapFile("MiniGameTaskIcon.json");
-    }
-
+    /** Sesame-F 融合补回：GR 各类 Map 文件统一存放路径 */
     private static File fusionMapFile(String name) {
         File file = new File(getMainDirectoryFile(), name);
         if (file.exists() && file.isDirectory()) {

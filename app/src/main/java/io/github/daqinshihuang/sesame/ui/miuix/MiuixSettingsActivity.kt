@@ -44,12 +44,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import io.github.daqinshihuang.sesame.data.ConfigPreload
 import io.github.daqinshihuang.sesame.data.ConfigV2
+import io.github.daqinshihuang.sesame.data.GlobalConfigField
 import io.github.daqinshihuang.sesame.data.Model
 import io.github.daqinshihuang.sesame.data.ModelField
 import io.github.daqinshihuang.sesame.data.ModelGroup
+import io.github.daqinshihuang.sesame.data.modelFieldExt.ChoiceModelField
 import io.github.daqinshihuang.sesame.data.modelFieldExt.EmptyModelField
 import io.github.daqinshihuang.sesame.data.modelFieldExt.IntegerModelField
-import io.github.daqinshihuang.sesame.data.modelFieldExt.ListModelField
 import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectAndCountModelField
 import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectAndCountOneModelField
 import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectModelField
@@ -61,8 +62,6 @@ import io.github.daqinshihuang.sesame.util.JsonUtil
 import io.github.daqinshihuang.sesame.util.Log
 import io.github.daqinshihuang.sesame.util.StringUtil
 import io.github.daqinshihuang.sesame.util.ToastUtil
-import org.json.JSONArray
-import org.json.JSONObject
 import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -350,11 +349,21 @@ private fun buildFieldHits(query: String): List<FieldHit> {
 /**
  * 配置字段编辑项（原地展开编辑）。变更只调 setObjectValue() 写内存，落盘交给页面退出流程，
  * 否则每次拨开关、每次提交输入都要做一次全量序列化 + 写盘 + 备份检查。
+ *
+ * @param onGlobalChanged 全局字段（切号等）改动时的回调：这类字段的值已经即时写进公共配置文件，
+ *   不走账号配置的落盘流程，页面需要单独提示"已保存"。
+ * @param refreshKey 变化时强制重算摘要。字段值存在文件里而不是 Compose 状态里，
+ *   改完之后摘要不会自己刷新，调用方把版本号传进来即可触发重算。
  */
 @Composable
-fun FieldItem(field: ModelField<*>, onFieldChanged: (() -> Unit)? = null) {
+fun FieldItem(
+    field: ModelField<*>,
+    onFieldChanged: (() -> Unit)? = null,
+    onGlobalChanged: (() -> Unit)? = null,
+    refreshKey: Int = 0
+) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        FieldItemBody(field, onFieldChanged)
+        FieldItemBody(field, onFieldChanged, onGlobalChanged, refreshKey)
         // 字段说明统一在这里渲染；BOOLEAN 的说明由 SwitchPreference(summary) 承载，不重复
         val description = field.description
         if (field.type != "BOOLEAN" && !description.isNullOrBlank()) {
@@ -369,11 +378,24 @@ fun FieldItem(field: ModelField<*>, onFieldChanged: (() -> Unit)? = null) {
 }
 
 @Composable
-private fun FieldItemBody(field: ModelField<*>, onFieldChanged: (() -> Unit)? = null) {
+private fun FieldItemBody(
+    field: ModelField<*>,
+    onFieldChanged: (() -> Unit)? = null,
+    onGlobalChanged: (() -> Unit)? = null,
+    refreshKey: Int = 0
+) {
     // 用字段名唯一标识展开状态，避免 LazyColumn 复用导致错位
     val fieldKey = "${field.type}:${field.name}"
     var expanded by remember { mutableStateOf(false) }
     var expandedFieldKey by remember { mutableStateOf<String?>(null) }
+    // 全局字段（切号等）值存在公共配置文件里：改动即时落盘，不进账号配置
+    val globalField = field as? GlobalConfigField
+    // 全局字段改动：写公共文件 + 通知页面（账号配置的落盘流程看不到这类改动）
+    fun applyGlobal(value: Any?) {
+        globalField?.applyGlobalValue(value)
+        onGlobalChanged?.invoke()
+        onFieldChanged?.invoke()
+    }
     when {
         field.type == "BOOLEAN" -> {
             // 以字段编码为 key：行被复用/重排时不要沿用上一个字段的勾选状态
@@ -384,9 +406,7 @@ private fun FieldItemBody(field: ModelField<*>, onFieldChanged: (() -> Unit)? = 
                 checked = checked,
                 onCheckedChange = {
                     checked = it
-                    // 统一走 setConfigValue：AccountSwitchBooleanModelField 等全局字段
-                    // 只重写了 setConfigValue（写 config_common.json），setObjectValue 不会落全局配置
-                    field.setConfigValue(it.toString())
+                    if (globalField != null) applyGlobal(it) else field.setObjectValue(it)
                     onFieldChanged?.invoke()
                 }
             )
@@ -429,7 +449,11 @@ private fun FieldItemBody(field: ModelField<*>, onFieldChanged: (() -> Unit)? = 
                             val belowMin = lowerLimit != null && (parsed == null || parsed < lowerLimit)
                             val aboveMax = maxLimit != null && (parsed == null || parsed > maxLimit)
                             if (!belowMin && !aboveMax) {
-                                field.setConfigValue(parsed.toString())
+                                if (globalField != null) {
+                                    applyGlobal(parsed.toString())
+                                } else {
+                                    field.setConfigValue(parsed.toString())
+                                }
                                 onFieldChanged?.invoke()
                             }
                         },
@@ -459,7 +483,11 @@ private fun FieldItemBody(field: ModelField<*>, onFieldChanged: (() -> Unit)? = 
                         value = text,
                         onValueChange = {
                             text = it
-                            field.setObjectValue(it)
+                            if (globalField != null) {
+                                applyGlobal(it)
+                            } else {
+                                field.setObjectValue(it)
+                            }
                             onFieldChanged?.invoke()
                         },
                         label = "",
@@ -470,6 +498,18 @@ private fun FieldItemBody(field: ModelField<*>, onFieldChanged: (() -> Unit)? = 
 
         field.type == "READ_TEXT" || field.type == "URL_TEXT" -> {
             ArrowPreference(title = field.name ?: "", summary = field.configValue)
+        }
+
+        field.type == "ACCOUNT_LIST" -> {
+            // 账号顺序有专门的编辑页（上下移动 + 保存）
+            val context = LocalContext.current
+            ArrowPreference(
+                title = field.name ?: "",
+                summary = field.configValue,
+                onClick = {
+                    context.startActivity(Intent(context, MiuixAccountOrderActivity::class.java))
+                }
+            )
         }
 
         field.type in listOf("SELECT", "SELECT_ONE", "SELECT_AND_COUNT", "SELECT_AND_COUNT_ONE") -> {} // 由 GroupFieldsPage 处理
@@ -499,13 +539,11 @@ private fun FieldItemBody(field: ModelField<*>, onFieldChanged: (() -> Unit)? = 
                         value = text,
                         onValueChange = { input ->
                             text = input
-                            val newList = input.lines().map { it.trim() }.filter { it.isNotEmpty() }
-                            // 逗号分隔列表（含 AccountSwitchTimesModelField 定时切号）走 setConfigValue，
-                            // 保证全局配置落盘；其余 LIST 字段维持原路径
-                            if (field is ListModelField.ListJoinCommaToStringModelField) {
-                                field.setConfigValue(newList.joinToString(","))
+                            val lines = input.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                            if (globalField != null) {
+                                applyGlobal(lines)
                             } else {
-                                field.setObjectValue(newList)
+                                field.setObjectValue(lines)
                             }
                             onFieldChanged?.invoke()
                         },
@@ -518,9 +556,8 @@ private fun FieldItemBody(field: ModelField<*>, onFieldChanged: (() -> Unit)? = 
         }
 
         field.type == "CHOICE" -> {
-            // 通用化：ChoiceModelField 与 AccountSwitchFinalAccountModelField（常态保持账号）
-            // 都通过 getExpandKey() 提供选项，不再强转 ChoiceModelField
-            val choiceArray = (field.expandKey as? Array<*>)?.map { it.toString() } ?: emptyList()
+            val cmf = field as? ChoiceModelField
+            val choiceArray = cmf?.expandKey ?: emptyArray()
             val current = field.value as? Int ?: 0
             if (expandedFieldKey != fieldKey) {
                 expanded = false
@@ -544,89 +581,14 @@ private fun FieldItemBody(field: ModelField<*>, onFieldChanged: (() -> Unit)? = 
                             selected = sel == index,
                             onClick = {
                                 sel = index
-                                // setConfigValue 兼容普通 ChoiceModelField（下标）与
-                                // AccountSwitchFinalAccountModelField（下标→uid 写全局配置）
-                                field.setConfigValue(index.toString())
+                                if (globalField != null) {
+                                    applyGlobal(index)
+                                } else {
+                                    field.setObjectValue(index)
+                                }
                                 onFieldChanged?.invoke()
                             }
                         )
-                    }
-                }
-            }
-        }
-
-        field.type == "ACCOUNT_LIST" -> {
-            // 账号顺序配置列表：勾选参与切号 + ↑↓ 调整顺序，写回 config/config_common.json
-            if (expandedFieldKey != fieldKey) {
-                expanded = false
-                expandedFieldKey = null
-            }
-            var rows by remember(field.code) { mutableStateOf(accountSwitchRows(field)) }
-            ArrowPreference(
-                title = field.name ?: "",
-                summary = "账号数：${rows.size}",
-                onClick = {
-                    expanded = !expanded
-                    expandedFieldKey = fieldKey
-                    if (expanded) {
-                        // 展开时重读，拿到宿主进程同步过来的最新账号列表
-                        rows = accountSwitchRows(field)
-                    }
-                }
-            )
-            if (expanded) {
-                Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                    Text(
-                        text = if (rows.isEmpty()) "暂无账号，启动模块后会自动读取支付宝登录账号"
-                        else "勾选的账号参与自动切换，顺序即切换顺序",
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                    )
-                    rows.forEachIndexed { index, row ->
-                        key(row.uid) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(Modifier.weight(1f)) {
-                                    CheckboxPreference(
-                                        title = row.showName,
-                                        summary = row.label,
-                                        checked = row.enabled,
-                                        onCheckedChange = { checked ->
-                                            rows = rows.toMutableList().apply {
-                                                set(index, row.copy(enabled = checked))
-                                            }
-                                            saveAccountSwitchRows(field, rows)
-                                            onFieldChanged?.invoke()
-                                        }
-                                    )
-                                }
-                                if (index > 0) {
-                                    TextButton(text = "↑", onClick = {
-                                        rows = rows.toMutableList().apply {
-                                            val prev = get(index - 1)
-                                            set(index - 1, get(index))
-                                            set(index, prev)
-                                        }
-                                        saveAccountSwitchRows(field, rows)
-                                        onFieldChanged?.invoke()
-                                    })
-                                }
-                                if (index < rows.lastIndex) {
-                                    TextButton(text = "↓", onClick = {
-                                        rows = rows.toMutableList().apply {
-                                            val next = get(index + 1)
-                                            set(index + 1, get(index))
-                                            set(index, next)
-                                        }
-                                        saveAccountSwitchRows(field, rows)
-                                        onFieldChanged?.invoke()
-                                    })
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -636,35 +598,4 @@ private fun FieldItemBody(field: ModelField<*>, onFieldChanged: (() -> Unit)? = 
             Text(text = field.name ?: "", color = MiuixTheme.colorScheme.onBackground)
         }
     }
-}
-
-/** 账号顺序配置列表的行数据（来自 AccountSwitchListModelField.getExpandValue） */
-private data class AccountSwitchRow(
-    val uid: String,
-    val showName: String,
-    val label: String,
-    val enabled: Boolean
-)
-
-private fun accountSwitchRows(field: ModelField<*>): List<AccountSwitchRow> {
-    val raw = field.expandValue as? List<*> ?: return emptyList()
-    return raw.mapNotNull { item ->
-        val map = item as? Map<*, *> ?: return@mapNotNull null
-        val uid = map["id"]?.toString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-        AccountSwitchRow(
-            uid = uid,
-            showName = map["showName"]?.toString()?.takeIf { it.isNotBlank() } ?: uid,
-            label = map["name"]?.toString() ?: uid,
-            enabled = map["switchEnabled"] as? Boolean ?: true
-        )
-    }
-}
-
-/** 顺序与勾选状态写回全局配置；字段实现会自动追加缺失账号，防止误删 */
-private fun saveAccountSwitchRows(field: ModelField<*>, rows: List<AccountSwitchRow>) {
-    val array = JSONArray()
-    rows.forEach { row ->
-        array.put(JSONObject().put("uid", row.uid).put("switchEnabled", row.enabled))
-    }
-    field.setConfigValue(array.toString())
 }
