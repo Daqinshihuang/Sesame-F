@@ -181,9 +181,9 @@ public class NotificationUtil {
         try {
             long now = System.currentTimeMillis();
             String lastPart = "上次执行  " + TimeUtil.getTimeStr(now);
-            long shown = effectiveNextExecTime();
-            if (shown > 0) {
-                lastPart += "  下次执行 " + TimeUtil.getTimeStr(shown);
+            if (nextExecTime > 0) {
+                lastPart += "  下次执行 " + TimeUtil.getTimeStr(nextExecTime);
+                nextExecTime = 0;
             }
             contentText = lastPart;
             lastNoticeTime = now;
@@ -191,39 +191,6 @@ public class NotificationUtil {
         } catch (Exception e) {
             Log.printStackTrace(e);
         }
-    }
-
-    /**
-     * 算出真正要显示的「下次执行」时刻。
-     * <p>取「执行间隔排出来的时刻」与「下一个定时切号时刻」里更早的那个：
-     * 定时切号是抢占式的 —— 到点会终止当前任务、切到保持账号并跑一轮，
-     * 所以在它之前不会有别的动作了，状态栏该显示它而不是更晚的执行间隔。
-     * <p>轮次等待中的「下次执行」由调用方显式传入（那是轮次到期时刻），
-     * 不走这个方法 —— 那段时间里根本不看执行间隔。
-     */
-    private static long effectiveNextExecTime() {
-        long intervalTime = nextExecTime;
-        nextExecTime = 0;
-        long scheduled = 0L;
-        long pending = 0L;
-        try {
-            pending = io.github.aw1y2z.sesame.hook.AccountSwitchController
-                    .getPendingScheduledSwitchAt();
-            if (pending <= 0) {
-                scheduled = io.github.aw1y2z.sesame.hook.AccountSwitchController
-                        .getNextScheduledSwitchAt();
-            }
-        } catch (Throwable ignored) {
-            // 定时切号功能不可用时按普通执行间隔显示
-        }
-        // 定时切号已经触发、正等着切换：那一刻就会终止当前任务并重跑一轮
-        if (pending > 0) {
-            return pending;
-        }
-        if (scheduled > 0 && (intervalTime <= 0 || scheduled < intervalTime)) {
-            return scheduled;
-        }
-        return intervalTime;
     }
 
     /**
@@ -291,13 +258,7 @@ public class NotificationUtil {
      */
     public static void updateIdleText(long explicitNextExecTime) {
         try {
-            long shown;
-            if (explicitNextExecTime > 0) {
-                // 轮次等待中：调用方给的是轮次到期时刻，那才是下一轮真正开跑的时间
-                shown = explicitNextExecTime;
-            } else {
-                shown = effectiveNextExecTime();
-            }
+            long shown = explicitNextExecTime > 0 ? explicitNextExecTime : nextExecTime;
             String text = "等待执行";
             if (shown > 0) {
                 text += "  下次执行 " + TimeUtil.getTimeStr(shown);
