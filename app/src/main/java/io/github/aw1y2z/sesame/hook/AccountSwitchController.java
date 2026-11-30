@@ -235,6 +235,50 @@ public final class AccountSwitchController {
     }
 
     /**
+     * 找出落在 {@code (from, to]} 区间内的最近一个「切换账号定时执行」时间点。
+     * <p>状态栏的「下次执行」要用它：本轮执行结束到下次执行之间，
+     * 如果正好有一个定时切号时间点，那一刻就会终止当前任务并切到保持账号重跑一轮 ——
+     * 也就是说这一轮里不会有别的动作了，状态栏该显示那个定时点，
+     * 而不是更晚的「下次执行」时刻。
+     *
+     * @param from 区间起点（不含），通常是本轮执行结束的时刻
+     * @param to   区间终点（含），通常是执行间隔排出来的下次执行时刻
+     * @return 命中的时间点；区间内没有时间点时返回 0
+     */
+    public static long findSchedulePointIn(long from, long to) {
+        if (to <= from) {
+            return 0L;
+        }
+        try {
+            AccountSwitchConfig.Snapshot config = AccountSwitchConfig.read();
+            if (!config.isAccountSwitchEnabled()) {
+                return 0L;
+            }
+            List<String> times = config.getAccountSwitchScheduleTimes();
+            if (times == null || times.isEmpty()) {
+                return 0L;
+            }
+            long best = 0L;
+            for (String time : times) {
+                if (StringUtil.isEmpty(time)) {
+                    continue;
+                }
+                Calendar calendar = TimeUtil.getCalendarByTimeStr(System.currentTimeMillis(), time);
+                if (calendar == null) {
+                    continue;
+                }
+                long at = calendar.getTimeInMillis();
+                if (at > from && at <= to && (best == 0L || at < best)) {
+                    best = at;
+                }
+            }
+            return best;
+        } catch (Throwable t) {
+            return 0L;
+        }
+    }
+
+    /**
      * 账号开始运行（没有换账号）：刷新运行起点即可。
      * <p>驻留计时与轮次等待状态**不能**在这里重置：
      * 重载配置（{@code runInit}）也会走到这里，那不是换账号。
@@ -1211,6 +1255,13 @@ public final class AccountSwitchController {
         scheduledRetryCount = 0;
         scheduledSwitchAt = System.currentTimeMillis() + SCHEDULE_SWITCH_DELAY_MILLIS;
         Log.record("自动切号🔄️ 定时切号时间到，已终止当前账号任务，20 秒后切换到保持账号");
+        /*
+         * 刷新状态栏：任务已被终止，不会再有模块任务跑完，
+         * updateLastExecText 也就不会被调用，通知会停在刚才显示的定时点时刻 ——
+         * 而那个时刻已经到点了。重新算一次，这会儿区间内已经没有定时点了，
+         * 显示的会是执行间隔排出来的下一次执行时刻。
+         */
+        NotificationUtil.updateIdleText();
     }
 
     /**

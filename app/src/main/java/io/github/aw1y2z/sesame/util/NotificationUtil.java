@@ -181,9 +181,9 @@ public class NotificationUtil {
         try {
             long now = System.currentTimeMillis();
             String lastPart = "上次执行  " + TimeUtil.getTimeStr(now);
-            if (nextExecTime > 0) {
-                lastPart += "  下次执行 " + TimeUtil.getTimeStr(nextExecTime);
-                nextExecTime = 0;
+            long shown = effectiveNextExecTime(now);
+            if (shown > 0) {
+                lastPart += "  下次执行 " + TimeUtil.getTimeStr(shown);
             }
             contentText = lastPart;
             lastNoticeTime = now;
@@ -191,6 +191,34 @@ public class NotificationUtil {
         } catch (Exception e) {
             Log.printStackTrace(e);
         }
+    }
+
+    /**
+     * 算出状态栏该显示的「下次执行」时刻。
+     * <p>规则：**本轮结束 → 下次执行**这个区间内如果落有「切换账号定时执行」时间点，
+     * 就显示那个时间点；否则显示执行间隔排出来的时刻。
+     * <p>原因：定时切号是抢占式的 —— 到点会终止当前任务、切到保持账号并重跑一轮。
+     * 那一刻之前这一轮里不会再有别的动作，所以「下次执行」应该是那个定时点，
+     * 而不是更晚的执行间隔时刻。
+     * <p>例：本轮 7:05 结束、执行间隔排到 7:30:25，定时切号设在 7:20
+     * → 显示「下次执行 7:20」（而不是 7:30:25）。
+     */
+    private static long effectiveNextExecTime(long now) {
+        long intervalTime = nextExecTime;
+        nextExecTime = 0;
+        if (intervalTime <= 0) {
+            return 0L;
+        }
+        try {
+            long scheduled = io.github.aw1y2z.sesame.hook.AccountSwitchController
+                    .findSchedulePointIn(now, intervalTime);
+            if (scheduled > 0) {
+                return scheduled;
+            }
+        } catch (Throwable ignored) {
+            // 定时切号功能不可用时按普通执行间隔显示
+        }
+        return intervalTime;
     }
 
     /**
@@ -258,7 +286,13 @@ public class NotificationUtil {
      */
     public static void updateIdleText(long explicitNextExecTime) {
         try {
-            long shown = explicitNextExecTime > 0 ? explicitNextExecTime : nextExecTime;
+            long shown;
+            if (explicitNextExecTime > 0) {
+                // 轮次等待中：调用方给的是轮次到期时刻，那才是下一轮真正开跑的时间
+                shown = explicitNextExecTime;
+            } else {
+                shown = effectiveNextExecTime(System.currentTimeMillis());
+            }
             String text = "等待执行";
             if (shown > 0) {
                 text += "  下次执行 " + TimeUtil.getTimeStr(shown);
