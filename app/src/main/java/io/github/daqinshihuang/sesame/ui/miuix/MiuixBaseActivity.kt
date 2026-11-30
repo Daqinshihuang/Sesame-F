@@ -7,6 +7,7 @@ import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.core.view.WindowCompat
 import io.github.daqinshihuang.sesame.data.AppConfig
@@ -33,12 +34,18 @@ open class MiuixBaseActivity : AppCompatActivity() {
      */
     protected fun setAppContent(content: @Composable () -> Unit) {
         setContent {
+            // 外观偏好：Monet 动态取色（Android 12+，跟随系统壁纸）
+            LaunchedEffect(Unit) { LiquidGlass.ensureLoaded(this@MiuixBaseActivity) }
+            val monet = LiquidGlass.monetEnabled && LiquidGlass.monetSupported
             val colorSchemeMode = when {
-                AppConfig.INSTANCE.followSystem != false -> ColorSchemeMode.System
-                AppConfig.INSTANCE.darkMode == true -> ColorSchemeMode.Dark
-                else -> ColorSchemeMode.Light
+                AppConfig.INSTANCE.followSystem != false ->
+                    if (monet) ColorSchemeMode.MonetSystem else ColorSchemeMode.System
+                AppConfig.INSTANCE.darkMode == true ->
+                    if (monet) ColorSchemeMode.MonetDark else ColorSchemeMode.Dark
+                else ->
+                    if (monet) ColorSchemeMode.MonetLight else ColorSchemeMode.Light
             }
-            val controller = remember {
+            val controller = remember(colorSchemeMode) {
                 ThemeController(colorSchemeMode = colorSchemeMode)
             }
             MiuixTheme(controller) {

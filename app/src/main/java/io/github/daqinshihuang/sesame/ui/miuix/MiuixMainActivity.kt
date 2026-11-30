@@ -38,9 +38,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.animation.core.Animatable
@@ -60,7 +63,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -68,6 +74,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.daqinshihuang.sesame.R
@@ -86,6 +93,7 @@ import io.github.daqinshihuang.sesame.util.Statistics.TimeType
 import io.github.daqinshihuang.sesame.util.ToastUtil
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -387,53 +395,98 @@ fun MainScreen(activity: MiuixMainActivity) {
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
 
+    // 页面内容录制图层：供底部悬浮玻璃栏采样「身后的画面」做模糊
+    val backdropLayer = rememberGraphicsLayer()
+    LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
+    val floatingNav = LiquidGlass.floatingNavEnabled
+    // 只有「悬浮底栏 + 液态玻璃 + 设备支持」三者同时成立时才需要录制内容做 backdrop blur，
+    // 否则跳过离屏录制，避免每帧白做一次开销
+    val useGlassBackdrop = floatingNav && LiquidGlass.enabled && LiquidGlass.supported
+
     Scaffold(
         bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = selectedTab == 0,
-                    // 切回首页时刷新数据统计，避免停留在旧值
-                    onClick = {
-                        selectedTab = 0
-                        activity.refreshStatistics()
-                    },
-                    icon = Icons.Filled.Home,
-                    label = "首页"
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    icon = Icons.Filled.Description,
-                    label = "日志"
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    icon = Icons.Filled.Tune,
-                    label = "配置"
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 3,
-                    onClick = { selectedTab = 3 },
-                    icon = Icons.Filled.Settings,
-                    label = "设置"
-                )
+            // 关闭「悬浮分页底栏」时回退到库自带的贴底导航栏
+            if (!floatingNav) {
+                NavigationBar {
+                    val icons = listOf(
+                        Icons.Filled.Home to "首页",
+                        Icons.Filled.Description to "日志",
+                        Icons.Filled.Tune to "配置",
+                        Icons.Filled.Settings to "设置"
+                    )
+                    icons.forEachIndexed { index, (icon, label) ->
+                        NavigationBarItem(
+                            selected = selectedTab == index,
+                            onClick = {
+                                selectedTab = index
+                                if (index == 0) activity.refreshStatistics()
+                            },
+                            icon = icon,
+                            label = label
+                        )
+                    }
+                }
             }
         },
         containerColor = MiuixTheme.colorScheme.surface
     ) { padding ->
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(padding)
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-        ) {
-            when (selectedTab) {
-                0 -> HomeTab(activity)
-                1 -> LogsTab(activity)
-                2 -> ConfigTab(activity)
-                3 -> SettingsTab(activity)
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            // 录制层只包住内容，底栏作为兄弟节点叠在上方，避免把底栏自身录进快照
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .drawWithContent {
+                        if (useGlassBackdrop) {
+                            backdropLayer.record(
+                                density = this@drawWithContent,
+                                layoutDirection = layoutDirection,
+                                size = IntSize(size.width.toInt(), size.height.toInt())
+                            ) {
+                                this@drawWithContent.drawContent()
+                            }
+                            drawLayer(backdropLayer)
+                        } else {
+                            drawContent()
+                        }
+                    }
+            ) {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        // 悬浮底栏时留出高度，最后一项不会被永久遮住；
+                        // 滚动过程中内容从底栏下方穿过，形成玻璃透视区
+                        .padding(bottom = if (floatingNav) 88.dp else 12.dp)
+                ) {
+                    when (selectedTab) {
+                        0 -> HomeTab(activity)
+                        1 -> LogsTab(activity)
+                        2 -> ConfigTab(activity)
+                        3 -> SettingsTab(activity)
+                    }
+                }
+            }
+
+            if (floatingNav) {
+                FloatingGlassNavBar(
+                    backdrop = if (useGlassBackdrop) backdropLayer else null,
+                    items = listOf(
+                        GlassNavItem(Icons.Filled.Home, "首页"),
+                        GlassNavItem(Icons.Filled.Description, "日志"),
+                        GlassNavItem(Icons.Filled.Tune, "配置"),
+                        GlassNavItem(Icons.Filled.Settings, "设置")
+                    ),
+                    selectedIndex = selectedTab,
+                    onSelect = { tab ->
+                        selectedTab = tab
+                        // 切回首页时刷新数据统计，避免停留在旧值
+                        if (tab == 0) activity.refreshStatistics()
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                )
             }
         }
     }
@@ -1130,6 +1183,61 @@ fun SettingsTab(activity: MiuixMainActivity) {
                 )
             }
         }
+    }
+    Spacer(Modifier.height(16.dp))
+
+    SmallTitle(text = "外观")
+    LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
+    val monetEnabled = LiquidGlass.monetEnabled
+    val floatingNavEnabled = LiquidGlass.floatingNavEnabled
+    val glassEnabled = LiquidGlass.enabled
+    CardColumn {
+        SwitchPreference(
+            checked = monetEnabled,
+            onCheckedChange = { LiquidGlass.setMonetEnabled(context, it) },
+            title = "Monet 动态取色",
+            summary = if (LiquidGlass.monetSupported) {
+                "跟随系统壁纸颜色 (Android 12+)"
+            } else {
+                "当前系统低于 Android 12，不支持动态取色"
+            },
+            startAction = {
+                Icon(
+                    imageVector = Icons.Filled.Palette,
+                    contentDescription = null,
+                    tint = MiuixTheme.colorScheme.primary
+                )
+            }
+        )
+        SwitchPreference(
+            checked = floatingNavEnabled,
+            onCheckedChange = { LiquidGlass.setFloatingNavEnabled(context, it) },
+            title = "悬浮分页底栏",
+            summary = "在主界面使用悬浮分页底栏；Android 13 以下效果不完整",
+            startAction = {
+                Icon(
+                    imageVector = Icons.Filled.Layers,
+                    contentDescription = null,
+                    tint = MiuixTheme.colorScheme.primary
+                )
+            }
+        )
+        SwitchPreference(
+            checked = glassEnabled,
+            onCheckedChange = { LiquidGlass.setEnabled(context, it) },
+            title = "液态玻璃底栏",
+            summary = when {
+                !LiquidGlass.supported -> "当前设备不支持渲染效果，已自动降级为半透明底栏"
+                else -> "为悬浮底栏启用模糊、鲜明、透镜与高光效果"
+            },
+            startAction = {
+                Icon(
+                    imageVector = Icons.Filled.BlurOn,
+                    contentDescription = null,
+                    tint = MiuixTheme.colorScheme.primary
+                )
+            }
+        )
     }
     Spacer(Modifier.height(16.dp))
 

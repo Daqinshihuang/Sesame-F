@@ -5,56 +5,82 @@ import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.os.Build
 import androidx.annotation.RequiresApi
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RenderEffect as ComposeRenderEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * 液态玻璃面板（自研实现）。
+ * 液态玻璃（自研）。
  *
- * Miuix 稳定版（0.9.4）不提供 glass 模块，官方 `Modifier.glassPanel` 只存在于 0.9.5 预发布版，
- * 且会连带把 Compose foundation 升到 RC。这里不引入冲突依赖，用 Compose 原生能力实现同款观感：
+ * Miuix 稳定版（0.9.4）没有 glass 模块，官方 `Modifier.glassPanel` 只存在于 0.9.5 预发布版且会
+ * 把 Compose foundation 拉到 RC。这里用 Compose 原生能力实现截图中的观感：
  *
- * - 半透明圆角卡片 + 渐变描边；
- * - 指针位置驱动的倾斜高光（轻微 3D 倾斜 + 跟随光斑）；
- * - Android 12（API 31）及以上用 [RenderEffect] 对光斑层做磨砂模糊；
- * - 系统过低或设备无法创建渲染效果时，静默降级为普通半透明卡片，不弹窗、不崩溃。
+ * - 悬浮胶囊底栏：底栏形状内**真实采样并模糊身后内容**（backdrop blur），而非只加半透明白；
+ * - 卡片：半透明渐变 + 渐变描边 + 顶部柔光，不再做 3D 倾斜；
+ * - Android 12（API 31）以下或无法创建 RenderEffect 时，静默降级为普通半透明圆角背景。
  */
 object LiquidGlass {
 
     private const val PREFS_NAME = "sesame_f_ui_state"
     private const val KEY_ENABLED = "liquid_glass_enabled"
+    private const val KEY_MONET = "monet_enabled"
+    private const val KEY_FLOATING_NAV = "floating_nav_enabled"
 
     private var loaded = false
 
-    /** 开关状态；默认开启，读取本地偏好后覆盖 */
+    /** 液态玻璃开关；默认开启，读取本地偏好后覆盖 */
     var enabled by mutableStateOf(true)
+        private set
+
+    /** Monet 动态取色；默认开启（Android 12 以下无效） */
+    var monetEnabled by mutableStateOf(true)
+        private set
+
+    /** 悬浮分页底栏；默认开启 */
+    var floatingNavEnabled by mutableStateOf(true)
         private set
 
     /** 设备是否支持玻璃效果（API 31+ 且能创建 RenderEffect） */
@@ -62,21 +88,47 @@ object LiquidGlass {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && Api31.canBlur()
     }
 
+    /** 设备是否支持 Monet 动态取色（Android 12+） */
+    val monetSupported: Boolean
+        get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
     fun ensureLoaded(context: Context) {
         if (loaded) return
-        enabled = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_ENABLED, true)
+        val sp = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        enabled = sp.getBoolean(KEY_ENABLED, true)
+        monetEnabled = sp.getBoolean(KEY_MONET, true)
+        floatingNavEnabled = sp.getBoolean(KEY_FLOATING_NAV, true)
         loaded = true
     }
 
     fun setEnabled(context: Context, value: Boolean) {
         enabled = value
         loaded = true
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_ENABLED, value)
-            .apply()
+        prefs(context).edit().putBoolean(KEY_ENABLED, value).apply()
     }
+
+    fun setMonetEnabled(context: Context, value: Boolean) {
+        monetEnabled = value
+        loaded = true
+        prefs(context).edit().putBoolean(KEY_MONET, value).apply()
+    }
+
+    fun setFloatingNavEnabled(context: Context, value: Boolean) {
+        floatingNavEnabled = value
+        loaded = true
+        prefs(context).edit().putBoolean(KEY_FLOATING_NAV, value).apply()
+    }
+
+    private fun prefs(context: Context) =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    /** 仅在支持时返回模糊效果；调用方需判空 */
+    internal fun blurEffect(radius: Float): ComposeRenderEffect? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && supported) {
+            runCatching { Api31.blur(radius) }.getOrNull()
+        } else {
+            null
+        }
 
     /** 独立持有 API 31 调用，避免低版本加载类时解析 RenderEffect */
     private object Api31 {
@@ -84,6 +136,10 @@ object LiquidGlass {
         fun canBlur(): Boolean = runCatching {
             RenderEffect.createBlurEffect(1f, 1f, Shader.TileMode.CLAMP)
         }.isSuccess
+
+        @RequiresApi(Build.VERSION_CODES.S)
+        fun blur(radius: Float): ComposeRenderEffect =
+            RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP).asComposeRenderEffect()
     }
 }
 
@@ -99,71 +155,52 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
     val scheme = MiuixTheme.colorScheme
     val shape = remember { RoundedCornerShape(16.dp) }
 
-    // 指针位置（归一化），用于倾斜与高光跟随；抬起后回正
-    var tiltX by remember { mutableFloatStateOf(0.5f) }
-    var tiltY by remember { mutableFloatStateOf(0.5f) }
-    var pressing by remember { mutableStateOf(false) }
-    val lightX by animateFloatAsState(if (pressing) tiltX else 0.5f, tween(240))
-    val lightY by animateFloatAsState(if (pressing) tiltY else 0.5f, tween(240))
-
-    val tiltModifier = if (glass) {
-        Modifier.pointerInput(Unit) {
-            awaitPointerEventScope {
-                while (true) {
-                    // Initial 阶段只观察、不消费，子项的点击/滚动不受影响
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    val active = event.changes.firstOrNull { it.pressed }
-                    if (active != null) {
-                        val w = size.width.coerceAtLeast(1)
-                        val h = size.height.coerceAtLeast(1)
-                        tiltX = (active.position.x / w).coerceIn(0f, 1f)
-                        tiltY = (active.position.y / h).coerceIn(0f, 1f)
-                        pressing = true
-                    } else if (pressing) {
-                        pressing = false
-                    }
-                }
-            }
-        }
-    } else {
-        Modifier
-    }
-
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                if (glass) {
-                    rotationX = (0.5f - lightY) * 3.5f
-                    rotationY = (lightX - 0.5f) * 3.5f
-                    cameraDistance = 20f * density
-                }
-            }
             .clip(shape)
             .background(
-                Brush.verticalGradient(
-                    if (glass) {
+                if (glass) {
+                    Brush.verticalGradient(
                         listOf(
-                            scheme.surface.copy(alpha = 0.90f),
-                            scheme.surface.copy(alpha = 0.72f)
+                            scheme.surface.copy(alpha = 0.88f),
+                            scheme.surface.copy(alpha = 0.70f)
                         )
-                    } else {
-                        listOf(
-                            scheme.surface.copy(alpha = 0.94f),
-                            scheme.surface.copy(alpha = 0.94f)
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        listOf(scheme.surface.copy(alpha = 0.94f), scheme.surface.copy(alpha = 0.94f))
+                    )
+                }
+            )
+            .then(
+                if (glass) {
+                    Modifier.drawBehind {
+                        // 顶部柔光：模拟玻璃受光面，替代原先的 3D 倾斜
+                        drawRect(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.34f),
+                                    Color.White.copy(alpha = 0.04f),
+                                    Color.Transparent
+                                ),
+                                startY = 0f,
+                                endY = size.height * 0.55f
+                            )
                         )
                     }
-                )
+                } else {
+                    Modifier
+                }
             )
-            .then(tiltModifier)
             .border(
                 width = 1.dp,
                 brush = Brush.linearGradient(
                     if (glass) {
                         listOf(
-                            Color.White.copy(alpha = 0.55f),
+                            Color.White.copy(alpha = 0.60f),
                             Color.White.copy(alpha = 0.10f),
-                            scheme.primary.copy(alpha = 0.12f)
+                            scheme.primary.copy(alpha = 0.10f)
                         )
                     } else {
                         listOf(
@@ -175,67 +212,152 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
                 shape = shape
             )
     ) {
-        if (glass) {
-            // 磨砂光斑：iOS 26 风格的低饱和色块，经 RenderEffect 模糊后作为玻璃底纹
+        Column(modifier = Modifier.fillMaxWidth(), content = content)
+    }
+}
+
+/** 底栏的一个条目 */
+data class GlassNavItem(
+    val icon: ImageVector,
+    val label: String
+)
+
+/**
+ * 悬浮液态玻璃底栏。
+ *
+ * [backdrop] 是页面内容录制出的图层：底栏在自己形状内把这张「身后的截图」绘制出来并加模糊，
+ * 于是滚动内容经过底栏下方时会出现真实磨砂效果（截图中底栏里的文字虚影）。
+ *
+ * 模糊不可用（低版本 / 设备不支持）时只保留半透明背景，不报错。
+ */
+@Composable
+fun FloatingGlassNavBar(
+    backdrop: GraphicsLayer?,
+    items: List<GlassNavItem>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
+
+    val scheme = MiuixTheme.colorScheme
+    val glass = LiquidGlass.enabled && LiquidGlass.supported
+    val blur = remember(glass) { if (glass) LiquidGlass.blurEffect(30f) else null }
+    val shape = remember { RoundedCornerShape(percent = 50) }
+
+    // 底栏相对父容器（被录制的那个 Box）的偏移，用于把内容快照对齐到底栏位置
+    var offsetInParent by remember { mutableStateOf(IntOffset.Zero) }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .onGloballyPositioned { coords ->
+                val pos = coords.positionInParent()
+                offsetInParent = IntOffset(pos.x.toInt(), pos.y.toInt())
+            }
+            .clip(shape)
+            .background(
+                if (glass) {
+                    Brush.verticalGradient(
+                        listOf(
+                            scheme.surface.copy(alpha = 0.72f),
+                            scheme.surface.copy(alpha = 0.55f)
+                        )
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        listOf(scheme.surface.copy(alpha = 0.96f), scheme.surface.copy(alpha = 0.96f))
+                    )
+                }
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    if (glass) {
+                        listOf(
+                            Color.White.copy(alpha = 0.75f),
+                            Color.White.copy(alpha = 0.15f)
+                        )
+                    } else {
+                        listOf(
+                            scheme.surfaceContainer.copy(alpha = 0.9f),
+                            scheme.surfaceContainer.copy(alpha = 0.9f)
+                        )
+                    }
+                ),
+                shape = shape
+            )
+    ) {
+        // 1) 身后内容的模糊快照（真实 backdrop blur）
+        if (glass && blur != null && backdrop != null) {
             Box(
                 Modifier
                     .matchParentSize()
-                    .graphicsLayer {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            renderEffect = Api31Holder.blur(42f)
+                    .graphicsLayer { renderEffect = blur }
+                    .drawBehind {
+                        translate(-offsetInParent.x.toFloat(), -offsetInParent.y.toFloat()) {
+                            drawLayer(backdrop)
                         }
                     }
-                    .drawBehind {
-                        drawRect(
-                            Brush.radialGradient(
-                                colors = listOf(
-                                    scheme.primary.copy(alpha = 0.26f),
-                                    Color.Transparent
-                                ),
-                                center = Offset(size.width * 0.14f, size.height * 0.02f),
-                                radius = size.minDimension * 1.1f
-                            )
-                        )
-                        drawRect(
-                            Brush.radialGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = 0.55f),
-                                    Color.Transparent
-                                ),
-                                center = Offset(size.width * 0.86f, size.height * 0.18f),
-                                radius = size.minDimension * 0.9f
-                            )
-                        )
-                    }
             )
-            // 倾斜跟随高光
+        }
+        // 2) 玻璃高光：顶部一道亮边 + 选中项内发光
+        if (glass) {
             Box(
                 Modifier
                     .matchParentSize()
                     .drawBehind {
                         drawRect(
-                            Brush.radialGradient(
+                            Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = if (pressing) 0.40f else 0.18f),
-                                    Color.White.copy(alpha = 0.05f),
+                                    Color.White.copy(alpha = 0.30f),
                                     Color.Transparent
                                 ),
-                                center = Offset(size.width * lightX, size.height * lightY),
-                                radius = size.maxDimension * 0.85f
+                                startY = 0f,
+                                endY = size.height * 0.6f
                             )
                         )
                     }
             )
         }
-        Column(modifier = Modifier.fillMaxWidth(), content = content)
+        // 3) 条目
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            items.forEachIndexed { index, item ->
+                val selected = index == selectedIndex
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(percent = 50))
+                        .clickable { onSelect(index) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = item.icon,
+                        contentDescription = item.label,
+                        tint = if (selected) scheme.primary else scheme.onSurfaceVariantSummary,
+                        modifier = Modifier.size(23.dp)
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = item.label,
+                        fontSize = 11.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) scheme.primary else scheme.onSurfaceVariantSummary
+                    )
+                }
+            }
+        }
     }
-}
-
-/** 供 [GlassCardColumn] 在 API 31+ 创建模糊效果；低版本不会调用 */
-private object Api31Holder {
-    @RequiresApi(Build.VERSION_CODES.S)
-    fun blur(radius: Float): androidx.compose.ui.graphics.RenderEffect =
-        RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP).asComposeRenderEffect()
 }
 
 /**
@@ -254,8 +376,8 @@ fun liquidGlassCardBrush(): Brush {
         if (glass) {
             Brush.verticalGradient(
                 listOf(
-                    scheme.surface.copy(alpha = 0.90f),
-                    scheme.surface.copy(alpha = 0.74f)
+                    scheme.surface.copy(alpha = 0.88f),
+                    scheme.surface.copy(alpha = 0.72f)
                 )
             )
         } else {
