@@ -235,6 +235,77 @@ public final class AccountSwitchController {
     }
 
     /**
+     * 下一个「切换账号定时执行」时间点的时刻：0 表示没有配置或今天已无剩余时间点。
+     * <p>状态栏的「下次执行」要用它：定时切号是抢占式的，到点会终止当前任务并切到保持账号，
+     * 所以真正的下一次动作时刻由定时点决定，而不是执行间隔排出来的那个时刻。
+     */
+    public static long getNextScheduledSwitchAt() {
+        try {
+            AccountSwitchConfig.Snapshot config = AccountSwitchConfig.read();
+            if (!config.isAccountSwitchEnabled()) {
+                return 0L;
+            }
+            return nextSchedulePointAfter(config.getAccountSwitchScheduleTimes(),
+                    System.currentTimeMillis());
+        } catch (Throwable t) {
+            return 0L;
+        }
+    }
+
+    /**
+     * 已触发但还没执行完的定时切号时刻：0 表示没有待执行的定时切号。
+     * <p>定时切号到点后会先终止当前任务，等 20 秒才真正切换。
+     * 这段时间里状态栏该显示这个待执行的时刻，而不是更晚的执行间隔。
+     */
+    public static long getPendingScheduledSwitchAt() {
+        return scheduledSwitchAt;
+    }
+
+    /**
+     * 找出严格晚于 {@code after} 的最近一个定时切号时间点。
+     * <p>「严格晚于」而不是「大于等于」：当前时刻正好等于时间点时，
+     * 那个点由 {@link #checkScheduleTrigger} 判定触发（它每秒检查一次），
+     * 不该再当成「下一次」。
+     * <p>今天没有剩余时间点时，返回明天最早的那个 —— 状态栏要一直有个「下次执行」。
+     */
+    private static long nextSchedulePointAfter(List<String> times, long after) {
+        if (times == null || times.isEmpty()) {
+            return 0L;
+        }
+        long now = System.currentTimeMillis();
+        long best = 0L;
+        for (String time : times) {
+            if (StringUtil.isEmpty(time)) {
+                continue;
+            }
+            Calendar today = TimeUtil.getCalendarByTimeStr(now, time);
+            if (today != null) {
+                long at = today.getTimeInMillis();
+                if (at > after && (best == 0L || at < best)) {
+                    best = at;
+                }
+            }
+        }
+        if (best > 0L) {
+            return best;
+        }
+        // 今天没有剩余时间点：取明天最早的一个
+        for (String time : times) {
+            if (StringUtil.isEmpty(time)) {
+                continue;
+            }
+            Calendar tomorrow = TimeUtil.getCalendarByTimeStr(now + 24 * 60 * 60_000L, time);
+            if (tomorrow != null) {
+                long at = tomorrow.getTimeInMillis();
+                if (best == 0L || at < best) {
+                    best = at;
+                }
+            }
+        }
+        return best;
+    }
+
+    /**
      * 账号开始运行（没有换账号）：刷新运行起点即可。
      * <p>驻留计时与轮次等待状态**不能**在这里重置：
      * 重载配置（{@code runInit}）也会走到这里，那不是换账号。
@@ -1211,6 +1282,11 @@ public final class AccountSwitchController {
         scheduledRetryCount = 0;
         scheduledSwitchAt = System.currentTimeMillis() + SCHEDULE_SWITCH_DELAY_MILLIS;
         Log.record("自动切号🔄️ 定时切号时间到，已终止当前账号任务，20 秒后切换到保持账号");
+        /*
+         * 立刻刷新状态栏：当前任务已被终止，下一次动作是 20 秒后的定时切号，
+         * 不刷新的话状态栏会一直显示更晚的「下次执行」（执行间隔排出来的那个）。
+         */
+        NotificationUtil.updateIdleText(scheduledSwitchAt);
     }
 
     /**
