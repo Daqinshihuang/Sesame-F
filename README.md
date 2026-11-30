@@ -46,6 +46,7 @@
 | 上游项目 | 在本次融合中的角色 | 许可证 |
 | --- | --- | --- |
 | [aw1y2z/Sesame-M](https://github.com/aw1y2z/Sesame-M) | 主体骨架、任务体系、UI、RPC 与构建基础 | GPL-3.0 |
+| [byff/Sesame-M](https://github.com/byff/Sesame-M) | 自动切号体系（轮次/常态保持/定时切号）、滑块拼图验证、解除账号限制与各任务增强 | GPL-3.0 |
 | [yu1989324402/Xu](https://github.com/yu1989324402/Xu) | 独立任务模块、MTOP 实例捕获、自动切号等能力 | GPL-3.0 |
 | [Dragon813/Sesame-GR](https://github.com/Dragon813/Sesame-GR) | 拼图处理、账号限制处理、金豆夺宝、包裹游历、芝麻炼金、更多 AI 提供商等能力 | GPL-3.0 |
 
@@ -57,7 +58,7 @@ constanline/XQuickEnergy ┐
 pansong291/XQuickEnergy  ┴→ 各分支的早期实现
 ```
 
-本项目采用 [MIUIX](https://github.com/compose-miuix-ui/miuix) 提供 Xiaomi HyperOS 设计风格的组件库，并基于 [libxposed](https://github.com/libxposed/api) API 102 运行于 LSPosed 框架。
+本项目采用 [MIUIX](https://github.com/compose-miuix-ui/miuix) 提供 Xiaomi HyperOS 设计风格的组件库，并基于 [libxposed](https://github.com/libxposed/api) API 102 运行于 LSPosed 框架。悬浮液态玻璃底栏的观感与交互参照 [c001apk](https://github.com/TG-Twilight/c001apk)（Flutter 实现），由本项目以 Jetpack Compose 自研重写。
 
 完整的上游授权链条、许可证适用说明与分发义务见[授权与协议](docs/授权与协议.md)。
 
@@ -98,9 +99,10 @@ pansong291/XQuickEnergy  ┴→ 各分支的早期实现
 
 ## 特别感谢
 
-- 感谢芝麻粒生态的维护者与贡献者们（TKaxv-7S、Dragon813、LazyImmortal、Fansirsqi、aw1y2z、yu1989324402 等）的无私付出。
+- 感谢芝麻粒生态的维护者与贡献者们（TKaxv-7S、Dragon813、LazyImmortal、Fansirsqi、aw1y2z、byff、yu1989324402 等）的无私付出。
 - 感谢早期项目 [constanline/XQuickEnergy](https://github.com/constanline/XQuickEnergy) 与 [pansong291/XQuickEnergy](https://github.com/pansong291/XQuickEnergy) 打下的基础。
 - 感谢 [MIUIX](https://github.com/compose-miuix-ui/miuix)、[libxposed](https://github.com/libxposed/api)、[LSPosed](https://github.com/LSPosed/LSPosed) 等开源组件。
+- 感谢 [c001apk](https://github.com/TG-Twilight/c001apk) 提供的液态玻璃底栏观感与交互参照。
 
 完整的致谢名单与各方贡献说明见[致谢](docs/致谢.md)。
 

@@ -8,6 +8,7 @@ import androidx.annotation.RequiresApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +42,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
@@ -53,12 +55,14 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * 液态玻璃（自研）。
+ * 液态玻璃（自研，观感与交互参照 c001apk）。
  *
  * Miuix 稳定版（0.9.4）没有 glass 模块，官方 `Modifier.glassPanel` 只存在于 0.9.5 预发布版且会
  * 把 Compose foundation 拉到 RC。这里用 Compose 原生能力实现截图中的观感：
  *
  * - 悬浮胶囊底栏：底栏形状内**真实采样并模糊身后内容**（backdrop blur），而非只加半透明白；
+ * - 选中项液态胶囊 + 拖拽滑动切换：参照 c001apk `LiquidNavigationBar`（其公开版为 Flutter
+ *   `BackdropFilter` + 半透明着色 + 选中项 `primaryContainer` 胶囊 + 拖拽手势，本仓库移植为 Compose 实现）；
  * - 卡片：半透明渐变 + 渐变描边 + 顶部柔光，不再做 3D 倾斜；
  * - Android 12（API 31）以下或无法创建 RenderEffect 时，静默降级为普通半透明圆角背景。
  */
@@ -322,21 +326,47 @@ fun FloatingGlassNavBar(
                     }
             )
         }
-        // 3) 条目
+        // 3) 条目（参照 c001apk LiquidNavigationBar：选中项胶囊底 + 拖拽滑动切换）
+        // 拖拽中的临时高亮项：拖动手指经过时实时预览，松手才真正切换
+        var dragIndex by remember { mutableStateOf<Int?>(null) }
+        val activeIndex = dragIndex ?: selectedIndex
         Row(
             modifier = Modifier
                 .fillMaxSize()
+                .pointerInput(items.size) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            dragIndex = (offset.x / size.width * items.size)
+                                .toInt().coerceIn(0, items.size - 1)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            dragIndex = (change.position.x / size.width * items.size)
+                                .toInt().coerceIn(0, items.size - 1)
+                        },
+                        onDragEnd = {
+                            dragIndex?.let(onSelect)
+                            dragIndex = null
+                        },
+                        onDragCancel = { dragIndex = null }
+                    )
+                }
                 .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
             items.forEachIndexed { index, item ->
-                val selected = index == selectedIndex
+                val selected = index == activeIndex
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        // 上下留白，让选中项呈现独立的液态胶囊（c001apk 的 primaryContainer 选中底）
+                        .padding(vertical = 7.dp)
                         .clip(RoundedCornerShape(percent = 50))
+                        .background(
+                            if (selected) scheme.primary.copy(alpha = if (glass) 0.16f else 0.12f)
+                            else Color.Transparent
+                        )
                         .clickable { onSelect(index) },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
