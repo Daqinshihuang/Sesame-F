@@ -141,7 +141,7 @@ jobs:
           fi
 
           # 按提交前缀归类，只保留文字描述，不输出任何文件路径
-          RE_NEW='^(feat|feature|add)(\([^)]*\))?[:：][[:space:]]*(.+)$'
+          RE_NEW='^(feat|feature|add|sync)(\([^)]*\))?[:：][[:space:]]*(.+)$'
           RE_FIX='^(fix|bugfix|hotfix)(\([^)]*\))?[:：][[:space:]]*(.+)$'
           RE_OPT='^(refactor|perf|opt|optimize|improve|style)(\([^)]*\))?[:：][[:space:]]*(.+)$'
           RE_CHORE='^(chore|build|ci|docs|test|release|deps|revert)(\([^)]*\))?[:：][[:space:]]*(.+)$'
@@ -162,7 +162,7 @@ jobs:
               fi
             fi
             echo "- $text" >> "$TMP/$cat_file.md"
-          done < <(git log --no-merges --pretty=tformat:'%s' "${RANGE[@]}" 2>/dev/null || true)
+          done < <(git log --first-parent --pretty=tformat:'%s' "${RANGE[@]}" 2>/dev/null || true)
 
           # 安装包：文件名 + SHA-256
           : > "$TMP/sec_apk.md"
