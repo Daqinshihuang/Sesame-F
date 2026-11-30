@@ -40,6 +40,10 @@ import io.github.aw1y2z.sesame.util.TimeUtil;
  *          也不会让同一个账号连跑两轮任务。
  * 定时切号：config_common.json 中配置的「切换账号定时执行」到点后，立即终止当前账号任务，
  *          固定等待 20 秒后切换到常态保持账号并执行一轮（设置方式与定时执行相同：HH/HHmm/HHmmss，逗号分隔）。
+ *          「已触发但还没切完」这个状态也落在 config_common.json 里：
+ *          切号本身要十几秒（等支付宝真正切过去），这期间进程被杀是常事，
+ *          状态只在内存里的话这次定时切号就永久丢了 ——
+ *          支付宝会一直停在非常态保持账号上，直到下一个定时点。
  */
 public final class AccountSwitchController {
 
@@ -91,6 +95,15 @@ public final class AccountSwitchController {
     private static final long SCHEDULE_SWITCH_DELAY_MILLIS = 20_000L;
     /** 定时切号失败后的最大重试次数（每次间隔 FAILED_RETRY_MILLIS） */
     private static final int SCHEDULED_MAX_RETRY = 3;
+    /**
+     * 落盘的「待执行定时切号」最长保留多久：超过就当作过期，丢弃。
+     * <p>
+     * 定时切号触发后有 20 秒的切换窗口，这期间进程被杀是常事；
+     * 恢复它是为了不让「到点切回常态账号」这个动作凭空消失。
+     * 但隔了一夜再打开支付宝还去执行昨天的定时切号就没意义了（那一轮早过去了），
+     * 所以给个上限：超过 6 小时就丢弃。
+     */
+    private static final long SCHEDULED_SWITCH_MAX_AGE_MILLIS = 6 * 60 * 60_000L;
     /**
      * 落盘的轮次状态最长保留多久：超过就当作过期，重新起算一轮。
      * <p>一轮的最长跨度是「执行间隔 + 轮次间隔」，两项各自上限都是 24 小时，
@@ -159,6 +172,26 @@ public final class AccountSwitchController {
     private static volatile long roundFinishedAt;
     /** 定时切号已触发并终止任务，到该时刻后切换到保持账号；0 表示没有待执行的定时切号 */
     private static volatile long scheduledSwitchAt;
+    /**
+     * 有一次「定时切号」已触发但还没切完。
+     * <p>
+     * 切号本身要十几秒（等支付宝真正切过去），这期间进程可能被杀（清后台、系统回收、支付宝自己重启）。
+     * 这个标志配合磁盘上的 accountSwitchScheduledSwitchAt，
+     * 保证「进程死在切号中途」时这次定时切号不会丢 ——
+     * 否则支付宝会一直停在非常态保持账号上，直到下一个定时点。
+     */
+    private static volatile boolean scheduledSwitchPending = false;
+    /**
+     * 落盘里是否存在「已触发但还没切完」的定时切号。
+     * <p>用来避免每秒都去写盘清它：只有确实标记过才写。
+     */
+    private static volatile boolean scheduledSwitchPersisted = false;
+    /**
+     * 当前这次待执行的定时切号是从落盘恢复出来的。
+     * <p>恢复出来的切号失败时也要重试：它是上一进程没做完的事，
+     * 不能因为这一次读不到账号就丢掉（丢掉就等于回到「永久丢失」的老问题）。
+     */
+    private static volatile boolean scheduledSwitchRestored = false;
     /** 上一次检查定时切号时间点的时刻，用于判断时间点是否落在两次检查之间 */
     private static volatile long lastScheduleCheckAt;
     /** 定时切号失败后的重试计数，成功后清零 */
@@ -387,6 +420,38 @@ public final class AccountSwitchController {
         } catch (Throwable t) {
             return;
         }
+        long persistedScheduledSwitchAt = config.getAccountSwitchScheduledSwitchAt();
+        if (persistedScheduledSwitchAt > 0) {
+            long now = System.currentTimeMillis();
+            /*
+             * 上一进程在「定时切号」的 20 秒切换窗口里被杀了：
+             * 到点切回常态保持账号的动作还没做完就丢了，这里把它接回来。
+             */
+            scheduledSwitchPersisted = true;
+            if (!config.isAccountSwitchEnabled()) {
+                // 开关已经关掉，这次定时切号不再需要
+                clearPersistedScheduledSwitch();
+            } else if (now - persistedScheduledSwitchAt > SCHEDULED_SWITCH_MAX_AGE_MILLIS) {
+                // 隔太久才再打开支付宝，昨天的定时切号早该作废了
+                clearPersistedScheduledSwitch();
+                Log.record("自动切号🔄️ 上次定时切号已过期，丢弃");
+            } else {
+                /*
+                 * 抢占式语义：定时切号会打断当前轮次、从常态账号重新走一轮，
+                 * 恢复时同样要把轮次状态清掉，再重新走一次 20 秒窗口
+                 * （宿主刚起来可能还没就绪，不能立即切）。
+                 */
+                roundVisited.clear();
+                roundFinishedAt = 0L;
+                clearPersistedRoundState();
+                scheduledSwitchAt = now + SCHEDULE_SWITCH_DELAY_MILLIS;
+                scheduledSwitchPending = true;
+                scheduledSwitchRestored = true;
+                persistScheduledSwitch(scheduledSwitchAt);
+                Log.record("自动切号🔄️ 恢复未完成的定时切号，20 秒后切到保持账号");
+            }
+            return;
+        }
         long persistedFinishedAt = config.getAccountSwitchRoundFinishedAt();
         long persistedResumeAt = config.getAccountSwitchRoundResumeAt();
         List<String> persistedVisited = config.getAccountSwitchRoundVisited();
@@ -420,7 +485,14 @@ public final class AccountSwitchController {
             }
         }
         if (persistedResumeAt <= 0) {
-            // 上一进程是在一轮进行中退出的：只接回访问进度，等这一轮的任务跑完再切号
+            /*
+             * 上一进程是在一轮进行中退出的：只接回访问进度，等这一轮的任务跑完再切号。
+             * <p>落盘里可能带着一个「本轮收尾时刻」：切号过程中（切号要十几秒）被杀时，
+             * 访问进度已经记下来了，但轮次等待还没开始写。那个时刻属于**上一轮**，
+             * 拿来当这一轮的计时起点会让轮次间隔被算短甚至算成负数（间隔直接失效），
+             * 所以这里清掉，等这一轮真正走完时再重新记。
+             */
+            roundFinishedAt = 0L;
             Log.record("自动切号🔄️ 恢复上一轮的访问进度，已访问 " + roundVisited.size() + " 个账号");
             return;
         }
@@ -466,6 +538,29 @@ public final class AccountSwitchController {
             roundStatePersisted = false;
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#清除轮次状态失败", t);
+        }
+    }
+
+    /** 落盘「待执行的定时切号」：进程死在切号中途时，重启后能接着把它做完 */
+    private static void persistScheduledSwitch(long at) {
+        try {
+            AccountSwitchConfig.setScheduledSwitchAt(at);
+            scheduledSwitchPersisted = true;
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + "#保存定时切号失败", t);
+        }
+    }
+
+    /** 清除落盘的「待执行的定时切号」：切号已完成或已放弃时调用 */
+    private static void clearPersistedScheduledSwitch() {
+        if (!scheduledSwitchPersisted) {
+            return;
+        }
+        try {
+            AccountSwitchConfig.clearScheduledSwitchAt();
+            scheduledSwitchPersisted = false;
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + "#清除定时切号失败", t);
         }
     }
 
@@ -1054,6 +1149,20 @@ public final class AccountSwitchController {
                         + " 秒内完全退出，仍继续切换");
             }
 
+            /*
+             * 记账必须**在切号之前**：切号本身要花十几秒（等支付宝真正切过去），
+             * 这段时间里进程被杀掉（用户清后台、系统回收、支付宝自己重启），
+             * 支付宝就停在非常态保持账号上。
+             * <p>原先是切完再记账：被杀时这一轮的进度丢了一个账号，
+             * 重启后那个账号会在这轮里**再跑一遍**，同一批任务被执行两次。
+             * 提前记账后，被杀时落盘里已经是「这个账号跑完了」，
+             * 重启接着走这一轮不会重跑。
+             */
+            // 当前账号这一轮的任务已跑完，计入本轮已访问
+            roundVisited.add(currentUid);
+            // 落盘访问进度：进程重启后能接着这一轮继续，而不是从头再来
+            persistRoundProgress();
+
             if (!sameAccount) {
                 if (!AlipayAccountSwitchBridge.switchTo(target.getUid(), loginId)) {
                     logSwitchRejected();
@@ -1068,10 +1177,6 @@ public final class AccountSwitchController {
             if (scheduledSwitchAt <= 0) {
                 paused = false;
             }
-            // 当前账号这一轮的任务已跑完，计入本轮已访问
-            roundVisited.add(currentUid);
-            // 落盘访问进度：进程重启后能接着这一轮继续，而不是从头再来
-            persistRoundProgress();
             // 先记驻留起点，再初始化：初始化里会回调 onRunResumed，
             // 顺序反了会被当成「外部换了账号」，把驻留计时清零
             onAccountSwitched(target.getUid());
@@ -1299,6 +1404,13 @@ public final class AccountSwitchController {
         // 每次到点都重新计时，若上一次定时切号还在执行，直接以本次为准
         scheduledRetryCount = 0;
         scheduledSwitchAt = System.currentTimeMillis() + SCHEDULE_SWITCH_DELAY_MILLIS;
+        scheduledSwitchPending = true;
+        scheduledSwitchRestored = false;
+        /*
+         * 把待执行的定时切号落盘：这 20 秒窗口里进程被杀是常事，
+         * 不落盘的话重启后这次定时切号就永久丢了（支付宝停在非常态保持账号上）。
+         */
+        persistScheduledSwitch(scheduledSwitchAt);
         Log.record("自动切号🔄️ 定时切号时间到，已终止当前账号任务，20 秒后切换到保持账号");
     }
 
@@ -1441,18 +1553,36 @@ public final class AccountSwitchController {
                     }
                     nextAttemptAt = System.currentTimeMillis() + failedRetryMillis();
                     // 定时切号是硬需求：失败后自动重试，避免当天这个时间点直接作废
-                    if (retryable && scheduledRetryCount < SCHEDULED_MAX_RETRY) {
+                    boolean shouldRetry = (retryable || scheduledSwitchRestored)
+                            && scheduledRetryCount < SCHEDULED_MAX_RETRY;
+                    if (shouldRetry) {
                         scheduledRetryCount++;
                         scheduledSwitchAt = System.currentTimeMillis() + FAILED_RETRY_MILLIS;
+                        scheduledSwitchPending = true;
+                        persistScheduledSwitch(scheduledSwitchAt);
                         Log.record("自动切号🔄️ 定时切号失败，60 秒后重试（第 "
                                 + scheduledRetryCount + " 次）");
-                    } else if (retryable) {
+                    } else if (retryable || scheduledSwitchRestored) {
                         scheduledRetryCount = 0;
+                        scheduledSwitchPending = false;
+                        scheduledSwitchRestored = false;
+                        clearPersistedScheduledSwitch();
                         Log.record("自动切号🔄️ 定时切号重试次数已达上限，放弃本次");
+                    } else {
+                        // 非重试场景（开关被关、读不到账号等）：这次切号已取消，落盘标记不再需要
+                        scheduledSwitchPending = false;
+                        scheduledSwitchRestored = false;
+                        clearPersistedScheduledSwitch();
                     }
                 }
             } else if (completed) {
                 scheduledRetryCount = 0;
+                if (scheduledSwitchAt <= 0) {
+                    // 成功完成，且期间没有新的定时切号接管：清掉落盘标记
+                    scheduledSwitchPending = false;
+                    scheduledSwitchRestored = false;
+                    clearPersistedScheduledSwitch();
+                }
             }
             lastSwitchEndAt = System.currentTimeMillis();
             switching = false;

@@ -63,6 +63,12 @@ class MiuixAccountSwitchActivity : MiuixBaseActivity() {
         resumeTick.intValue++
     }
 
+    override fun onDestroy() {
+        super.onDestroy()
+        // 退出页面时才提示「已保存」：改动是逐键触发的，边改边弹会刷屏
+        flushSavedToast(this)
+    }
+
     companion object {
         /** 输入停顿多久后才通知宿主：够覆盖一次连续输入，又不至于让状态栏滞后太久 */
         private const val REFRESH_NOTICE_DELAY_MILLIS = 1500L
@@ -73,6 +79,28 @@ class MiuixAccountSwitchActivity : MiuixBaseActivity() {
          */
         private val noticeHandler = Handler(Looper.getMainLooper())
         private var noticeRunnable: Runnable? = null
+
+        /** 有改动但还没提示过：退出页面时补一条「已保存」 */
+        @Volatile
+        private var pendingSavedToast = false
+
+        /**
+         * 标记有改动。
+         * <p>文本框里每敲一个字符都会触发一次改动，逐次弹 Toast 会刷屏，
+         * 所以提示推迟到退出页面时才弹一次。
+         */
+        fun markChanged() {
+            pendingSavedToast = true
+        }
+
+        /** 退出页面时提示一次「已保存」：没有改动过就不提示 */
+        fun flushSavedToast(context: Context) {
+            if (!pendingSavedToast) {
+                return
+            }
+            pendingSavedToast = false
+            ToastUtil.show(context.applicationContext, "已保存")
+        }
 
         /**
          * 通知宿主刷新状态栏的「下次执行」。
@@ -138,7 +166,9 @@ fun AccountSwitchScreen(activity: MiuixAccountSwitchActivity) {
                             field = field,
                             onGlobalChanged = {
                                 version++
-                                ToastUtil.show(context, "已保存")
+                                // 文本框里每敲一个键都会触发一次，逐次弹 Toast 会刷屏，
+                                // 提示推迟到退出页面时才弹一次
+                                MiuixAccountSwitchActivity.markChanged()
                                 // 定时执行时间点变了要让宿主进程重算状态栏的「下次执行」：
                                 // 这些改动是即时写盘、不走重载，宿主那边完全不知情，
                                 // 不通知的话状态栏要等下一次任务跑完才更新

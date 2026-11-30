@@ -28,12 +28,18 @@ import io.github.aw1y2z.sesame.util.StringUtil;
  * accountSwitchRoundResumeAt        轮次等待的到期时刻(毫秒时间戳，>0=正在等待轮次间隔)
  * accountSwitchRoundSavedAt         轮次状态最后一次落盘的时刻(用于判断状态是否过期)
  * accountSwitchRoundVisited         本轮已访问过的账号 uid 列表
+ * accountSwitchScheduledSwitchAt    已触发但还没切完的定时切号时刻(毫秒时间戳，0=没有待执行的定时切号)
  *
- * 最后四项是**轮次状态**。切号进度原先只存在注入进程的内存里，
+ * 中间四项是**轮次状态**。切号进度原先只存在注入进程的内存里，
  * 支付宝进程一重启（切号后重启、被系统回收、手动强停）就全丢了：
  * 轮次等待被作废、模块按「刚启动」立刻再跑一轮任务，
  * 于是「切号轮次间隔」形同虚设、同一个账号还会连跑两轮。
  * 把轮次状态落盘后，进程重启能接着上一轮继续。
+ *
+ * 最后一项是**待执行的定时切号**。定时切号到点后会先终止当前任务，
+ * 20 秒后再切到常态保持账号。这 20 秒里进程可能被杀，
+ * 此时定时切号就丢了：支付宝会一直停在非常态保持账号上，直到下一个定时点。
+ * 落盘后重启能接着把这个切号做完。
  *
  * 任意一项保存时都会把全部配置一起写回，避免多个字段分别落盘互相覆盖。
  */
@@ -199,6 +205,37 @@ public final class AccountSwitchConfig {
     }
 
     /**
+     * 记录「已触发但还没切完」的定时切号。
+     * <p>
+     * 定时切号到点后会先终止当前任务，20 秒后再切到常态保持账号。
+     * 这 20 秒里进程可能被杀（清后台、系统回收、支付宝自己重启），
+     * 此时定时切号就丢了：支付宝会一直停在非常态保持账号上，直到下一个定时点。
+     * 把待执行的切号时刻落盘，进程重启后能接着把它做完。
+     * <p>
+     * 这一项**不能**放进轮次状态一起写：定时切号是抢占式的，
+     * 触发时会先清掉轮次状态，一起写会把刚记下的定时切号一起清掉。
+     *
+     * @param at 待执行定时切号的时刻，0 表示没有待执行的定时切号
+     */
+    public static synchronized boolean setScheduledSwitchAt(long at) {
+        return mutateAndWrite(Field.SCHEDULED_SWITCH, s -> s.setAccountSwitchScheduledSwitchAt(at));
+    }
+
+    /** 清除待执行的定时切号：定时切号已完成或已放弃时调用 */
+    public static synchronized boolean clearScheduledSwitchAt() {
+        return setScheduledSwitchAt(0L);
+    }
+
+    /** 待执行的定时切号时刻（毫秒时间戳），0 表示没有 */
+    public static long getAccountSwitchScheduledSwitchAt() {
+        try {
+            return read().getAccountSwitchScheduledSwitchAt();
+        } catch (Throwable t) {
+            return 0L;
+        }
+    }
+
+    /**
      * 改一个字段并落盘。
      * <p>写盘前**重新读一次磁盘**，只把本次真正改动的那个字段套到最新磁盘内容上：
      * 模块 App 进程与支付宝注入进程共用这一个文件，两边的 {@code synchronized}
@@ -268,6 +305,16 @@ public final class AccountSwitchConfig {
                 target.setAccountSwitchRoundResumeAt(source.getAccountSwitchRoundResumeAt());
                 target.setAccountSwitchRoundVisited(source.getAccountSwitchRoundVisited());
                 target.setAccountSwitchRoundSavedAt(source.getAccountSwitchRoundSavedAt());
+            }
+        },
+        /**
+         * 待执行的定时切号单独写：定时切号是抢占式的，触发时会清掉轮次状态，
+         * 两者写在同一项里会把刚记下的定时切号一起清掉。
+         */
+        SCHEDULED_SWITCH {
+            @Override
+            void applyTo(Snapshot target, Snapshot source) {
+                target.setAccountSwitchScheduledSwitchAt(source.getAccountSwitchScheduledSwitchAt());
             }
         },
         AUTO_SLIDE_CAPTCHA {
@@ -425,6 +472,7 @@ public final class AccountSwitchConfig {
                 }
             }
             snapshot.setAccountSwitchRoundVisited(roundVisited);
+            snapshot.setAccountSwitchScheduledSwitchAt(json.optLong("accountSwitchScheduledSwitchAt", 0L));
             JSONArray array = json.optJSONArray("accountSwitchAccounts");
             List<Account> accounts = new ArrayList<>();
             if (array != null) {
@@ -484,6 +532,7 @@ public final class AccountSwitchConfig {
                 visitedArray.put(uid);
             }
             json.put("accountSwitchRoundVisited", visitedArray);
+            json.put("accountSwitchScheduledSwitchAt", snapshot.getAccountSwitchScheduledSwitchAt());
             JSONArray array = new JSONArray();
             for (Account account : snapshot.getAccountSwitchAccounts()) {
                 JSONObject object = new JSONObject();
@@ -674,6 +723,8 @@ public final class AccountSwitchConfig {
         private long accountSwitchRoundSavedAt;
         /** 本轮已访问过的账号 uid */
         private List<String> accountSwitchRoundVisited = new ArrayList<>();
+        /** 已触发但还没切完的定时切号时刻（毫秒时间戳），0 表示没有待执行的定时切号 */
+        private long accountSwitchScheduledSwitchAt;
 
         public boolean isAutoSlideCaptchaEnabled() {
             return autoSlideCaptchaEnabled;
@@ -775,6 +826,14 @@ public final class AccountSwitchConfig {
                     accountSwitchRoundVisited == null ? new ArrayList<>() : accountSwitchRoundVisited;
         }
 
+        public long getAccountSwitchScheduledSwitchAt() {
+            return accountSwitchScheduledSwitchAt;
+        }
+
+        public void setAccountSwitchScheduledSwitchAt(long accountSwitchScheduledSwitchAt) {
+            this.accountSwitchScheduledSwitchAt = Math.max(0L, accountSwitchScheduledSwitchAt);
+        }
+
         public Snapshot copy() {
             Snapshot copy = new Snapshot();
             copy.accountSwitchEnabled = accountSwitchEnabled;
@@ -795,6 +854,7 @@ public final class AccountSwitchConfig {
             copy.accountSwitchRoundResumeAt = accountSwitchRoundResumeAt;
             copy.accountSwitchRoundSavedAt = accountSwitchRoundSavedAt;
             copy.accountSwitchRoundVisited = new ArrayList<>(accountSwitchRoundVisited);
+            copy.accountSwitchScheduledSwitchAt = accountSwitchScheduledSwitchAt;
             return copy;
         }
     }
