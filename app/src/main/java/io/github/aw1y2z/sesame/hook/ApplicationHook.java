@@ -1326,7 +1326,7 @@ public class ApplicationHook extends XposedModule {
      * <p>轮次等待中这一轮不跑任务，没人调用 trackTaskStart/trackTaskEnd，
      * updateLastExecText 也就不会被触发，通知正文会停在「启动中」。
      * 这里补写「等待执行 + 下次执行」，下次执行用轮次到期时刻（resumeAt）。
-     * <p>不在轮次等待中时什么都不做：正常路径由模块任务收尾写「上次执行」。
+     * <p>不在轮次等待中时什么都不做：正常路径由模块任务收尾写「等待执行」。
      */
     private static void refreshRoundWaitingNotice() {
         try {

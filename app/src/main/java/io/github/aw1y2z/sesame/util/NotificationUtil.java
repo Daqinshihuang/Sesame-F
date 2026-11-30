@@ -57,7 +57,7 @@ public class NotificationUtil {
     }
 
     /**
-     * 执行中刷新通知正文：列出当前正在跑的模块任务；全部结束时交由「上次执行」文案。
+     * 执行中刷新通知正文：列出当前正在跑的模块任务；全部结束时交由「等待执行」文案。
      */
     private static void updateRunningText() {
         long now = System.currentTimeMillis();
@@ -196,8 +196,10 @@ public class NotificationUtil {
     }
 
     /**
-     * 所有任务完成时调用：更新「上次执行」时间，并写入「下次执行」时间。
+     * 所有任务完成时调用：写入「等待执行」与「下次执行」时间。
      * 由 ModelTask.finally 中 runningCount == 0 时统一触发。
+     * <p>不写「上次执行」：那行字在状态栏里没什么用，还占地方，
+     * 「等待执行 + 下次执行」两行信息就够用了。
      */
     public static void updateLastExecText() {
         try {
@@ -210,11 +212,11 @@ public class NotificationUtil {
             // 本轮已结束，不在轮次等待中
             roundWaitStartTime = 0;
             long shown = pickNextExecTime(now, interval);
-            String lastPart = "上次执行  " + TimeUtil.getTimeStr(now);
+            String text = "等待执行";
             if (shown > 0) {
-                lastPart += NEXT_EXEC_PREFIX + TimeUtil.getTimeStr(shown);
+                text += NEXT_EXEC_PREFIX + TimeUtil.getTimeStr(shown);
             }
-            contentText = lastPart;
+            contentText = text;
             lastNoticeTime = now;
             sendText();
         } catch (Exception e) {
@@ -344,7 +346,6 @@ public class NotificationUtil {
 
     /**
      * 重载后未执行时刷新一次：只写「等待执行 + 下次执行时间」与能量行。
-     * <p>不写「上次执行」——这一轮并没有跑过，写现在的时刻会让人误以为刚执行完。
      */
     public static void updateIdleText() {
         updateIdleText(0L);

@@ -263,13 +263,16 @@ public final class AccountSwitchController {
             // 宿主这边缓存里可能还是改之前的时间点
             AccountSwitchConfig.Snapshot config = AccountSwitchConfig.readFresh();
             if (!config.isAccountSwitchEnabled()) {
+                Log.record("定时点匹配：切号功能未开启，跳过");
                 return 0L;
             }
             List<String> times = config.getAccountSwitchScheduleTimes();
             if (times == null || times.isEmpty()) {
+                Log.record("定时点匹配：配置里没有时间点，跳过");
                 return 0L;
             }
             long best = 0L;
+            StringBuilder detail = new StringBuilder();
             for (String time : times) {
                 if (StringUtil.isEmpty(time)) {
                     continue;
@@ -278,11 +281,22 @@ public final class AccountSwitchController {
                 // 跨天时真正会到点的是明天那一次
                 long today = schedulePointMillis(time, false);
                 long tomorrow = schedulePointMillis(time, true);
-                long at = pickInRange(today, from, to, best);
+                detail.append(time).append("→今天")
+                        .append(today > 0 ? TimeUtil.getTimeStr(today) : "无效")
+                        .append("/明天")
+                        .append(tomorrow > 0 ? TimeUtil.getTimeStr(tomorrow) : "无效")
+                        .append(" ");
+                // 今天与明天都要参与匹配：漏掉今天那一次的话，
+                // 「今天下午 15:50」永远匹配不上（只剩明天 15:50，超出区间终点）
+                best = pickInRange(today, from, to, best);
                 best = pickInRange(tomorrow, from, to, best);
             }
+            Log.record("定时点匹配：区间=(" + TimeUtil.getTimeStr(from) + ", "
+                    + TimeUtil.getTimeStr(to) + "] " + detail + "命中="
+                    + (best > 0 ? TimeUtil.getTimeStr(best) : "无"));
             return best;
         } catch (Throwable t) {
+            Log.printStackTrace(TAG + "#定时点匹配失败", t);
             return 0L;
         }
     }
@@ -1099,7 +1113,7 @@ public final class AccountSwitchController {
                             + ((waitRemainMillis + 59_999L) / 60_000L) + " 分钟后开始下一轮");
                     /*
                      * 轮次等待期间不跑任务 ⇒ 没人刷新通知正文，状态栏会停在「启动中」或
-                     * 上一轮的「上次执行」。这里显式写「等待执行 + 下次执行」，
+                     * 上一轮的「等待执行」。这里显式写「等待执行 + 下次执行」，
                      * 下次执行用轮次到期时刻（resumeAt），不是执行间隔排出来的时刻。
                      */
                     NotificationUtil.updateIdleText(resumeAt);
