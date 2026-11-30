@@ -250,7 +250,9 @@ public final class AccountSwitchController {
             return 0L;
         }
         try {
-            AccountSwitchConfig.Snapshot config = AccountSwitchConfig.read();
+            // 用 readFresh 绕过读缓存：公共配置是 App 进程写的，
+            // 宿主这边缓存里可能还是改之前的时间点
+            AccountSwitchConfig.Snapshot config = AccountSwitchConfig.readFresh();
             if (!config.isAccountSwitchEnabled()) {
                 return 0L;
             }
@@ -263,19 +265,39 @@ public final class AccountSwitchController {
                 if (StringUtil.isEmpty(time)) {
                     continue;
                 }
-                Calendar calendar = TimeUtil.getCalendarByTimeStr(System.currentTimeMillis(), time);
-                if (calendar == null) {
-                    continue;
-                }
-                long at = calendar.getTimeInMillis();
-                if (at > from && at <= to && (best == 0L || at < best)) {
-                    best = at;
-                }
+                // 今天与明天各算一次：区间可能跨零点（如 23:00 → 次日 08:55），
+                // 跨天时真正会到点的是明天那一次
+                long today = schedulePointMillis(time, false);
+                long tomorrow = schedulePointMillis(time, true);
+                long at = pickInRange(today, from, to, best);
+                best = pickInRange(tomorrow, from, to, best);
             }
             return best;
         } catch (Throwable t) {
             return 0L;
         }
+    }
+
+    /** 取某个时间点在今天（或明天）的时刻；{@code nextDay} 为真时取明天那一次 */
+    private static long schedulePointMillis(String time, boolean nextDay) {
+        try {
+            Calendar base = TimeUtil.getToday();
+            if (nextDay) {
+                base.add(Calendar.DATE, 1);
+            }
+            Calendar calendar = TimeUtil.getCalendarByTimeStr(base, time);
+            return calendar == null ? 0L : calendar.getTimeInMillis();
+        } catch (Throwable t) {
+            return 0L;
+        }
+    }
+
+    /** 时刻落在 {@code (from, to]} 内就取它，否则保持原值 */
+    private static long pickInRange(long at, long from, long to, long current) {
+        if (at <= 0 || at <= from || at > to) {
+            return current;
+        }
+        return current == 0L || at < current ? at : current;
     }
 
     /**

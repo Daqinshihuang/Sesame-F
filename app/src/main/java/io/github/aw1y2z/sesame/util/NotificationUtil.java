@@ -168,6 +168,28 @@ public class NotificationUtil {
 
     /** 下次执行时间，由 execDelayedHandler 设置，updateLastExecText 时一并写入 */
     private static volatile long nextExecTime = 0;
+    /**
+     * 「下次执行」区间的终点：执行间隔排出来的那一跳时刻（轮次等待时是轮次到期时刻）。
+     * <p>与 {@link #nextExecTime} 分开存：nextExecTime 写进通知时会被消费清零，
+     * 而配置变更后重算显示还要用这个终点 —— 它不该被消费掉。
+     */
+    private static volatile long intervalEndTime = 0;
+    /**
+     * 「下次执行」区间的起点：本轮结束的时刻。
+     * <p>规则是「本轮结束 → 下次执行」之间若有定时切号时间点就显示它，
+     * 起点必须是本轮结束时刻而不是当前时刻 ——
+     * 当前时刻已经越过本轮结束点，用它会把区间左边界推后，漏掉本轮之后排的时间点。
+     */
+    private static volatile long intervalStartTime = 0;
+    /**
+     * 区间终点是否参与「定时切号时间点」判定。
+     * <p>轮次等待中显示的是「轮次到期时刻」，那一轮不跑任务，
+     * 与定时切号时间点无关 —— 不能拿它去套定时点规则，
+     * 否则轮次等待期间改了时间点，状态栏会显示一个不属于轮次间隔的时刻。
+     */
+    private static volatile boolean intervalScheduleAware = true;
+    /** 正文里「下次执行」那一段的前缀：两处空格分隔，刷新时要靠它定位替换 */
+    private static final String NEXT_EXEC_PREFIX = "  下次执行 ";
 
     public static void setNextExecTime(long nextExecTime) {
         NotificationUtil.nextExecTime = nextExecTime;
@@ -180,10 +202,16 @@ public class NotificationUtil {
     public static void updateLastExecText() {
         try {
             long now = System.currentTimeMillis();
+            long interval = nextExecTime;
+            nextExecTime = 0;
+            // 区间：起点 = 本轮结束时刻，终点 = 执行间隔排出来的那一跳
+            intervalStartTime = now;
+            intervalEndTime = interval;
+            intervalScheduleAware = true;
+            long shown = pickNextExecTime(now, interval);
             String lastPart = "上次执行  " + TimeUtil.getTimeStr(now);
-            long shown = effectiveNextExecTime(now);
             if (shown > 0) {
-                lastPart += "  下次执行 " + TimeUtil.getTimeStr(shown);
+                lastPart += NEXT_EXEC_PREFIX + TimeUtil.getTimeStr(shown);
             }
             contentText = lastPart;
             lastNoticeTime = now;
@@ -194,7 +222,8 @@ public class NotificationUtil {
     }
 
     /**
-     * 算出状态栏该显示的「下次执行」时刻。
+     * 在「本轮结束 → 下次执行」区间内挑该显示的时刻：区间内落有定时切号时间点就用它，
+     * 否则用执行间隔排出来的时刻。{@code intervalTime} &le; 0 时返回 0。
      * <p>规则：**本轮结束 → 下次执行**这个区间内如果落有「切换账号定时执行」时间点，
      * 就显示那个时间点；否则显示执行间隔排出来的时刻。
      * <p>原因：定时切号是抢占式的 —— 到点会终止当前任务、切到保持账号并重跑一轮。
@@ -203,15 +232,13 @@ public class NotificationUtil {
      * <p>例：本轮 7:05 结束、执行间隔排到 7:30:25，定时切号设在 7:20
      * → 显示「下次执行 7:20」（而不是 7:30:25）。
      */
-    private static long effectiveNextExecTime(long now) {
-        long intervalTime = nextExecTime;
-        nextExecTime = 0;
+    private static long pickNextExecTime(long from, long intervalTime) {
         if (intervalTime <= 0) {
             return 0L;
         }
         try {
             long scheduled = io.github.aw1y2z.sesame.hook.AccountSwitchController
-                    .findSchedulePointIn(now, intervalTime);
+                    .findSchedulePointIn(from, intervalTime);
             if (scheduled > 0) {
                 return scheduled;
             }
@@ -219,6 +246,59 @@ public class NotificationUtil {
             // 定时切号功能不可用时按普通执行间隔显示
         }
         return intervalTime;
+    }
+
+    /**
+     * 重算并刷新「下次执行」的显示，不动下一跳的排期。
+     * <p>用于配置变了但任务链没变的场合（改了定时切号时间点）：
+     * 通知正文要按新配置重算一次，但 {@code nextExecTime} 必须留着 ——
+     * 它是下一跳真正会执行的时刻，写进通知时被消费掉的话，
+     * 后续任务跑完显示的「下次执行」就少了信息。
+     */
+    public static void refreshNextExecTime() {
+        try {
+            if (!intervalScheduleAware) {
+                // 轮次等待中：显示的是「轮次到期时刻」，与定时切号时间点无关，保持原样
+                return;
+            }
+            long end = intervalEndTime;
+            if (end <= 0) {
+                // 没有正在显示的「下次执行」时刻：没什么可重算的
+                return;
+            }
+            String text = contentText;
+            // 只替换正文里已有的「下次执行」那一段。
+            // 正文若是「执行中：xxx」（没有那一段），就别往里追加 ——
+            // 那会变成「执行中：森林  下次执行 07:20」，把执行中的显示弄乱了。
+            int idx = text.indexOf(NEXT_EXEC_PREFIX);
+            if (idx < 0) {
+                return;
+            }
+            /*
+             * 区间起点用「本轮结束时刻」，不是当前时刻：
+             * 规则是「本轮结束 → 下次执行」之间若有定时点就显示它。
+             * 用当前时刻会把左边界推后，漏掉本轮结束之后、下次执行之前排的定时点。
+             */
+            long from = intervalStartTime > 0 ? intervalStartTime : System.currentTimeMillis();
+            long shown = pickNextExecTime(from, end);
+            if (shown <= 0) {
+                return;
+            }
+            long now = System.currentTimeMillis();
+            if (shown != end && shown <= now) {
+                /*
+                 * 命中的定时点已经过去了：过去的时间点当天不会再触发，
+                 * 显示它等于骗人（比如 07:30 才新增 07:25，这个点不会等到）。
+                 * 这种情况退回执行间隔排出来的时刻。
+                 */
+                shown = end;
+            }
+            contentText = text.substring(0, idx) + NEXT_EXEC_PREFIX + TimeUtil.getTimeStr(shown);
+            lastNoticeTime = now;
+            sendText();
+        } catch (Exception e) {
+            Log.printStackTrace(e);
+        }
     }
 
     /**
@@ -286,19 +366,30 @@ public class NotificationUtil {
      */
     public static void updateIdleText(long explicitNextExecTime) {
         try {
+            long now = System.currentTimeMillis();
             long shown;
             if (explicitNextExecTime > 0) {
-                // 轮次等待中：调用方给的是轮次到期时刻，那才是下一轮真正开跑的时间
+                /*
+                 * 轮次等待中：调用方给的是轮次到期时刻，那才是下一轮真正开跑的时间。
+                 * <p>这一轮不跑任务，轮次到期时刻与定时切号时间点无关 —— 不套定时点规则。
+                 */
                 shown = explicitNextExecTime;
+                intervalScheduleAware = false;
             } else {
-                shown = effectiveNextExecTime(System.currentTimeMillis());
+                long end = nextExecTime;
+                nextExecTime = 0;
+                intervalScheduleAware = true;
+                // 区间：起点 = 此刻（本轮已不再有动作），终点 = 下一跳的时刻
+                intervalStartTime = now;
+                intervalEndTime = end;
+                shown = pickNextExecTime(now, end);
             }
             String text = "等待执行";
             if (shown > 0) {
-                text += "  下次执行 " + TimeUtil.getTimeStr(shown);
+                text += NEXT_EXEC_PREFIX + TimeUtil.getTimeStr(shown);
             }
             contentText = text;
-            lastNoticeTime = System.currentTimeMillis();
+            lastNoticeTime = now;
             sendText();
         } catch (Exception e) {
             Log.printStackTrace(e);
