@@ -260,7 +260,7 @@ private fun TermsCard() {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(16.dp))
+            .background(liquidGlassCardBrush(), RoundedCornerShape(16.dp))
             .padding(horizontal = 16.dp, vertical = 6.dp)
     ) {
         TERMS.forEachIndexed { index, term ->

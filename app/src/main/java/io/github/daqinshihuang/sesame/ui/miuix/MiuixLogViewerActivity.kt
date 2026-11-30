@@ -610,7 +610,7 @@ fun LogEntryCard(entry: LogEntry) {
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(MiuixTheme.colorScheme.surfaceContainer)
+            .background(liquidGlassCardBrush())
             .padding(12.dp)
     ) {
         Row(
@@ -669,7 +669,7 @@ fun RunEntryCard(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(MiuixTheme.colorScheme.surfaceContainer)
+            .background(liquidGlassCardBrush())
             .padding(12.dp)
     ) {
         Row(

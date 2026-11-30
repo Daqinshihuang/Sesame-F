@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -222,6 +223,24 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                 .padding(padding)
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
+            // ============ 外观：液态玻璃面板 ============
+            LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
+            val glassEnabled = LiquidGlass.enabled
+            SmallTitle(text = "外观")
+            CardColumn {
+                SwitchPreference(
+                    title = "启用液态玻璃面板",
+                    summary = when {
+                        !LiquidGlass.supported -> "当前设备不支持渲染效果，已自动降级为普通半透明卡片"
+                        glassEnabled -> "半透明卡片 + 倾斜跟随高光；低版本设备自动降级"
+                        else -> "已关闭，使用普通半透明圆角卡片"
+                    },
+                    checked = glassEnabled,
+                    onCheckedChange = { LiquidGlass.setEnabled(context, it) }
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+
             // 搜索框：与三级/四级页同款
             Row(
                 Modifier

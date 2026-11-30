@@ -285,7 +285,7 @@ private fun FriendRow(fw: FriendWatch, onClick: () -> Unit) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .clickable { onClick() }
-            .background(MiuixTheme.colorScheme.surfaceContainer)
+            .background(liquidGlassCardBrush())
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

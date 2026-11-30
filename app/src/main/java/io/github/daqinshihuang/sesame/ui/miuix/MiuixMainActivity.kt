@@ -86,7 +86,6 @@ import io.github.daqinshihuang.sesame.util.Statistics.TimeType
 import io.github.daqinshihuang.sesame.util.ToastUtil
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -1157,10 +1156,7 @@ fun BooleanSwitch(title: String, checked: Boolean, summary: String? = null, onCh
 
 @Composable
 fun CardColumn(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    // Card 只传 modifier：preference 行直接作为子项，行的左右缩进交给行自身的 insideMargin。
-    // 之前给 Card 传 insideMargin 会把所有行整体往里缩，行自带的方形按压高亮就成了"悬在卡片里的方框"；
-    // 让行顶满卡片宽度后，高亮是一条通栏色带，圆角由卡片自身裁剪处理。
-    Card(modifier = modifier.fillMaxWidth()) {
-        content()
-    }
+    // 统一走液态玻璃容器：玻璃开关在此读取一次，全 App 卡片同状态；
+    // 关闭或设备不支持时，内部自动降级为普通半透明圆角卡片。
+    GlassCardColumn(modifier = modifier, content = content)
 }
