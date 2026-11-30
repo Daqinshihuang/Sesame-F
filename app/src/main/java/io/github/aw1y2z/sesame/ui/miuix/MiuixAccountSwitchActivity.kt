@@ -1,10 +1,7 @@
 package io.github.aw1y2z.sesame.ui.miuix
 
-import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -23,7 +20,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.aw1y2z.sesame.data.AccountSwitchFields
-import io.github.aw1y2z.sesame.ui.HostBridge
 import io.github.aw1y2z.sesame.util.ToastUtil
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -61,35 +57,6 @@ class MiuixAccountSwitchActivity : MiuixBaseActivity() {
     override fun onResume() {
         super.onResume()
         resumeTick.intValue++
-    }
-
-    companion object {
-        /** 输入停顿多久后才通知宿主：够覆盖一次连续输入，又不至于让状态栏滞后太久 */
-        private const val REFRESH_NOTICE_DELAY_MILLIS = 1500L
-
-        /**
-         * 防抖任务放在 companion 里，不随 Activity 销毁被取消：
-         * 用户改完时间点马上退出页面时，刷新也必须发出去。
-         */
-        private val noticeHandler = Handler(Looper.getMainLooper())
-        private var noticeRunnable: Runnable? = null
-
-        /**
-         * 通知宿主刷新状态栏的「下次执行」。
-         * <p>多账号设置页的改动是「即时写盘、不走重载」，宿主进程完全不知情，
-         * 不通知的话状态栏要等下一次任务跑完才更新。
-         */
-        fun notifyScheduleTimesChanged(context: Context) {
-            val app = context.applicationContext
-            // 先撤掉上一次还没发出去的：连续输入只保留最后一次
-            noticeRunnable?.let { noticeHandler.removeCallbacks(it) }
-            val runnable = Runnable {
-                noticeRunnable = null
-                HostBridge.send(app, "refreshNotice", null, null, false)
-            }
-            noticeRunnable = runnable
-            noticeHandler.postDelayed(runnable, REFRESH_NOTICE_DELAY_MILLIS)
-        }
     }
 }
 
@@ -139,12 +106,6 @@ fun AccountSwitchScreen(activity: MiuixAccountSwitchActivity) {
                             onGlobalChanged = {
                                 version++
                                 ToastUtil.show(context, "已保存")
-                                // 定时执行时间点变了要让宿主进程重算状态栏的「下次执行」：
-                                // 这些改动是即时写盘、不走重载，宿主那边完全不知情，
-                                // 不通知的话状态栏要等下一次任务跑完才更新
-                                if (field.code == "accountSwitchScheduleTimes") {
-                                    MiuixAccountSwitchActivity.notifyScheduleTimesChanged(context)
-                                }
                             },
                             refreshKey = version
                         )

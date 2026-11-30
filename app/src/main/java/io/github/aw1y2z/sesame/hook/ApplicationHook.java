@@ -149,7 +149,7 @@ public class ApplicationHook extends XposedModule {
      */
     private static final java.util.Set<String> CONTROL_OPS = new java.util.HashSet<>(java.util.Arrays.asList(
             "restart", "reloadConfig", "execute", "status", "openProfile", "forestQuery", "walkPath",
-            "syncAccounts", "refreshNotice"));
+            "syncAccounts"));
     /** 森林查询允许的 method，与扩展页按钮一一对应 */
     private static final java.util.Set<String> FOREST_QUERY_METHODS = new java.util.HashSet<>(java.util.Arrays.asList(
             "getWateredItems", "getWateringItems", "getTreeItems", "getNewTreeItems",
@@ -168,12 +168,6 @@ public class ApplicationHook extends XposedModule {
     private static final long CONTROL_MIN_INTERVAL_OPEN_PROFILE = 1_000L;
     /** 手动刷新账号列表：允许连续点，窗口只挡住狂刷 */
     private static final long CONTROL_MIN_INTERVAL_SYNC_ACCOUNTS = 3_000L;
-    /**
-     * 刷新状态栏：窗口要比 restart 短。
-     * <p>改定时执行时间点时用户可能连着改好几次，每次都要能刷到，
-     * 落在 restart 的 10 秒窗口里就会被吞掉。
-     */
-    private static final long CONTROL_MIN_INTERVAL_REFRESH_NOTICE = 1_000L;
     private static final java.util.Map<String, java.util.concurrent.atomic.AtomicLong> lastControlAt =
             new java.util.concurrent.ConcurrentHashMap<>();
     /** 配对请求的频控：第三方刷这条 action 只会让我们多发定向广播 */
@@ -1339,27 +1333,6 @@ public class ApplicationHook extends XposedModule {
         }
     }
 
-    /**
-     * 改了「切换账号定时执行」之后刷新状态栏的「下次执行」。
-     * <p>多账号设置页的改动是「即时写盘」，不走重载流程 —— 宿主进程完全不知情，
-     * 通知正文会一直停在旧的「下次执行」时刻，要等下一次任务跑完才更新。
-     * <p>这里只重算显示内容：不触发任务、不重排期、不动任何轮次状态。
-     */
-    private static void refreshNoticeForScheduleChange() {
-        try {
-            // 读配置要走盘（readFresh），不能占用广播接收的主线程
-            new Thread(() -> {
-                try {
-                    NotificationUtil.refreshNextExecTime();
-                } catch (Exception e) {
-                    Log.printStackTrace(e);
-                }
-            }, "Sesame-RefreshNotice").start();
-        } catch (Exception e) {
-            Log.printStackTrace(e);
-        }
-    }
-
     /** 起跳失败或取不到间隔时的兜底排期间隔（下限 1 分钟，避免自旋） */
     private static final long FALLBACK_INTERVAL = 60_000;
 
@@ -1727,8 +1700,6 @@ public class ApplicationHook extends XposedModule {
                 return CONTROL_MIN_INTERVAL_OPEN_PROFILE;
             case "syncAccounts":
                 return CONTROL_MIN_INTERVAL_SYNC_ACCOUNTS;
-            case "refreshNotice":
-                return CONTROL_MIN_INTERVAL_REFRESH_NOTICE;
             case "restart":
             case "reloadConfig":
             default:
@@ -1789,15 +1760,6 @@ public class ApplicationHook extends XposedModule {
                 // 界面点「刷新账号列表」：让宿主进程重新读取支付宝登录账号并写回公共配置。
                 // 反射调用较重，必须丢到后台线程，不能在广播接收的主线程上跑。
                 AccountSwitchController.requestAccountSyncNow();
-                return null;
-            case "refreshNotice":
-                /*
-                 * 改了「切换账号定时执行」之后刷新状态栏。
-                 * <p>多账号设置页的改动是「即时写盘」，不走重载流程，宿主进程这边没人通知，
-                 * 通知正文会一直停在旧的「下次执行」时刻，要等下一次任务跑完才更新。
-                 * 这里只重算显示内容，不触发任何任务。
-                 */
-                refreshNoticeForScheduleChange();
                 return null;
             case "openProfile":
                 openFriendProfile(context, userId);
