@@ -18,6 +18,8 @@
 -keep class io.github.daqinshihuang.sesame.hook.ApplicationHook { *; }
 -keep class io.github.libxposed.** { *; }
 -dontwarn io.github.libxposed.**
+# 传统 Xposed API 仅在编译期由 app/libs/api-82.jar 提供，运行时由框架注入
+-dontwarn de.robv.android.xposed.**
 
 # Hook、兼容层与 MTOP 桥包含按名反射、回调和动态代理，保留类及成员签名。
 -keep class io.github.daqinshihuang.sesame.hook.** { *; }

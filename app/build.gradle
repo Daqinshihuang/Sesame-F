@@ -85,11 +85,6 @@ android {
             dimension "default"
             ext.applicationType = "Normal"
         }
-        // 兼容版：与标准版同包名、同版本号、同签名，仅改 JNI 打包方式（见 androidComponents）
-        compatible {
-            dimension "default"
-            ext.applicationType = "Compatible"
-        }
     }
     signingConfigs {
         debug {
@@ -137,18 +132,12 @@ android {
 
 androidComponents {
     onVariants(selector().all()) { variant ->
-        boolean compatible = variant.productFlavors.any { flavors -> flavors.second == 'compatible' }
-        if (compatible) {
-            // 兼容版走 legacy JNI 打包：.so 压缩进 APK、安装时解压到 lib/。
-            // 标准版用现代方式（.so 不压缩、按页对齐直接 mmap），对旧 ROM 或经
-            // LSPatch/NPatch 等第三方重打包后对齐被破坏的包更易加载失败，故留此兜底。
-            variant.packaging.jniLibs.useLegacyPackaging.set(true)
-        }
+        // 单包通吃：与 Xu 一致使用 legacy JNI 打包，兼容旧 ROM 及重打包框架；
+        // 同时携带 libxposed 102 与传统 Xposed 82~93 两套入口。
+        variant.packaging.jniLibs.useLegacyPackaging.set(true)
         if (variant.buildType == 'release') {
-            String type = compatible ? 'Compatible' : 'Normal'
             variant.outputs.forEach { output ->
-                // 每个 flavor 只出一个全架构包；版本号取自 -Pversion，两个包保持一致
-                output.outputFileName.set("Sesame-F-${type}-v${project.appVersion}-signed.apk")
+                output.outputFileName.set("Sesame-F-Normal-v${project.appVersion}-signed.apk")
             }
         }
     }
@@ -158,6 +147,8 @@ dependencies {
     implementation 'androidx.appcompat:appcompat:1.8.0'
     compileOnly 'io.github.libxposed:api:102.0.0'
     implementation 'io.github.libxposed:service:102.0.0'
+    // 传统 Xposed 入口的编译期 API；运行时使用框架自身提供的类，不打入 APK
+    compileOnly files('libs/api-82.jar')
     compileOnly group: 'org.projectlombok', name: 'lombok', version: '1.18.48'
     annotationProcessor group: 'org.projectlombok', name: 'lombok', version: '1.18.48'
     implementation 'com.elvishew:xlog:1.11.1'

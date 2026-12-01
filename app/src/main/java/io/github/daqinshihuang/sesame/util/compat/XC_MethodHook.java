@@ -1,8 +1,7 @@
 package io.github.daqinshihuang.sesame.util.compat;
 
 /**
- * API 102 临时迁移兼容层：模拟旧 Xposed {@code XC_MethodHook} 的 before/after 模型。
- * 由 {@link io.github.daqinshihuang.sesame.util.XHelpers} 桥接到 libxposed 的 Hook 链。
+ * 框架无关的 before/after 回调模型，由现代或传统 HookBackend 适配到真实框架。
  */
 public abstract class XC_MethodHook {
 

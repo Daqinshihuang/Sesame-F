@@ -26,4 +26,4 @@ fi
 
 git tag -a "$TAG" -m "芝麻粒-F $VERSION"
 git push origin "$TAG"
-echo "已推送 $TAG；GitHub Actions 将构建、签名并上传标准版与兼容版 APK、更新日志。"
+echo "已推送 $TAG；GitHub Actions 将构建、签名并上传单包双入口 APK 与更新日志。"

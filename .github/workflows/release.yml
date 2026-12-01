@@ -100,7 +100,7 @@ jobs:
           chmod +x gradlew sign/*.sh
           sign/release-sign.sh --no-daemon
 
-      - name: Verify APKs and generate checksums
+      - name: Verify APK and generate checksum
         env:
           VERSION: ${{ steps.version.outputs.value }}
         run: |
@@ -108,7 +108,6 @@ jobs:
           APK_SIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
           APKS=(
             "app/build/outputs/apk/normal/release/Sesame-F-Normal-v$VERSION-signed.apk"
-            "app/build/outputs/apk/compatible/release/Sesame-F-Compatible-v$VERSION-signed.apk"
           )
           for apk in "${APKS[@]}"; do
             if [[ ! -f "$apk" ]]; then
@@ -163,21 +162,10 @@ jobs:
             echo "- $text" >> "$TMP/$cat_file.md"
           done < <(git log --first-parent --pretty=tformat:'%s' "${RANGE[@]}" 2>/dev/null || true)
 
-          # 安装包：标准版 / 兼容版各一个全架构包，文件名 + SHA-256
-          : > "$TMP/sec_apk.md"
-          for item in "标准版（优先）:normal:Normal" "兼容版（兜底）:compatible:Compatible"; do
-            label="${item%%:*}"
-            rest="${item#*:}"
-            dir="${rest%%:*}"
-            type="${rest##*:}"
-            apk="app/build/outputs/apk/$dir/release/Sesame-F-$type-v$VERSION-signed.apk"
-            if [[ -f "$apk" ]]; then
-              sha="$(awk '{print $1}' "$apk.sha256")"
-              echo "- $label：\`$(basename "$apk")\` — SHA-256 \`$sha\`" >> "$TMP/sec_apk.md"
-            else
-              echo "- $label：本次未产出" >> "$TMP/sec_apk.md"
-            fi
-          done
+          # 安装包：单个全架构双入口包，文件名 + SHA-256
+          APK="app/build/outputs/apk/normal/release/Sesame-F-Normal-v$VERSION-signed.apk"
+          SHA="$(awk '{print $1}' "$APK.sha256")"
+          echo "- 单包通吃版：\`$(basename "$APK")\` — SHA-256 \`$SHA\`" > "$TMP/sec_apk.md"
 
           {
             echo "## 更新内容"
@@ -198,9 +186,8 @@ jobs:
             echo "### 安装包"
             cat "$TMP/sec_apk.md"
             echo
-            echo '> 优先安装 **Normal（标准版）**：面向新版 Android 与标准 LSPosed/LSPatch/NPatch，常规 ART 打包。'
-            echo '> 若在旧 Android、特殊 ROM 或免 root 框架下加载失败，再换 **Compatible（兼容版）**：仅改用 legacy JNI 打包，安装时解压原生库。'
-            echo '> 两个包版本号与签名一致，可直接覆盖安装；均要求 Android 8.0（API 26）及以上。'
+            echo '> Normal 为单包通吃版：基于 libxposed API 102（LSPosed 等免 Root 框架）+ 传统 Xposed API 82~93（Root / 传统框架）双入口，安装一个即可'
+            echo '> 要求 Android 8.0（API 26）及以上系统'
             echo "> 对比范围：$PREV_LABEL → v$VERSION"
             echo '> 安装前请核对同目录 SHA-256 文件。'
           } > release-notes.md
@@ -216,12 +203,9 @@ jobs:
         run: |
           set -euo pipefail
           OUT_N="app/build/outputs/apk/normal/release"
-          OUT_C="app/build/outputs/apk/compatible/release"
           FILES=(
             "$OUT_N/Sesame-F-Normal-v${VERSION}-signed.apk"
             "$OUT_N/Sesame-F-Normal-v${VERSION}-signed.apk.sha256"
-            "$OUT_C/Sesame-F-Compatible-v${VERSION}-signed.apk"
-            "$OUT_C/Sesame-F-Compatible-v${VERSION}-signed.apk.sha256"
           )
           for f in "${FILES[@]}"; do
             if [[ ! -f "$f" ]]; then

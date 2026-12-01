@@ -80,11 +80,7 @@ import io.github.daqinshihuang.sesame.util.TimeUtil;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
 import lombok.Getter;
 
-import androidx.annotation.NonNull;
-import io.github.libxposed.api.XposedModule;
-import io.github.libxposed.api.XposedModuleInterface;
-
-public class ApplicationHook extends XposedModule {
+public class ApplicationHook {
 
     private static final String TAG = ApplicationHook.class.getSimpleName();
 
@@ -325,12 +321,8 @@ public class ApplicationHook extends XposedModule {
         ApplicationHook.offline = offline;
     }
 
-    @Override
-    public void onModuleLoaded(@NonNull XposedModuleInterface.ModuleLoadedParam param) {
-        self = this;
-        XHelpers.init(this);
-        log(4, TAG, "event=module_loaded api=" + getApiVersion()
-                + " framework=" + getFrameworkName() + " version=" + getFrameworkVersion());
+    /** 现代框架完成模块加载后的公共初始化；框架相关日志由 LibXposedEntry 记录。 */
+    static void onModernModuleLoaded() {
         try {
             // 加载起点标记：置于 AppConfig.load 之前，供日志查看器把整个加载阶段归到其后一轮的开头。
             // 仅主进程打印，与 handleLoadPackage 的兜底打印共用去重标志
@@ -340,7 +332,7 @@ public class ApplicationHook extends XposedModule {
             }
             // 读取与 App 共享的日志开关配置，使各分项开关在本进程真正生效
             AppConfig.load();
-            // 模块已在 LSPosed 中启用：onModuleLoaded 被调用即代表已启用，
+            // 模块已在 LSPosed 中启用：入口被调用即代表已启用，
             // 直接标记为已激活（与是否打开 / hook 支付宝无关）
             ViewAppInfo.setRunTypeByCode(RunType.MODEL.getCode());
             // 若 UI 已启动，发同进程广播实时刷新界面
@@ -351,24 +343,12 @@ public class ApplicationHook extends XposedModule {
             }
         } catch (Throwable t) {
             // 模块激活相关步骤（配置加载/激活标记/激活广播）失败必须可见，否则「模块没生效」毫无线索
-            Log.printStackTrace(TAG + " onModuleLoaded", t);
+            Log.printStackTrace(TAG + " onModernModuleLoaded", t);
         }
     }
 
-
-    @Override
-    public void onPackageReady(@NonNull XposedModuleInterface.PackageReadyParam param) {
-        // 用真实进程名：支付宝每个子进程都会回调 onPackageReady，若直接拿包名当进程名，
-        // 会绕过主进程判断，导致每个子进程都重复执行一遍 hook 与初始化（日志刷屏）
-        XC_LoadPackage.LoadPackageParam lpparam = new XC_LoadPackage.LoadPackageParam();
-        lpparam.packageName = param.getPackageName();
-        lpparam.processName = getCurrentProcessName(param.getPackageName());
-        lpparam.classLoader = param.getClassLoader();
-        handleLoadPackage(lpparam);
-    }
-
     /** 当前进程名；取不到时回退包名（行为同旧版） */
-    private static String getCurrentProcessName(String fallback) {
+    static String getCurrentProcessName(String fallback) {
         // 首选 /proc/self/cmdline：不依赖 ActivityThread 是否已完成 attach。
         // onModuleLoaded 等早期阶段 currentProcessName() 仍为空，会误回退包名，
         // 导致各子进程被当成主进程（重复初始化 / 加载标记刷屏）
@@ -410,7 +390,8 @@ public class ApplicationHook extends XposedModule {
         // 先提取进程名并赋值给全局变量
         processName = lpparam.processName; // 新增：将 Xposed 提供的进程名赋值给全局变量
         if (ClassUtil.PACKAGE_NAME.equals(lpparam.packageName) && ClassUtil.PACKAGE_NAME.equals(lpparam.processName)) {
-            // 提前在锁内落标志：onPackageReady 与旧回调 handleLoadPackage 可能并发/重复触发，
+            self = this;
+            // 提前在锁内落标志：现代/传统回调可能并发或重复触发，
             // 旧写法在方法末尾才置位，竞态下会重复执行整套 hook 与初始化
             synchronized (ApplicationHook.class) {
                 if (hooked) {
@@ -1970,7 +1951,7 @@ public class ApplicationHook extends XposedModule {
 
     /**
      * 激活/探活的统一回包：定向到模块包 + 带令牌，App 侧据此确认这是宿主发的而不是第三方伪造的。
-     * <p>静态是因为 onModuleLoaded 早于 Service.onCreate，那时还拿不到当前实例上的 {@code context}。
+     * <p>静态是因为现代框架的模块加载早于 Service.onCreate，那时还拿不到当前实例上的 {@code context}。
      */
     private static void sendStatusBroadcast(Context ctx) {
         if (ctx == null) {

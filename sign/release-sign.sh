@@ -27,7 +27,7 @@ if [[ ! -f "$KEYSTORE" ]]; then
 fi
 
 cd "$ROOT_DIR"
-# 两个 flavor 一次构建：标准版（现代 ART 打包）+ 兼容版（legacy JNI 打包），
-# 共用同一版本号与签名配置；产物名见 app/build.gradle 的 androidComponents。
-exec "$GRADLE_BIN" :app:assembleNormalRelease :app:assembleCompatibleRelease \
+# 单包通吃：同一 APK 携带 libxposed 102 与传统 Xposed 82~93 双入口，
+# 使用 legacy JNI 打包；产物名见 app/build.gradle 的 androidComponents。
+exec "$GRADLE_BIN" :app:assembleNormalRelease \
   -Pversion="$VERSION_NAME" -Dorg.gradle.workers.max=1 "$@"

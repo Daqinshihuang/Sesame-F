@@ -1,44 +1,33 @@
 package io.github.daqinshihuang.sesame.util;
 
-import android.util.Log;
-
-import io.github.libxposed.api.XposedInterface;
-import io.github.libxposed.api.XposedModule;
+import io.github.daqinshihuang.sesame.util.compat.HookBackend;
 import io.github.daqinshihuang.sesame.util.compat.XC_MethodHook;
 
 import java.lang.reflect.Constructor;
-import java.lang.reflect.Executable;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * API 102 临时迁移兼容层（桥接旧 XposedHelpers）。
+ * 框架无关的反射与 Hook 兼容工具。
  *
- * <p>把旧 {@code XHelpers.findAndHookMethod} / {@code callMethod} / {@code findClass} 等映射到
- * libxposed API 102 的 {@link XposedModule#hook(Executable)} 与 Java 反射。
- * 业务代码仅需把 {@code XHelpers.} 替换为 {@code XHelpers.} 即可，hook 逻辑保持不变。
- *
- * <p>此兼容层为迁移期间的临时方案，待后续逐步替换为原生 API 102 写法。
+ * <p>业务代码统一使用本类；真实 Hook 由现代或传统框架入口通过
+ * {@link #setBackend(HookBackend)} 注入的后端完成。
  */
 public class XHelpers {
 
-    private static final String TAG = "XHelpers";
-    private static XposedModule sModule;
-    private static final AtomicInteger sHookSeq = new AtomicInteger(0);
-    /** 标记"当前线程正在调用原方法"，避免 hook 里 callOriginal 又回到本 hook 造成递归 */
-    private static final ThreadLocal<Boolean> IN_ORIGINAL_CALL = ThreadLocal.withInitial(() -> Boolean.FALSE);
+    /** 由现代或传统框架入口注入；业务代码不直接依赖任何一套 Xposed API。 */
+    private static volatile HookBackend sBackend;
 
-    public static void init(XposedModule module) {
-        sModule = module;
+    public static void setBackend(HookBackend backend) {
+        sBackend = backend;
     }
 
     private static void ensureInit() {
-        if (sModule == null) {
-            throw new IllegalStateException("XHelpers 未初始化，请在 XposedModule.onModuleLoaded 中调用 XHelpers.init(this)");
+        if (sBackend == null) {
+            throw new IllegalStateException("XHelpers 未初始化，请先由框架入口调用 XHelpers.setBackend(...)");
         }
     }
 
@@ -223,57 +212,7 @@ public class XHelpers {
 
     public static XC_MethodHook.Unhook hookMember(java.lang.reflect.Member member, XC_MethodHook callback) {
         ensureInit();
-        XposedInterface.HookHandle handle = sModule.hook((Executable) member)
-                .setId("xh_" + sHookSeq.incrementAndGet())
-                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                .intercept(chain -> {
-                    XC_MethodHook.MethodHookParam param = new XC_MethodHook.MethodHookParam();
-                    param.method = member;
-                    param.thisObject = chain.getThisObject();
-                    param.args = chain.getArgs().toArray();
-                    // 允许 hook 主动调用原方法拿真实结果（见 MethodHookParam.callOriginal）。
-                    // 加线程内重入保护：万一 proceed 又回到本 hook，直接给原实现，不再递归。
-                    param.originalCall = () -> {
-                        if (!IN_ORIGINAL_CALL.get()) {
-                            IN_ORIGINAL_CALL.set(true);
-                            try {
-                                return chain.proceed(param.args);
-                            } finally {
-                                IN_ORIGINAL_CALL.remove();
-                            }
-                        }
-                        return chain.proceed(param.args);
-                    };
-                    try {
-                        callback.callBefore(param);
-                    } catch (Throwable t) {
-                        Log.e(TAG, "beforeHookedMethod error", t);
-                        return chain.proceed(param.args);
-                    }
-                    if (param.hasResult) {
-                        return param.result;
-                    }
-                    try {
-                        param.result = chain.proceed(param.args);
-                        param.hasResult = true;
-                    } catch (Throwable t) {
-                        // 与旧 Xposed 一致：原方法抛异常时仍要执行 afterHookedMethod，
-                        // 并把异常放进 param.getThrowable() 供 hook 判断（原样继续抛出）。
-                        param.exception = t;
-                        param.hasResult = true;
-                        Log.e(TAG, "proceed error", t);
-                    }
-                    try {
-                        callback.callAfter(param);
-                    } catch (Throwable t) {
-                        Log.e(TAG, "afterHookedMethod error", t);
-                    }
-                    if (param.exception != null) {
-                        throw param.exception;
-                    }
-                    return param.result;
-                });
-        return () -> handle.unhook();
+        return sBackend.hook(member, callback);
     }
 
     // ----------------------------------------------------------------

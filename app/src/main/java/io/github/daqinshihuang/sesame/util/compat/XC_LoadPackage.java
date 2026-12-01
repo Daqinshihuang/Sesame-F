@@ -1,8 +1,7 @@
 package io.github.daqinshihuang.sesame.util.compat;
 
 /**
- * API 102 临时迁移兼容层：模拟旧 Xposed {@code XC_LoadPackage.LoadPackageParam}。
- * 由 {@link io.github.daqinshihuang.sesame.hook.ApplicationHook#onPackageReady} 填充并传给原 handleLoadPackage 逻辑。
+ * 框架无关的 LoadPackage 参数，由 LibXposedEntry 或 LegacyEntry 填充后交给 ApplicationHook。
  */
 public class XC_LoadPackage {
 

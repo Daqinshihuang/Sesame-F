@@ -36,5 +36,5 @@ if [[ ! -f "$KEYSTORE" || ! -f "$PROPERTIES" ]]; then
 fi
 
 cd "$ROOT_DIR"
-exec "$GRADLE_BIN" :app:assembleNormalDebug :app:assembleCompatibleDebug \
+exec "$GRADLE_BIN" :app:assembleNormalDebug \
   -Pversion="$VERSION_NAME" -Dorg.gradle.workers.max=1 "$@"

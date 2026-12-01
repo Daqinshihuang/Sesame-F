@@ -9,7 +9,7 @@ import java.util.Set;
 import io.github.daqinshihuang.sesame.util.XHelpers;
 
 /**
- * API 102 临时迁移兼容层：桥接旧 {@code XposedBridge.hookMethod} 到 {@link io.github.daqinshihuang.sesame.util.XHelpers}。
+ * 桥接旧 {@code XposedBridge} 调用到框架无关的 {@link io.github.daqinshihuang.sesame.util.XHelpers}。
  */
 public class XposedBridge {
 
