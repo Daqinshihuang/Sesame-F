@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -26,7 +27,6 @@ import androidx.compose.ui.unit.dp
 import io.github.aw1y2z.sesame.data.AccountSwitchConfig
 import io.github.aw1y2z.sesame.data.ModelGroup
 import io.github.aw1y2z.sesame.util.ToastUtil
-import java.util.LinkedHashMap
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
@@ -48,11 +48,11 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  */
 class MiuixTaskScheduleActivity : MiuixBaseActivity() {
 
-    // 编辑状态提到 Activity 层：系统返回键也要能保存（Composable 读取这些状态会自动订阅刷新）
+    // 编辑状态用 Compose 状态：Composable 读取才会订阅变化（普通 var 改了界面不刷新）
     var version by mutableStateOf(0)
-    var editingUid: String? = null
-    val checkedMap = LinkedHashMap<String, Boolean>()
-    val timesMap = LinkedHashMap<String, String>()
+    var editingUid by mutableStateOf<String?>(null)
+    val checkedMap = mutableStateMapOf<String, Boolean>()
+    val timesMap = mutableStateMapOf<String, String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -255,7 +255,7 @@ fun TaskScheduleScreen(activity: MiuixTaskScheduleActivity) {
 
 /**
  * 定时编辑面板：每个功能模块各自独立的时间点（森林 07:30、庄园 08:20 …）。
- * 勾选模块后在其下方填时间；多个时间点用逗号分隔（07:30,20:00）。
+ * 勾选模块后，时间框跟在该模块名称后面同一行；多个时间点用逗号分隔（07:30,20:00）。
  */
 @Composable
 private fun ScheduleEditor(
@@ -271,22 +271,27 @@ private fun ScheduleEditor(
     CardColumn {
         ModelGroup.entries.forEach { group ->
             val code = group.getCode()
-            Column {
+            // 名称与勾选框占左侧，勾选后时间框紧跟名称在同一行
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 CheckboxPreference(
                     title = group.getName(),
                     checked = checkedMap[code] == true,
                     onCheckedChange = { checked ->
                         checkedMap[code] = checked
-                    }
+                    },
+                    modifier = Modifier.weight(1f)
                 )
                 if (checkedMap[code] == true) {
                     TextField(
                         value = timesMap[code] ?: "",
                         onValueChange = { timesMap[code] = it },
-                        label = "执行时间，如 0730；多个用逗号分隔",
+                        label = "执行时间",
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 24.dp, end = 16.dp, bottom = 12.dp)
+                            .width(150.dp)
+                            .padding(start = 8.dp)
                     )
                 }
             }

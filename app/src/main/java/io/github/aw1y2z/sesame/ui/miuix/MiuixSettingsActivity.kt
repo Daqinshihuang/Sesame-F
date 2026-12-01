@@ -275,8 +275,7 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                 // ============ 配置分组目录 ============
                 CardColumn {
                     ModelGroup.values().forEach { g ->
-                        // 「其他」是占位分组：没有配置项也保留入口，点进去是空配置
-                        if (Model.getGroupModelConfig(g).isNotEmpty() || g == ModelGroup.OTHER) {
+                        if (Model.getGroupModelConfig(g).isNotEmpty()) {
                             // 「基础」会把所有任务跑一遍，菜单后面做个备注免得被当成普通配置项
                             ArrowPreference(
                                 title = g.getName(),
