@@ -22,6 +22,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.aw1y2z.sesame.data.AccountSwitchConfig
@@ -271,6 +273,13 @@ private fun ScheduleEditor(
     CardColumn {
         ModelGroup.entries.forEach { group ->
             val code = group.getCode()
+            // 勾选后焦点自动落到时间框（LaunchedEffect 等时间框挂载完再聚焦）
+            val timeFocus = remember { FocusRequester() }
+            LaunchedEffect(checkedMap[code]) {
+                if (checkedMap[code] == true) {
+                    timeFocus.requestFocus()
+                }
+            }
             // 名称与勾选框占左侧，勾选后时间框紧跟名称在同一行
             Row(
                 Modifier.fillMaxWidth(),
@@ -292,8 +301,17 @@ private fun ScheduleEditor(
                         modifier = Modifier
                             .width(150.dp)
                             .padding(start = 8.dp)
+                            .focusRequester(timeFocus)
                     )
                 }
+            }
+            // 「基础」会把所有任务跑一遍，备注免得被当成普通配置项
+            if (group == ModelGroup.BASE) {
+                Text(
+                    text = "「基础」勾选后会把所有任务跑一遍",
+                    modifier = Modifier.padding(start = 24.dp, top = 2.dp),
+                    color = androidx.compose.ui.graphics.Color.Gray
+                )
             }
         }
     }

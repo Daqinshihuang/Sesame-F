@@ -479,29 +479,28 @@ public class AntFarm extends ModelTask {
                 }
             }
 
-            if (AnimalInteractStatus.HOME.name().equals(ownerAnimal.animalInteractStatus)) {
-                if (AnimalFeedStatus.HUNGRY.name().equals(ownerAnimal.animalFeedStatus)) {
-                    Log.record("小鸡在挨饿");
-                    if (feedAnimal.getValue()) {
-                        feedAnimal(ownerFarmId);
-                    }
-                } else if (AnimalFeedStatus.EATING.name().equals(ownerAnimal.animalFeedStatus)) {
-                    if (useAccelerateTool.getValue()) {
-                        useAccelerateTool();
-                        TimeUtil.sleep(1000);
-                    }
-                    //使用加饭卡
-                    if (useBigEaterTool.getValue()) {
-                        useFarmTool(ownerFarmId, AntFarm.ToolType.BIG_EATER_TOOL);
-                    }
-                    if (feedAnimal.getValue()) {
-                        autoFeedAnimal();
-                        TimeUtil.sleep(1000);
-                    }
+            // 小鸡不在家也照常填槽：召回已在前面做过，小鸡回来自己吃，饲料不浪费
+            if (AnimalFeedStatus.HUNGRY.name().equals(ownerAnimal.animalFeedStatus)) {
+                Log.record("小鸡在挨饿");
+                if (feedAnimal.getValue()) {
+                    feedAnimal(ownerFarmId);
                 }
-
-                checkUnReceiveTaskAward();
+            } else if (AnimalFeedStatus.EATING.name().equals(ownerAnimal.animalFeedStatus)) {
+                if (useAccelerateTool.getValue()) {
+                    useAccelerateTool();
+                    TimeUtil.sleep(1000);
+                }
+                //使用加饭卡
+                if (useBigEaterTool.getValue()) {
+                    useFarmTool(ownerFarmId, AntFarm.ToolType.BIG_EATER_TOOL);
+                }
+                if (feedAnimal.getValue()) {
+                    autoFeedAnimal();
+                    TimeUtil.sleep(1000);
+                }
             }
+
+            checkUnReceiveTaskAward();
 
             // 小鸡换装
             if (ornamentsDressUp.getValue()) {
@@ -813,7 +812,11 @@ public class AntFarm extends ModelTask {
             foodHaveEatten += (nowTime - animal.startEatTime) / 1000 * animal.consumeSpeed;
             consumeSpeed += animal.consumeSpeed;
         }
-        long nextFeedTime = nowTime + (long) ((foodInTrough - foodHaveEatten) / consumeSpeed) * 1000;
+        // consumeSpeed 为 0（解析缺失/空列表）时除零会得到 Infinity，nextFeedTime 溢出成
+        // Long.MAX_VALUE，蹲点投喂任务永远不触发——退化为固定 10 分钟后再喂
+        long nextFeedTime = consumeSpeed > 0
+                ? nowTime + (long) ((foodInTrough - foodHaveEatten) / consumeSpeed) * 1000
+                : nowTime + 10 * 60 * 1000L;
         String taskId = "FA|" + ownerFarmId;
         if (hasChildTask(taskId)) {
             removeChildTask(taskId);

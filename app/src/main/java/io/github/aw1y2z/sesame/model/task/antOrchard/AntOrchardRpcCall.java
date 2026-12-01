@@ -238,6 +238,25 @@ public class AntOrchardRpcCall {
         return ApplicationHook.requestString("com.alipay.antiepdrawprod.drawSyncantorchard", args);
     }
 
+    /* ============ 助农刮刮乐（好农货抽抽乐 ORCHARD_GOODS_DRAW） ============ */
+
+    /**
+     * 助农刮刮乐-查询活动信息与可刮次数。
+     * periodId 为活动期标识，会随活动更换（当前 ZHAOTONG_APPLE 昭通苹果），换活动后需同步更新。
+     */
+    public static String querySupportAgriActivity(String periodId) {
+        String args = "[{\"periodId\":\"" + periodId + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_commonapp\",\"version\":\"20261022.01\"}]";
+        return ApplicationHook.requestString("com.alipay.antorchard.querySupportAgriActivity", args);
+    }
+
+    /**
+     * 助农刮刮乐-批量刮刮乐（一次刮 times 次，奖励直接到账）。
+     */
+    public static String batchDrawantorchard(String activityId, int times) {
+        String args = "[{\"activityId\":\"" + activityId + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD_GOODS_DRAW\",\"source\":\"antorchard\",\"times\":" + times + ",\"version\":\"20261022.01\"}]";
+        return ApplicationHook.requestString("com.alipay.antiepdrawprod.batchDrawantorchard", args);
+    }
+
     /**
      * 农场抽抽乐-完成任务（小游戏/广告等 TODO 任务，尝试自动完成，失败由调用方拉黑）
      * 与 listTaskantorchard 同 facade(antieptask)，参数格式参照庄园 finishTaskopengreen
