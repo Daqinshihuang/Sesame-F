@@ -4,7 +4,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.idMap.PathThemeMapListMap;
+import io.github.daqinshihuang.sesame.util.idMap.ForestHuntIdMap;
+import io.github.daqinshihuang.sesame.util.idMap.MemberCreditSesameTaskListMap;
 
 public class WalkPathThemeMapList extends IdAndName {
     private static List<WalkPathThemeMapList> list;
