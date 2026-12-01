@@ -4,21 +4,23 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.idMap.AntFarmDoFarmTaskListMap;
 
 public class AlipayAntFarmDoFarmTaskList extends IdAndName {
     private static List<AlipayAntFarmDoFarmTaskList> list;
 
-    public AlipayAntFarmDoFarmTaskList(String i, String n) {
+    public AlipayAntFarmDoFarmTaskList(String i, String n, String iconUrl) {
         id = i;
         name = n;
+    icon = iconUrl;
     }
 
     public static List<AlipayAntFarmDoFarmTaskList> getList() {
         if (list == null) {
             list = new ArrayList<>();
             for (Map.Entry<String, String> entry : AntFarmDoFarmTaskListMap.getMap().entrySet()) {
-                list.add(new AlipayAntFarmDoFarmTaskList(entry.getKey(), entry.getValue()));
+                list.add(new AlipayAntFarmDoFarmTaskList(entry.getKey(), entry.getKey(), entry.getValue()));
             }
         }
         return list;

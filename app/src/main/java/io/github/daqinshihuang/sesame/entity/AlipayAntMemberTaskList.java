@@ -4,29 +4,28 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.idMap.AntMemberTaskListMap;
+import io.github.daqinshihuang.sesame.util.idMap.ForestHuntIdMap;
+import io.github.daqinshihuang.sesame.util.idMap.MemberCreditSesameTaskListMap;
 
 public class AlipayAntMemberTaskList extends IdAndName {
     private static List<AlipayAntMemberTaskList> list;
 
-    public AlipayAntMemberTaskList(String i, String n) {
+    public AlipayAntMemberTaskList(String i, String n, String iconUrl) {
         id = i;
         name = n;
+    icon = iconUrl;
     }
 
     public static List<AlipayAntMemberTaskList> getList() {
         if (list == null) {
             list = new ArrayList<>();
             for (Map.Entry<String, String> entry : AntMemberTaskListMap.getMap().entrySet()) {
-                list.add(new AlipayAntMemberTaskList(entry.getKey(), entry.getValue()));
+                list.add(new AlipayAntMemberTaskList(entry.getKey(), entry.getKey(), entry.getValue()));
             }
         }
         return list;
-    }
-
-    /** 清掉静态缓存，下次 getList() 重新从映射构建；配置进程载入新映射后必须调用。 */
-    public static void clear() {
-        list = null;
     }
 
     public static void remove(String id) {
@@ -37,6 +36,11 @@ public class AlipayAntMemberTaskList extends IdAndName {
                 break;
             }
         }
+    }
+
+    /** 清掉静态缓存，下次 getList() 重新从映射构建；配置进程载入新映射后必须调用。 */
+    public static void clear() {
+        list = null;
     }
 
 }

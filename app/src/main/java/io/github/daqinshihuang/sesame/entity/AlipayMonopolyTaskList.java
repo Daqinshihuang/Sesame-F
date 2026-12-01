@@ -4,21 +4,25 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import io.github.daqinshihuang.sesame.util.Log;
+import io.github.daqinshihuang.sesame.util.idMap.AntOrchardDrawTaskListMap;
+import io.github.daqinshihuang.sesame.util.idMap.AntOrchardTaskListMap;
 import io.github.daqinshihuang.sesame.util.idMap.MonopolyTaskListMap;
 
 public class AlipayMonopolyTaskList extends IdAndName {
     private static List<AlipayMonopolyTaskList> list;
 
-    public AlipayMonopolyTaskList(String i, String n) {
+    public AlipayMonopolyTaskList(String i, String n, String iconUrl) {
         id = i;
         name = n;
+    icon = iconUrl;
     }
 
     public static List<AlipayMonopolyTaskList> getList() {
         if (list == null) {
             list = new ArrayList<>();
             for (Map.Entry<String, String> entry : MonopolyTaskListMap.getMap().entrySet()) {
-                list.add(new AlipayMonopolyTaskList(entry.getKey(), entry.getValue()));
+                list.add(new AlipayMonopolyTaskList(entry.getKey(), entry.getKey(), entry.getValue()));
             }
         }
         return list;
