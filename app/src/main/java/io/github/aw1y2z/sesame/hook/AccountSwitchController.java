@@ -224,8 +224,12 @@ public final class AccountSwitchController {
      * 跨账号执行的中止请求：被定时切号抢占时置位，让在途的事务在下一个检查点退出。
      */
     private static volatile boolean crossAbort = false;
+    /** 跨账号执行抢占轮次切号中：置位后切号流程提前退出，轮次状态作废 */
+    private static volatile boolean manualPreempt = false;
     /** 跨账号执行的最大等待时长：模块卡住时不至于永远占着账号 */
     private static final long CROSS_EXECUTE_TIMEOUT_MILLIS = 10 * 60_000L;
+    /** 抢占轮次切号的等待上限：等不到就放弃这次跨账号执行 */
+    private static final long PREEMPT_WAIT_MILLIS = 30_000L;
     /** 跨账号执行轮询任务是否结束的间隔 */
     private static final long CROSS_EXECUTE_POLL_MILLIS = 500L;
 
@@ -1206,6 +1210,11 @@ public final class AccountSwitchController {
                         + " 秒内完全退出，仍继续切换");
             }
 
+            if (manualPreempt) {
+                Log.record("自动切号🔄️ 轮次切号被跨账号执行抢占，取消本次切换");
+                return;
+            }
+
             /*
              * 记账必须**在切号之前**：切号本身要花十几秒（等支付宝真正切过去），
              * 这段时间里进程被杀掉（用户清后台、系统回收、支付宝自己重启），
@@ -1229,6 +1238,12 @@ public final class AccountSwitchController {
                     Log.record("自动切号🔄️ 等待账号切换超时");
                     return;
                 }
+            }
+
+            if (manualPreempt) {
+                // 已切到轮次目标账号：不再跑任务，直接退出，由跨账号执行接管
+                Log.record("自动切号🔄️ 轮次切号被跨账号执行抢占，跳过任务执行");
+                return;
             }
 
             if (scheduledSwitchAt <= 0) {
@@ -1287,6 +1302,13 @@ public final class AccountSwitchController {
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#切换账号失败", t);
         } finally {
+            if (manualPreempt) {
+                // 跨账号执行抢占：轮次作废，由跨账号执行结束后重新对齐
+                roundVisited.clear();
+                roundFinishedAt = 0L;
+                clearPersistedRoundState();
+                manualPreempt = false;
+            }
             if (!completed && stoppedTasks && host != null) {
                 if (scheduledSwitchAt > 0) {
                     // 定时切号已接管，保持任务停止，等定时流程处理
@@ -1385,6 +1407,12 @@ public final class AccountSwitchController {
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#轮次切号失败", t);
         } finally {
+            if (manualPreempt) {
+                roundVisited.clear();
+                roundFinishedAt = 0L;
+                clearPersistedRoundState();
+                manualPreempt = false;
+            }
             if (!completed && host != null) {
                 if (scheduledSwitchAt > 0) {
                     // 定时切号已接管，保持任务停止
@@ -1447,6 +1475,49 @@ public final class AccountSwitchController {
      * @param groupCodes 要执行的功能模块 code 列表；为空表示全部模块
      * @return 是否已受理
      */
+    /**
+     * 抢占正在进行的轮次切号（手动执行优先，切换是主需求）。
+     * <p>
+     * 轮次切号（doSwitch / resumeSwitch / switchToHoldAndRun）在 switchExecutor
+     * 上跑：先暂停任务、等任务线程退出，再置 manualPreempt —— 三条切号流程在各自
+     * 的检查点看到这个标志就提前退出（不跑任务、不做恢复分支），finally 里把轮次
+     * 状态作废。轮次进度丢了可以接受：手动执行是用户主动干预，结束后
+     * initialize(originUid, false) 会从执行前的账号重新开始对齐新一轮。
+     */
+    private static boolean preemptRoundSwitch() {
+        Host currentHost = host;
+        try {
+            if (currentHost != null) {
+                currentHost.pause();
+            }
+            if (!ModelTask.waitForAllTaskStopped(WAIT_TASK_STOPPED_MILLIS)) {
+                Log.record("自动切号🔄️ 旧账号任务未在 "
+                        + (WAIT_TASK_STOPPED_MILLIS / 1000)
+                        + " 秒内完全退出，仍继续抢占");
+            }
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + "#抢占轮次切号失败", t);
+        }
+        manualPreempt = true;
+        long deadline = System.currentTimeMillis() + PREEMPT_WAIT_MILLIS;
+        while (switching && System.currentTimeMillis() < deadline) {
+            try {
+                Thread.sleep(200);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        if (switching) {
+            manualPreempt = false;
+            Log.record("自动切号🔄️ 轮次切号未在 " + (PREEMPT_WAIT_MILLIS / 1000)
+                    + " 秒内结束，跨账号执行已放弃");
+            return false;
+        }
+        Log.record("自动切号🔄️ 已抢占轮次切号，跨账号执行接管");
+        return true;
+    }
+
     public static boolean requestCrossAccountExecute(String targetUid, List<String> groupCodes) {
         Host currentHost = host;
         if (currentHost == null) {
@@ -1459,7 +1530,18 @@ public final class AccountSwitchController {
             Log.record("自动切号🔄️ 已有跨账号执行在进行，本次请求已忽略");
             return false;
         }
+        if (switching) {
+            // 手动执行优先（切换是主需求）：抢占当前轮次切号——
+            // 终止本轮任务执行，本轮切号跳到哪算哪，不跑任务，
+            // 轮次状态作废，由跨账号执行结束后重新对齐。
+            if (!preemptRoundSwitch()) {
+                return false;
+            }
+        }
         List<String> groups = groupCodes == null ? new ArrayList<>() : new ArrayList<>(groupCodes);
+        // 受理即置位：执行前的窗口期里不能再受理第二个请求，
+        // 否则两个跨账号执行会在单线程池里排队，账号横跳。
+        crossAccountBusy = true;
         final long seq = ++crossAccountSeq;
         crossAbort = false;
         ExecutorService executor = crossExecutor;
@@ -1470,6 +1552,7 @@ public final class AccountSwitchController {
                         "sesame-cross-exec").start();
             } catch (Throwable t) {
                 Log.printStackTrace(TAG + "#提交跨账号执行失败", t);
+                crossAccountBusy = false;
                 return false;
             }
             return true;
@@ -1479,6 +1562,7 @@ public final class AccountSwitchController {
             return true;
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#提交跨账号执行失败", t);
+            crossAccountBusy = false;
             return false;
         }
     }
@@ -1919,6 +2003,12 @@ public final class AccountSwitchController {
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#定时切号失败", t);
         } finally {
+            if (manualPreempt) {
+                roundVisited.clear();
+                roundFinishedAt = 0L;
+                clearPersistedRoundState();
+                manualPreempt = false;
+            }
             if (!completed && host != null) {
                 if (scheduledSwitchAt > 0) {
                     // 新的定时切号已接管，保持任务停止
