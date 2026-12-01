@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -181,14 +182,13 @@ fun TaskScheduleScreen(activity: MiuixTaskScheduleActivity) {
                         ScheduleEditor(
                             context = context,
                             accountName = account.displayName,
-                            initialGroups = rules.map { it.groupCode }.toSet(),
-                            initialTimes = rules.firstOrNull()?.times ?: emptyList(),
+                            initialRules = rules,
                             onCancel = { editingUid = null },
-                            onSave = { groups, times ->
-                                // 保存：先去掉该账号已有的规则，再按选中的模块各写一条
+                            onSave = { timesByModule ->
+                                // 保存：先去掉该账号已有的规则，再按模块各写一条（各自的时间点）
                                 val rest = schedules.filterNot { it.uid == uid }
-                                val added = groups.map {
-                                    AccountSwitchConfig.TaskSchedule(uid, it, times)
+                                val added = timesByModule.map { (groupCode, times) ->
+                                    AccountSwitchConfig.TaskSchedule(uid, groupCode, times)
                                 }
                                 if (AccountSwitchConfig.setAccountTaskSchedules(rest + added)) {
                                     version++
@@ -209,46 +209,56 @@ fun TaskScheduleScreen(activity: MiuixTaskScheduleActivity) {
 }
 
 /**
- * 定时编辑面板：勾选功能模块 + 填时间点。
+ * 定时编辑面板：每个功能模块各自独立的时间点（森林 07:30、庄园 08:20 …）。
+ * 勾选模块后在其下方填时间；多个时间点用逗号分隔（07:30,20:00）。
  */
 @Composable
 private fun ScheduleEditor(
     context: android.content.Context,
     accountName: String,
-    initialGroups: Set<String>,
-    initialTimes: List<String>,
+    initialRules: List<AccountSwitchConfig.TaskSchedule>,
     onCancel: () -> Unit,
-    onSave: (Set<String>, List<String>) -> Unit
+    onSave: (Map<String, List<String>>) -> Unit
 ) {
-    var selectedGroups by remember { mutableStateOf(initialGroups) }
-    var timesText by remember { mutableStateOf(initialTimes.joinToString(",")) }
-
-    SmallTitle(text = "$accountName 的功能模块")
-    CardColumn {
-        ModelGroup.entries.forEach { group ->
-            CheckboxPreference(
-                title = group.getName(),
-                checked = selectedGroups.contains(group.getCode()),
-                onCheckedChange = { checked ->
-                    selectedGroups = if (checked) {
-                        selectedGroups + group.getCode()
-                    } else {
-                        selectedGroups - group.getCode()
-                    }
-                }
-            )
+    // 模块 code → 是否选中 / 时间文本
+    val checkedMap = remember { mutableStateMapOf<String, Boolean>() }
+    val timesMap = remember { mutableStateMapOf<String, String>() }
+    ModelGroup.entries.forEach { group ->
+        val code = group.getCode()
+        if (!checkedMap.containsKey(code)) {
+            val rule = initialRules.firstOrNull { it.groupCode == code }
+            checkedMap[code] = rule != null
+            timesMap[code] = rule?.times?.joinToString(",") ?: ""
         }
     }
-    Spacer(Modifier.height(12.dp))
-    SmallTitle(text = "执行时间")
-    TextField(
-        value = timesText,
-        onValueChange = { timesText = it },
-        label = "如 0700,1930",
-        modifier = Modifier.fillMaxWidth()
-    )
+
+    SmallTitle(text = "$accountName 的功能模块（各设各的时间）")
+    CardColumn {
+        ModelGroup.entries.forEach { group ->
+            val code = group.getCode()
+            Column {
+                CheckboxPreference(
+                    title = group.getName(),
+                    checked = checkedMap[code] == true,
+                    onCheckedChange = { checked ->
+                        checkedMap[code] = checked
+                    }
+                )
+                if (checkedMap[code] == true) {
+                    TextField(
+                        value = timesMap[code] ?: "",
+                        onValueChange = { timesMap[code] = it },
+                        label = "执行时间，如 0730；多个用逗号分隔",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 24.dp, end = 16.dp, bottom = 12.dp)
+                    )
+                }
+            }
+        }
+    }
     Text(
-        text = "支持 HH、HHmm、HHmmss，逗号分隔；多个模块会在同一时刻依次执行。",
+        text = "时间支持 HH、HHmm、HHmmss。到点后切到该账号依次执行勾选模块，执行完切回。",
         style = MiuixTheme.textStyles.body2,
         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
     )
@@ -260,18 +270,26 @@ private fun ScheduleEditor(
         TextButton(text = "取消", onClick = onCancel)
         Spacer(Modifier.width(8.dp))
         TextButton(text = "保存", onClick = {
-            if (selectedGroups.isEmpty()) {
-                ToastUtil.show(context, "请至少选择一个功能模块")
+            val timesByModule = mutableMapOf<String, List<String>>()
+            ModelGroup.entries.forEach { group ->
+                val code = group.getCode()
+                if (checkedMap[code] == true) {
+                    val times = (timesMap[code] ?: "")
+                        .split(",")
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                    if (times.isEmpty()) {
+                        ToastUtil.show(context, "「${group.getName()}」请填写执行时间")
+                        return@TextButton
+                    }
+                    timesByModule[code] = times
+                }
+            }
+            if (timesByModule.isEmpty()) {
+                ToastUtil.show(context, "请至少勾选一个功能模块")
                 return@TextButton
             }
-            val times = timesText.split(",")
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-            if (times.isEmpty()) {
-                ToastUtil.show(context, "请填写执行时间")
-                return@TextButton
-            }
-            onSave(selectedGroups, times)
+            onSave(timesByModule)
         })
     }
 }

@@ -1189,9 +1189,13 @@ public class AntFarm extends ModelTask {
             JSONArray activityInfos = jo.getJSONArray("activityInfos");
 
             // 收集可捐蛋项目
+            // 自营(SOLDBY)项目需指定标的物，当前捐赠接口不支持，直接跳过避免服务端报218
             java.util.ArrayList<JSONObject> availableList = new java.util.ArrayList<>();
             for (int i = 0; i < activityInfos.length(); i++) {
                 JSONObject activityInfo = activityInfos.getJSONObject(i);
+                if ("SOLDBY".equals(activityInfo.optString("projectType"))) {
+                    continue;
+                }
                 int available = activityInfo.getInt("donationLimit") - activityInfo.getInt("donationTotal");
                 if (available > 0) {
                     availableList.add(activityInfo);

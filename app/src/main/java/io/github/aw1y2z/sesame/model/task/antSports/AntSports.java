@@ -192,26 +192,12 @@ public class AntSports extends ModelTask {
                         // a(int, boolean, String) 是【实例方法】。旧实现为两步：
                         //   XHelpers.callMethod(XHelpers.callStaticMethod(RpcManager.class, "a"), "a", {step, false, "system"})
                         // 即先用静态无参 a() 取单例，再在该实例上调用；此前误写成 Method.invoke(null, …) 传 null 接收者 → null receiver NPE
-                        try {
-                            ClassLoader classLoader = ApplicationHook.getClassLoader();
-                            Class<?> rpcManagerClass = classLoader.loadClass("com.alibaba.health.pedometer.intergation.rpc.RpcManager");
-                            Object rpcManager = XHelpers.callStaticMethod(rpcManagerClass, "a");
-                            if ((Boolean) XHelpers.callMethod(rpcManager, "a", step, Boolean.FALSE, "system")) {
-                                Toast.show("同步步数🏃🏻‍♂️[" + step + "步]");
-                                Log.i("同步步数🏃🏻‍♂️[" + step + "步]");
-                                Status.flagToday("sport::syncStepPush");
-                            } else {
-                                Log.record("同步运动步数失败:" + step);
-                            }
-                        } catch (Throwable t) {
-                            // XHelpers 会把 NoSuchMethodException 包装进 RuntimeException，这里统一处理
-                            if (t.getCause() instanceof NoSuchMethodException) {
-                                Log.record("同步步数主动推送⚠️接口已不可用（新版支付宝移除），已跳过；readDailyStep hook 不受影响");
-                            } else {
-                                Log.record("同步步数主动推送⚠️异常，已跳过；readDailyStep hook 不受影响");
-                                Log.printStackTrace(TAG, t);
-                            }
-                            // 标记已尝试，避免每次运行都重试刷日志（readDailyStep hook 已能独立工作）
+                        if (syncStep(step)) {
+                            Toast.show("同步步数🏃🏻‍♂️[" + step + "步]");
+                            Log.i("同步步数🏃🏻‍♂️[" + step + "步]");
+                            Status.flagToday("sport::syncStepPush");
+                        } else {
+                            Log.record("同步运动步数失败:" + step);
                             Status.flagToday("sport::syncStepPush");
                         }
                     }
@@ -221,6 +207,7 @@ public class AntSports extends ModelTask {
             if (walk.getValue()) {
                 walk(syncStepCount.getValue());
             }
+
 
             //初始任务列表
             if (!Status.hasFlagToday("BlackList::initAntSports")) {
@@ -271,6 +258,38 @@ public class AntSports extends ModelTask {
 
         } catch (Throwable t) {
             Log.err(TAG, "start.run err:", t);
+        }
+    }
+
+    /**
+     * 同步运动步数到服务端。
+     * 10.6.x(旧版): RpcManager 通过静态工厂 a() 获取单例, 再调用实例方法 a(int, boolean, String)。
+     * 10.8.x/12.x(中/新版): 静态工厂已被移除, 单例迁移到
+     * com.alipay.mobile.healthcommon.obfuscated.c.a 的静态字段(10.8.66 反编译字段名 a/f198771a, 12.12.50 为 a),
+     * 实例方法名与签名保持不变。因此这里先按旧版取单例, 失败再走新版单例字段。
+     */
+    private boolean syncStep(int step) {
+        try {
+            ClassLoader classLoader = ApplicationHook.getClassLoader();
+            Class<?> rpcManagerClass = classLoader.loadClass("com.alibaba.health.pedometer.intergation.rpc.RpcManager");
+            Object rpcManager;
+            try {
+                rpcManager = XHelpers.callStaticMethod(rpcManagerClass, "a");
+            } catch (Throwable oldVersionError) {
+                Class<?> holderClass = classLoader.loadClass("com.alipay.mobile.healthcommon.obfuscated.c.a");
+                Object holder;
+                try {
+                    holder = XHelpers.getStaticObjectField(holderClass, "a");
+                } catch (Throwable fieldError) {
+                    holder = XHelpers.getStaticObjectField(holderClass, "f198771a");
+                }
+                rpcManager = holder;
+            }
+            return (Boolean) XHelpers.callMethod(rpcManager, "a", step, Boolean.FALSE, "system");
+        } catch (Throwable t) {
+            Log.i(TAG, "syncStep err:");
+            Log.printStackTrace(TAG, t);
+            return false;
         }
     }
 
