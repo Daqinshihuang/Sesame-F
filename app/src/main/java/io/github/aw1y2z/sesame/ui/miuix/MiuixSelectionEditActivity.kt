@@ -56,6 +56,7 @@ import io.github.aw1y2z.sesame.entity.KVNode
 import io.github.aw1y2z.sesame.util.Log
 import io.github.aw1y2z.sesame.util.MessageUtil
 import io.github.aw1y2z.sesame.util.ToastUtil
+import io.github.aw1y2z.sesame.util.idMap.CooperationIdMap
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -90,6 +91,11 @@ class MiuixSelectionEditActivity : MiuixBaseActivity() {
         groupCode = intent.getStringExtra(EXTRA_GROUP_CODE)
         fieldCode = intent.getStringExtra(EXTRA_FIELD_CODE)
         modelCode = intent.getStringExtra(EXTRA_MODEL_CODE)
+        // 合种列表的条目由宿主进程写入文件，App 进程内存里没有：
+        // 进入本页时重载一次，才能看到刚刷新出来的合种。
+        if (fieldCode == "cooperateWaterList" || fieldCode == "cooperateWaterTotalLimitList") {
+            CooperationIdMap.load(userId ?: "")
+        }
         setAppContent {
             val modelCodeVal = modelCode
             val fieldCodeVal = fieldCode
@@ -142,6 +148,8 @@ fun SelectionEditContent(
     val defaultCount = if (withCount) ((liveField as? SelectAndCountModelField)?.valueRangeMin?.toInt() ?: 1) else 1
     // 合种浇水两列表用数值输入框而非滑块
     val useInputBox = liveField.code == "cooperateWaterList" || liveField.code == "cooperateWaterTotalLimitList"
+    // 合种列表的候选项来自宿主进程查到的合种数据，App 进程拿不到，需要手动触发刷新
+    val isCooperateList = useInputBox
 
     @Suppress("UNCHECKED_CAST")
     val smf = when {
@@ -367,6 +375,30 @@ fun SelectionEditContent(
                                     modifier = Modifier.padding(end = 12.dp).clickable { searchQuery = "" }
                                 )
                             }
+                        }
+                    )
+                }
+            }
+            // 合种列表的候选项来自宿主进程查到的合种数据（App 进程发不了这类 RPC），
+            // 首次使用 / 新增合种时列表是空的，这里给一个主动刷新的入口。
+            if (isCooperateList) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    top.yukonga.miuix.kmp.basic.Text(
+                        "合种数据在支付宝进程查询，需刷新后才有条目",
+                        fontSize = 13.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        text = "刷新合种列表",
+                        onClick = {
+                            HostBridge.send(activity, "refreshCooperateList", userId, null, false)
+                            ToastUtil.show(activity, "已请求刷新合种列表，请稍候重新进入本页")
                         }
                     )
                 }
