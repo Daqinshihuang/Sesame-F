@@ -842,6 +842,14 @@ public class Status {
         catch (JsonMappingException e) {
             Log.printStackTrace(TAG, e);
         }
+        /*
+         * 归属也要一并清掉：重载期间 currentUid 还是**旧账号**，
+         * 而内存状态已被重置成空。此时若有 save()，
+         * ensureLoadedForCurrentUid 看到 currentUid == loadedUid 就不会重新加载，
+         * 直接把这份空状态写进旧账号的 status.json —— 旧账号的当日标记被清空，
+         * 下一次跑会重复执行。
+         */
+        loadedUid = null;
     }
     
     public static synchronized void save() {

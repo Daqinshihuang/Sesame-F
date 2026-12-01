@@ -395,6 +395,27 @@ public abstract class ModelTask extends Model {
     }
 
     /**
+     * 当前是否有任务正在跑。
+     * <p>
+     * 跨账号执行要用它判断「中断前是不是有任务在跑」：
+     * 有 → 切回原账号后要接着跑；没有 → 等下一轮再跑。
+     * <p>
+     * 派发中的也算「在跑」：一轮任务里模型是逐个起跑的（每个之间有 750ms 间隔），
+     * 那段空窗里线程表是空的，只看线程表会误判成「没有任务在跑」。
+     */
+    public static boolean isAnyTaskRunning() {
+        if (roundDispatching.get() > 0) {
+            return true;
+        }
+        for (Map.Entry<ModelTask, TaskRun> entry : MAIN_TASK_MAP.entrySet()) {
+            if (isStillRunning(entry.getValue())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * 本轮任务是否已全部结束（不含未来到点的定时子任务）。
      * <p>自动切号用它判断"当前账号跑完了没有"：模型线程都退出、且没有仍在等待触发的子任务，才允许切号。
      */
