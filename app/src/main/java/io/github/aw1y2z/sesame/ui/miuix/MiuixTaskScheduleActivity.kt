@@ -17,7 +17,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -27,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import io.github.aw1y2z.sesame.data.AccountSwitchConfig
 import io.github.aw1y2z.sesame.data.ModelGroup
 import io.github.aw1y2z.sesame.util.ToastUtil
+import java.util.LinkedHashMap
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
@@ -48,10 +48,55 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  */
 class MiuixTaskScheduleActivity : MiuixBaseActivity() {
 
+    // 编辑状态提到 Activity 层：系统返回键也要能保存（Composable 读取这些状态会自动订阅刷新）
+    var version by mutableStateOf(0)
+    var editingUid: String? = null
+    val checkedMap = LinkedHashMap<String, Boolean>()
+    val timesMap = LinkedHashMap<String, String>()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setAppContent {
             TaskScheduleScreen(this)
+        }
+    }
+
+    override fun onBackPressed() {
+        saveEditing()
+        super.onBackPressed()
+    }
+
+    /** 顶部返回按钮与系统返回统一入口：先保存再退出（与其它页面一致）。 */
+    fun saveAndFinish() {
+        saveEditing()
+        finish()
+    }
+
+    /**
+     * 保存当前编辑面板的勾选与时间；没打开编辑面板时无操作。
+     * 保存后收起面板（editingUid 置空），页面不退出。
+     */
+    internal fun saveEditing() {
+        val uid = editingUid ?: return
+        val rest = AccountSwitchConfig.getAccountTaskSchedules().filterNot { it.uid == uid }
+        val added = ModelGroup.entries.mapNotNull { group ->
+            val code = group.getCode()
+            if (checkedMap[code] == true) {
+                val times = (timesMap[code] ?: "")
+                    .split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                if (times.isEmpty()) null else AccountSwitchConfig.TaskSchedule(uid, code, times)
+            } else null
+        }
+        if (added.isEmpty()) {
+            editingUid = null
+            return
+        }
+        if (AccountSwitchConfig.setAccountTaskSchedules(rest + added)) {
+            version++
+            editingUid = null
+            ToastUtil.show(this, "已保存")
+        } else {
+            ToastUtil.show(this, "保存失败，请检查存储权限")
         }
     }
 }
@@ -60,11 +105,10 @@ class MiuixTaskScheduleActivity : MiuixBaseActivity() {
 fun TaskScheduleScreen(activity: MiuixTaskScheduleActivity) {
     val context = LocalContext.current
     // 规则与账号列表都存在公共配置文件里，不是 Compose 状态：
-    // 改完之后摘要不会自己刷新，用版本号触发重算
-    var version by remember { mutableStateOf(0) }
+    // 改完之后摘要不会自己刷新，用版本号触发重算（状态在 Activity 层，返回键保存也要用）
+    val version = activity.version
     var refreshing by remember { mutableStateOf(false) }
-    // 正在编辑的账号 uid：为 null 表示没有打开编辑面板
-    var editingUid by remember { mutableStateOf<String?>(null) }
+    val editingUid = activity.editingUid
 
     val accounts = remember(version) { AccountSwitchConfig.getAccountSwitchAccounts() }
     val schedules = remember(version) { AccountSwitchConfig.getAccountTaskSchedules() }
@@ -78,7 +122,7 @@ fun TaskScheduleScreen(activity: MiuixTaskScheduleActivity) {
         }
         val result = AccountListSync.refresh(context)
         refreshing = false
-        version++
+        activity.version++
         ToastUtil.show(context, result.tip())
     }
 
@@ -86,7 +130,7 @@ fun TaskScheduleScreen(activity: MiuixTaskScheduleActivity) {
         topBar = {
             LogTopBar(
                 title = "账号定时任务",
-                onBack = { activity.finish() }
+                onBack = { activity.saveAndFinish() }
             )
         },
         containerColor = MiuixTheme.colorScheme.surface
@@ -156,7 +200,7 @@ fun TaskScheduleScreen(activity: MiuixTaskScheduleActivity) {
                                             it.uid == uid && it.groupCode == rule.groupCode
                                         }
                                         if (AccountSwitchConfig.setAccountTaskSchedules(rest)) {
-                                            version++
+                                            activity.version++
                                             ToastUtil.show(context, "已删除")
                                         } else {
                                             ToastUtil.show(context, "保存失败，请检查存储权限")
@@ -174,7 +218,20 @@ fun TaskScheduleScreen(activity: MiuixTaskScheduleActivity) {
                         TextButton(
                             text = if (editingUid == uid) "收起" else "添加定时",
                             onClick = {
-                                editingUid = if (editingUid == uid) null else uid
+                                if (editingUid == uid) {
+                                    activity.editingUid = null
+                                } else {
+                                    // 打开面板前把该账号已有规则灌进编辑状态
+                                    activity.checkedMap.clear()
+                                    activity.timesMap.clear()
+                                    ModelGroup.entries.forEach { group ->
+                                        val code = group.getCode()
+                                        val rule = rules.firstOrNull { it.groupCode == code }
+                                        activity.checkedMap[code] = rule != null
+                                        activity.timesMap[code] = rule?.times?.joinToString(",") ?: ""
+                                    }
+                                    activity.editingUid = uid
+                                }
                             }
                         )
                     }
@@ -182,22 +239,10 @@ fun TaskScheduleScreen(activity: MiuixTaskScheduleActivity) {
                         ScheduleEditor(
                             context = context,
                             accountName = account.displayName,
-                            initialRules = rules,
-                            onCancel = { editingUid = null },
-                            onSave = { timesByModule ->
-                                // 保存：先去掉该账号已有的规则，再按模块各写一条（各自的时间点）
-                                val rest = schedules.filterNot { it.uid == uid }
-                                val added = timesByModule.map { (groupCode, times) ->
-                                    AccountSwitchConfig.TaskSchedule(uid, groupCode, times)
-                                }
-                                if (AccountSwitchConfig.setAccountTaskSchedules(rest + added)) {
-                                    version++
-                                    editingUid = null
-                                    ToastUtil.show(context, "已保存")
-                                } else {
-                                    ToastUtil.show(context, "保存失败，请检查存储权限")
-                                }
-                            }
+                            checkedMap = activity.checkedMap,
+                            timesMap = activity.timesMap,
+                            onCancel = { activity.editingUid = null },
+                            onSave = { activity.saveEditing() }
                         )
                         Spacer(Modifier.height(8.dp))
                     }
@@ -216,21 +261,11 @@ fun TaskScheduleScreen(activity: MiuixTaskScheduleActivity) {
 private fun ScheduleEditor(
     context: android.content.Context,
     accountName: String,
-    initialRules: List<AccountSwitchConfig.TaskSchedule>,
+    checkedMap: MutableMap<String, Boolean>,
+    timesMap: MutableMap<String, String>,
     onCancel: () -> Unit,
-    onSave: (Map<String, List<String>>) -> Unit
+    onSave: () -> Unit
 ) {
-    // 模块 code → 是否选中 / 时间文本
-    val checkedMap = remember { mutableStateMapOf<String, Boolean>() }
-    val timesMap = remember { mutableStateMapOf<String, String>() }
-    ModelGroup.entries.forEach { group ->
-        val code = group.getCode()
-        if (!checkedMap.containsKey(code)) {
-            val rule = initialRules.firstOrNull { it.groupCode == code }
-            checkedMap[code] = rule != null
-            timesMap[code] = rule?.times?.joinToString(",") ?: ""
-        }
-    }
 
     SmallTitle(text = "$accountName 的功能模块（各设各的时间）")
     CardColumn {
@@ -270,26 +305,15 @@ private fun ScheduleEditor(
         TextButton(text = "取消", onClick = onCancel)
         Spacer(Modifier.width(8.dp))
         TextButton(text = "保存", onClick = {
-            val timesByModule = mutableMapOf<String, List<String>>()
+            // 每个勾选模块都必须填了时间才能保存（校验在这里，落盘在 Activity.saveEditing()）
             ModelGroup.entries.forEach { group ->
                 val code = group.getCode()
-                if (checkedMap[code] == true) {
-                    val times = (timesMap[code] ?: "")
-                        .split(",")
-                        .map { it.trim() }
-                        .filter { it.isNotEmpty() }
-                    if (times.isEmpty()) {
-                        ToastUtil.show(context, "「${group.getName()}」请填写执行时间")
-                        return@TextButton
-                    }
-                    timesByModule[code] = times
+                if (checkedMap[code] == true && (timesMap[code] ?: "").isBlank()) {
+                    ToastUtil.show(context, "「${group.getName()}」请填写执行时间")
+                    return@TextButton
                 }
             }
-            if (timesByModule.isEmpty()) {
-                ToastUtil.show(context, "请至少勾选一个功能模块")
-                return@TextButton
-            }
-            onSave(timesByModule)
+            onSave()
         })
     }
 }

@@ -275,15 +275,21 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                 // ============ 配置分组目录 ============
                 CardColumn {
                     ModelGroup.values().forEach { g ->
-                        if (Model.getGroupModelConfig(g).isNotEmpty()) {
-                            ArrowPreference(title = g.getName(), onClick = {
-                                activity.startActivity(
-                                    Intent(activity, MiuixGroupFieldsActivity::class.java).apply {
-                                        putExtra(MiuixGroupFieldsActivity.EXTRA_USER_ID, userId)
-                                        putExtra(MiuixGroupFieldsActivity.EXTRA_GROUP_CODE, g.name)
-                                    }
-                                )
-                            })
+                        // 「其他」是占位分组：没有配置项也保留入口，点进去是空配置
+                        if (Model.getGroupModelConfig(g).isNotEmpty() || g == ModelGroup.OTHER) {
+                            // 「基础」会把所有任务跑一遍，菜单后面做个备注免得被当成普通配置项
+                            ArrowPreference(
+                                title = g.getName(),
+                                summary = if (g == ModelGroup.BASE) "会把所有任务跑一遍" else null,
+                                onClick = {
+                                    activity.startActivity(
+                                        Intent(activity, MiuixGroupFieldsActivity::class.java).apply {
+                                            putExtra(MiuixGroupFieldsActivity.EXTRA_USER_ID, userId)
+                                            putExtra(MiuixGroupFieldsActivity.EXTRA_GROUP_CODE, g.name)
+                                        }
+                                    )
+                                }
+                            )
                         }
                     }
                 }
