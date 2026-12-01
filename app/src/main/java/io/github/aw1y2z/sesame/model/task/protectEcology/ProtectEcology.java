@@ -66,8 +66,10 @@ public class ProtectEcology extends ModelTask {
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
         modelFields.addField(cooperateWater = new BooleanModelField("cooperateWater", "合种 | 浇水", false));
-        modelFields.addField(cooperateWaterList = new SelectAndCountModelField("cooperateWaterList", "合种 | 日浇水量列表", new LinkedHashMap<>(), CooperateUser::getList, "请填写浇水克数(每日)", 0, 1000).setDependsOn("cooperateWater"));
-        modelFields.addField(cooperateWaterTotalLimitList = new SelectAndCountModelField("cooperateWaterTotalLimitList", "合种 | 总浇水量列表", new LinkedHashMap<>(), CooperateUser::getList, "请填写浇水克数(上限总量)", 0, 1000).setDependsOn("cooperateWater"));
+        // 下限取 10：小于 10g 的浇水量会被服务端判为无效（可浇量不足 10g 直接跳过），
+        // 默认 0 会让用户新勾选的合种项永远浇不上水
+        modelFields.addField(cooperateWaterList = new SelectAndCountModelField("cooperateWaterList", "合种 | 日浇水量列表", new LinkedHashMap<>(), CooperateUser::getList, "请填写浇水克数(每日)", 10, 1000).setDependsOn("cooperateWater"));
+        modelFields.addField(cooperateWaterTotalLimitList = new SelectAndCountModelField("cooperateWaterTotalLimitList", "合种 | 总浇水量列表", new LinkedHashMap<>(), CooperateUser::getList, "请填写浇水克数(上限总量)", 10, 1000).setDependsOn("cooperateWater"));
         modelFields.addField(protectMarathonType = new ChoiceModelField("protectMarathonType", "碳中和 | 马拉松", ProtectType.NONE, ProtectType.nickNames));
         modelFields.addField(protectMarathonList = new SelectAndCountModelField("protectMarathonList", "碳中和 | 马拉松列表", new LinkedHashMap<>(), AlipayMarathon::getList, "请填写助力能量克数(上限总量)").setDependsOn("protectMarathonType"));
         modelFields.addField(protectNewAncientTreeType = new ChoiceModelField("protectNewAncientTreeType", "碳中和 | " + "古树医生", ProtectType.NONE, ProtectType.nickNames));
@@ -98,6 +100,10 @@ public class ProtectEcology extends ModelTask {
     
     @Override
     public void run() {
+        // 合种条目列表要独立刷新：列表是「合种 | 日浇水量列表」勾选项的唯一来源，
+        // 若只在开关打开时才刷新，用户首次开启时列表必为空（先有鸡还是先有蛋的问题），
+        // 且开关关闭期间新增的合种也永远进不了列表。故无论开关如何都刷新一次列表。
+        refreshCooperateList();
         if (cooperateWater.getValue()) {
             cooperateWater();
         }
@@ -185,6 +191,71 @@ public class ProtectEcology extends ModelTask {
         }
     }
     
+    /**
+     * 刷新合种条目列表（只查列表，不浇水）。
+     * <p>列表项来源：{@code queryUserCooperatePlantList} 返回的 cooperatePlants，
+     * 逐个查 {@code queryCooperatePlant} 拿名称写入 {@link CooperationIdMap}。
+     * <p>与「是否浇水」解耦，保证用户还没开开关、还没勾选时也能看到合种条目。
+     */
+    private static void refreshCooperateList() {
+        String userId = UserIdMap.getCurrentUid();
+        try {
+            JSONObject jo = new JSONObject(CooperateRpcCall.queryUserCooperatePlantList());
+            if (!MessageUtil.checkResultCode(TAG, jo)) {
+                return;
+            }
+            JSONArray cooperatePlants = jo.optJSONArray("cooperatePlants");
+            if (cooperatePlants == null) {
+                return;
+            }
+            for (int i = 0; i < cooperatePlants.length(); i++) {
+                JSONObject plant = cooperatePlants.optJSONObject(i);
+                if (plant == null) {
+                    continue;
+                }
+                String cooperationId = plant.optString("cooperationId", "");
+                if (cooperationId.isEmpty()) {
+                    continue;
+                }
+                queryCooperateName(cooperationId);
+            }
+        }
+        catch (Throwable t) {
+            Log.err(TAG, "refreshCooperateList err:", t);
+        }
+        finally {
+            // 落盘放在 finally：中途抛异常时已收集到的条目仍要写进列表文件，
+            // 否则这轮查到的合种下次打开设置页又不见了
+            try {
+                CooperationIdMap.save(userId);
+            }
+            catch (Throwable t) {
+                Log.err(TAG, "refreshCooperateList save err:", t);
+            }
+        }
+    }
+
+    /** 查合种名称并写入列表缓存；查不到不影响后续流程 */
+    private static void queryCooperateName(String cooperationId) {
+        try {
+            JSONObject jo = new JSONObject(CooperateRpcCall.queryCooperatePlant(cooperationId));
+            if (!MessageUtil.checkResultCode(TAG, jo)) {
+                return;
+            }
+            JSONObject plant = jo.optJSONObject("cooperatePlant");
+            if (plant == null) {
+                return;
+            }
+            String name = plant.optString("name", "");
+            if (!name.isEmpty()) {
+                CooperationIdMap.add(cooperationId, name);
+            }
+        }
+        catch (Throwable t) {
+            Log.err(TAG, "queryCooperateName err:", t);
+        }
+    }
+
     private static void cooperateWater() {
         try {
             JSONObject jo = new JSONObject(CooperateRpcCall.queryUserCooperatePlantList());

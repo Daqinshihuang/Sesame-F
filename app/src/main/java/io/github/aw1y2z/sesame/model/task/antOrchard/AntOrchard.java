@@ -92,6 +92,14 @@ public class AntOrchard extends ModelTask {
 
     /** 本轮是否已记过「肥料不足」：同池的另一个场景不再重复播报同一事实 */
     private static boolean spreadShortageLoggedThisRun = false;
+
+    /**
+     * 施肥计数所属日期（yyyy/MM/dd）。
+     * <p>施肥次数是「当日」概念，进程跨 0 点常驻时 static 字段不会自动清零，
+     * 会把昨天的次数当成今天的继续累加，故按日期戳判断是否跨天并重置。
+     */
+    private static String spreadStatDate = "";
+
     private static final ArrayList<String> enableSceneList = new ArrayList<>();
 
     @Override
@@ -1245,6 +1253,7 @@ public class AntOrchard extends ModelTask {
      */
     private void orchardSpreadManure() {
         try {
+            resetSpreadStatIfNewDay();
             spreadLimitLoggedThisRun = false;
             spreadShortageLoggedThisRun = false;
             spreadHappyPoint = -1;
@@ -1298,6 +1307,27 @@ public class AntOrchard extends ModelTask {
         } catch (Throwable t) {
             Log.err(TAG, "orchardSpreadManure err:", t);
         }
+    }
+
+    /**
+     * 施肥统计跨天重置：进程常驻跨 0 点时 static 计数不会自动清零，
+     * 不重置会把昨天的施肥次数当成今天的，日志「当前[xx次]」会越滚越大。
+     */
+    private static void resetSpreadStatIfNewDay() {
+        String today = TimeUtil.getDateStr();
+        if (today.equals(spreadStatDate)) {
+            return;
+        }
+        if (!spreadStatDate.isEmpty()) {
+            Log.record("农场施肥🌱已跨天，重置施肥次数统计[" + spreadStatDate + "→" + today + "]");
+        }
+        spreadStatDate = today;
+        fertilizerProgress = 0;
+        spreadUsedTimes = 0;
+        spreadLimitLoggedThisRun = false;
+        spreadShortageLoggedThisRun = false;
+        spreadHappyPoint = -1;
+        spreadWateringCost = -1;
     }
 
     /**
@@ -1452,6 +1482,8 @@ public class AntOrchard extends ModelTask {
                     spreadWateringCost = wateringCost;
                     int leftTimes = accountInfo.getInt("wateringLeftTimes");
                     int usedTimes = MAIN_SPREAD_DAILY_LIMIT - leftTimes;
+                    // 主场景的已施肥次数同样要写进统计字段，否则日志「当前[xx次]」一直是旧值
+                    spreadUsedTimes = usedTimes;
 
                     // 剩余次数为 5 的整数倍时才批量，余数先单次补足，总数精确且不会越过；
                     // 配到 200 时对齐目标取漏洞上限 204，计数序列 4,9,…,199,204 恰在 199 处 +5 突破
