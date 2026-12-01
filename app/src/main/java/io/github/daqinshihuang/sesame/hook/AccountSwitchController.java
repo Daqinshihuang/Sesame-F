@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig;
+import io.github.daqinshihuang.sesame.data.ModelGroup;
 import io.github.daqinshihuang.sesame.data.task.ModelTask;
 import io.github.daqinshihuang.sesame.model.normal.base.BaseModel;
 import io.github.daqinshihuang.sesame.util.Log;
@@ -204,9 +205,45 @@ public final class AccountSwitchController {
 
     private static final AtomicBoolean syncRequested = new AtomicBoolean();
 
+    /**
+     * 跨账号执行正在进行（切到别的账号跑模块，再切回来）。
+     * <p>
+     * 不复用 switching：那个标志会被 doSwitch / resumeSwitch / switchToHoldAndRun
+     * 的 finally 清掉，跨账号执行结束时顺手把它清掉，
+     * 别的流程还在跑却以为没人在切号，账号就会来回横跳。
+     */
+    private static volatile boolean crossAccountBusy = false;
+    /**
+     * 跨账号执行的代际号：每次发起 +1。
+     * <p>
+     * 排队等待时账号可能已经变了，执行时要用当前实际状态判断，
+     * 用代际号确认「我仍是最新发起的那一次」，防止旧请求覆盖新请求的结果。
+     */
+    private static volatile long crossAccountSeq = 0L;
+    /**
+     * 跨账号执行的中止请求：被定时切号抢占时置位，让在途的事务在下一个检查点退出。
+     */
+    private static volatile boolean crossAbort = false;
+    /** 跨账号执行抢占轮次切号中：置位后切号流程提前退出，轮次状态作废 */
+    private static volatile boolean manualPreempt = false;
+    /** 跨账号执行的最大等待时长：模块卡住时不至于永远占着账号 */
+    private static final long CROSS_EXECUTE_TIMEOUT_MILLIS = 10 * 60_000L;
+    /** 抢占轮次切号的等待上限：等不到就放弃这次跨账号执行 */
+    private static final long PREEMPT_WAIT_MILLIS = 30_000L;
+    /** 跨账号执行轮询任务是否结束的间隔 */
+    private static final long CROSS_EXECUTE_POLL_MILLIS = 500L;
+
     private static ScheduledExecutorService scheduler;
     private static ExecutorService switchExecutor;
     private static ExecutorService syncExecutor;
+
+    /**
+     * 跨账号执行的独立线程池：不能复用 switchExecutor。
+     * <p>
+     * switchExecutor 是单线程的，跨账号执行一旦占住它，
+     * 定时切号就只能排队等着，「到点抢占当前任务」的语义直接失效。
+     */
+    private static ExecutorService crossExecutor;
 
     private AccountSwitchController() {
     }
@@ -232,6 +269,11 @@ public final class AccountSwitchController {
             if (syncExecutor == null) {
                 syncExecutor = Executors.newSingleThreadExecutor(new DaemonThreadFactory());
             }
+            if (crossExecutor == null) {
+                crossExecutor = Executors.newSingleThreadExecutor(new DaemonThreadFactory());
+            }
+            // 独立定时调度器：与切号调度器互不干扰，幂等启动
+            AccountTaskScheduler.start();
         }
     }
 
@@ -256,6 +298,16 @@ public final class AccountSwitchController {
      */
     public static boolean isRoundWaiting() {
         return awaitingResume;
+    }
+
+    /**
+     * 是否有跨账号执行正在进行（切到别的账号跑模块）。
+     * <p>
+     * 主任务链要用它让路：跨账号执行期间当前账号的任务不该起跑，
+     * 否则会跑在错误的账号上。
+     */
+    public static boolean isCrossAccountBusy() {
+        return crossAccountBusy;
     }
 
     /**
@@ -745,6 +797,15 @@ public final class AccountSwitchController {
             if (switching) {
                 return;
             }
+
+            /*
+             * 跨账号执行进行中：常规切号要让路。
+             * <p>这里在 checkScheduleTrigger 之后 —— 定时切号是抢占式的，
+             * 到点仍能打断跨账号执行（跨账号执行会在下一个检查点中止并让位）。
+             */
+            if (crossAccountBusy) {
+                return;
+            }
             // 定时切号：任务已终止，固定等待 20 秒后切到保持账号
             if (scheduledSwitchAt > 0) {
                 if (now < scheduledSwitchAt) {
@@ -1149,6 +1210,11 @@ public final class AccountSwitchController {
                         + " 秒内完全退出，仍继续切换");
             }
 
+            if (manualPreempt) {
+                Log.record("自动切号🔄️ 轮次切号被跨账号执行抢占，取消本次切换");
+                return;
+            }
+
             /*
              * 记账必须**在切号之前**：切号本身要花十几秒（等支付宝真正切过去），
              * 这段时间里进程被杀掉（用户清后台、系统回收、支付宝自己重启），
@@ -1172,6 +1238,12 @@ public final class AccountSwitchController {
                     Log.record("自动切号🔄️ 等待账号切换超时");
                     return;
                 }
+            }
+
+            if (manualPreempt) {
+                // 已切到轮次目标账号：不再跑任务，直接退出，由跨账号执行接管
+                Log.record("自动切号🔄️ 轮次切号被跨账号执行抢占，跳过任务执行");
+                return;
             }
 
             if (scheduledSwitchAt <= 0) {
@@ -1230,6 +1302,13 @@ public final class AccountSwitchController {
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#切换账号失败", t);
         } finally {
+            if (manualPreempt) {
+                // 跨账号执行抢占：轮次作废，由跨账号执行结束后重新对齐
+                roundVisited.clear();
+                roundFinishedAt = 0L;
+                clearPersistedRoundState();
+                manualPreempt = false;
+            }
             if (!completed && stoppedTasks && host != null) {
                 if (scheduledSwitchAt > 0) {
                     // 定时切号已接管，保持任务停止，等定时流程处理
@@ -1328,6 +1407,12 @@ public final class AccountSwitchController {
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#轮次切号失败", t);
         } finally {
+            if (manualPreempt) {
+                roundVisited.clear();
+                roundFinishedAt = 0L;
+                clearPersistedRoundState();
+                manualPreempt = false;
+            }
             if (!completed && host != null) {
                 if (scheduledSwitchAt > 0) {
                     // 定时切号已接管，保持任务停止
@@ -1376,6 +1461,380 @@ public final class AccountSwitchController {
         }
     }
 
+
+    /**
+     * 发起一次跨账号执行：切到目标账号跑指定的功能模块，跑完切回执行前的账号。
+     * <p>
+     * 界面上「账号2 的森林 → 执行」走的就是这里：原先只是跑当前登录账号的森林，
+     * 用户想的是跑账号2 的森林。
+     * <p>
+     * 执行完切回执行前的账号（不是常态保持账号）：手动打断的那一轮继续往下走，
+     * 轮次进度不中断。
+     *
+     * @param targetUid  目标账号 uid；为空或与当前账号相同则不切号，直接跑模块
+     * @param groupCodes 要执行的功能模块 code 列表；为空表示全部模块
+     * @return 是否已受理
+     */
+    /**
+     * 抢占正在进行的轮次切号（手动执行优先，切换是主需求）。
+     * <p>
+     * 轮次切号（doSwitch / resumeSwitch / switchToHoldAndRun）在 switchExecutor
+     * 上跑：先暂停任务、等任务线程退出，再置 manualPreempt —— 三条切号流程在各自
+     * 的检查点看到这个标志就提前退出（不跑任务、不做恢复分支），finally 里把轮次
+     * 状态作废。轮次进度丢了可以接受：手动执行是用户主动干预，结束后
+     * initialize(originUid, false) 会从执行前的账号重新开始对齐新一轮。
+     */
+    private static boolean preemptRoundSwitch() {
+        Host currentHost = host;
+        try {
+            if (currentHost != null) {
+                currentHost.pause();
+            }
+            if (!ModelTask.waitForAllTaskStopped(WAIT_TASK_STOPPED_MILLIS)) {
+                Log.record("自动切号🔄️ 旧账号任务未在 "
+                        + (WAIT_TASK_STOPPED_MILLIS / 1000)
+                        + " 秒内完全退出，仍继续抢占");
+            }
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + "#抢占轮次切号失败", t);
+        }
+        manualPreempt = true;
+        long deadline = System.currentTimeMillis() + PREEMPT_WAIT_MILLIS;
+        while (switching && System.currentTimeMillis() < deadline) {
+            try {
+                Thread.sleep(200);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        if (switching) {
+            manualPreempt = false;
+            Log.record("自动切号🔄️ 轮次切号未在 " + (PREEMPT_WAIT_MILLIS / 1000)
+                    + " 秒内结束，跨账号执行已放弃");
+            return false;
+        }
+        Log.record("自动切号🔄️ 已抢占轮次切号，跨账号执行接管");
+        return true;
+    }
+
+    public static boolean requestCrossAccountExecute(String targetUid, List<String> groupCodes) {
+        Host currentHost = host;
+        if (currentHost == null) {
+            Log.record("自动切号🔄️ 宿主未就绪，跨账号执行未受理");
+            return false;
+        }
+        if (crossAccountBusy) {
+            // 已在途：直接拒绝，不排队。排队会让两次点击变成串行跑两遍，
+            // 而用户以为第二次是「又点了一次」。
+            Log.record("自动切号🔄️ 已有跨账号执行在进行，本次请求已忽略");
+            return false;
+        }
+        if (switching) {
+            // 手动执行优先（切换是主需求）：抢占当前轮次切号——
+            // 终止本轮任务执行，本轮切号跳到哪算哪，不跑任务，
+            // 轮次状态作废，由跨账号执行结束后重新对齐。
+            if (!preemptRoundSwitch()) {
+                return false;
+            }
+        }
+        List<String> groups = groupCodes == null ? new ArrayList<>() : new ArrayList<>(groupCodes);
+        // 受理即置位：执行前的窗口期里不能再受理第二个请求，
+        // 否则两个跨账号执行会在单线程池里排队，账号横跳。
+        crossAccountBusy = true;
+        final long seq = ++crossAccountSeq;
+        crossAbort = false;
+        ExecutorService executor = crossExecutor;
+        if (executor == null) {
+            // 调度器还没起来（宿主刚启动）：另起一条线程跑
+            try {
+                new Thread(() -> runCrossAccountExecute(seq, targetUid, groups),
+                        "sesame-cross-exec").start();
+            } catch (Throwable t) {
+                Log.printStackTrace(TAG + "#提交跨账号执行失败", t);
+                crossAccountBusy = false;
+                return false;
+            }
+            return true;
+        }
+        try {
+            executor.execute(() -> runCrossAccountExecute(seq, targetUid, groups));
+            return true;
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + "#提交跨账号执行失败", t);
+            crossAccountBusy = false;
+            return false;
+        }
+    }
+
+    /**
+     * 跨账号执行事务：切到目标账号，跑指定模块，再切回执行前的账号。
+     * <p>
+     * 不碰 roundVisited / roundFinishedAt / awaitingResume / resumeAt /
+     * pendingSwitchUid / 落盘的轮次状态：手动执行不该打断自动切号的轮次进度。
+     * <p>
+     * 也不能调 {@link #onAccountSwitched(String)}：它会清掉轮次等待状态，
+     * 轮次间隔中的常态账号被手动执行打断后，等待就静默取消了。
+     */
+    private static void runCrossAccountExecute(long seq, String targetUid, List<String> groupCodes) {
+        Host currentHost = host;
+        if (currentHost == null) {
+            return;
+        }
+        boolean switched = false;
+        String originUid = null;
+        String originLoginId = null;
+        /*
+         * 中断前是不是有任务在跑：决定切回原账号后怎么收尾。
+         * <p>必须在切走之前判断 —— 切号会停掉那些任务，之后就看不出来了。
+         */
+        boolean hadRunningTask = ModelTask.isAnyTaskRunning();
+        try {
+            if (seq != crossAccountSeq) {
+                // 已被更新的请求取代（代际号对不上），直接退出
+                return;
+            }
+            crossAccountBusy = true;
+            /*
+             * 执行前的账号与它的 loginId 必须在切走之前取好：
+             * 等切走后再取，拿到的会是目标账号的 loginId，切回就切错了。
+             */
+            originUid = AlipayAccountSwitchBridge.currentUid();
+            if (StringUtil.isEmpty(originUid)) {
+                Log.record("自动切号🔄️ 读取当前登录账号失败，跨账号执行取消");
+                return;
+            }
+            LinkedHashMap<String, AlipayAccountSwitchBridge.HostAccount> hostMap =
+                    new LinkedHashMap<>();
+            for (AlipayAccountSwitchBridge.HostAccount account : AlipayAccountSwitchBridge.accounts()) {
+                if (account != null) {
+                    hostMap.put(account.uid, account);
+                }
+            }
+            List<AccountSwitchConfig.Account> ordered =
+                    AccountSwitchConfig.readFresh().getAccountSwitchAccounts();
+            AccountSwitchConfig.Account originAccount = accountOf(ordered, originUid);
+            originLoginId = resolveLoginId(originAccount, hostMap);
+
+            boolean sameAccount = !StringUtil.isEmpty(targetUid) && targetUid.equals(originUid);
+            if (!sameAccount) {
+                if (StringUtil.isEmpty(targetUid)) {
+                    Log.record("自动切号🔄️ 未指定目标账号，跨账号执行取消");
+                    return;
+                }
+                AccountSwitchConfig.Account target = accountOf(ordered, targetUid);
+                String targetLoginId = resolveLoginId(target, hostMap);
+                if (StringUtil.isEmpty(targetLoginId)) {
+                    Log.record("自动切号🔄️ 目标账号在支付宝没有登录记录，无法切换执行");
+                    return;
+                }
+                if (isCrossAborted(seq)) {
+                    return;
+                }
+                Log.record("自动切号🔄️ 跨账号执行：切换到 " + label(targetUid));
+                if (!switchToAccount(currentHost, targetUid, targetLoginId)) {
+                    Log.record("自动切号🔄️ 切换到目标账号失败，跨账号执行取消");
+                    return;
+                }
+                switched = true;
+            }
+
+            if (isCrossAborted(seq)) {
+                return;
+            }
+            /*
+             * 加载目标账号的配置但不启动任务链（exec=false）：
+             * 这里只要跑指定的那几个模块，让任务链自己起跑会跑一整轮全部模块。
+             * 调用前必须把 paused 置 false：initHandler 在 paused 时直接拒绝重载。
+             */
+            if (switched) {
+                paused = false;
+                if (!currentHost.initialize(targetUid, false)) {
+                    Log.record("自动切号🔄️ 目标账号配置加载失败，跨账号执行取消");
+                    return;
+                }
+            }
+
+            if (isCrossAborted(seq)) {
+                return;
+            }
+            int count = startCrossGroups(groupCodes);
+            if (count <= 0) {
+                Log.record("自动切号🔄️ 指定模块无可执行任务，跨账号执行结束");
+            } else {
+                waitCrossGroupsFinished(seq);
+            }
+            if (isCrossAborted(seq)) {
+                return;
+            }
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + "#跨账号执行失败", t);
+        } finally {
+            /*
+             * 切回执行前的账号。
+             * <p>被定时切号抢占时不切回：定时切号自己会切到常态保持账号，
+             * 这时再切回去会跟它打架。
+             */
+            if (switched && !isCrossAborted(seq) && !StringUtil.isEmpty(originUid)
+                    && !originUid.equals(AlipayAccountSwitchBridge.currentUid())) {
+                try {
+                    Log.record("自动切号🔄️ 跨账号执行结束，切回 " + label(originUid));
+                    switchToAccount(currentHost, originUid, originLoginId);
+                    paused = false;
+                    if (hadRunningTask) {
+                        /*
+                         * 中断前有任务在跑 → 切回来接着跑这一轮剩下的。
+                         * <p>先 onRunResumed：它把 tasksStartedAt 清零，
+                         * 自动切号的判定见「任务还没起跑」就会让路，
+                         * 不会在我们还没把任务接上时就切走。
+                         * <p>再放开跨账号标记：主任务链见「跨账号执行中」会拒绝起跑，
+                         * 标记没放开的话这一轮就接不上。
+                         * <p>最后 exec=true 起跑主任务链：当天已完成的模块
+                         * 靠各自的当日标记跳过，接着跑的是没做完的那部分。
+                         */
+                        onRunResumed(originUid);
+                        crossAccountBusy = false;
+                        currentHost.initialize(originUid, true);
+                        Log.record("自动切号🔄️ 切回后接着执行原账号这一轮");
+                    } else {
+                        /*
+                         * 中断前没有任务在跑 → 不起跑，等下一轮。
+                         * <p>轮次还没走完时，自动切号会接着往下轮；
+                         * 这一轮已经走完时，它会切回收尾账号并等轮次间隔。
+                         * <p>这里用 exec=false：只加载配置、不起跑任务链。
+                         */
+                        currentHost.initialize(originUid, false);
+                        Log.record("自动切号🔄️ 切回后等待下一轮开始");
+                    }
+                } catch (Throwable t) {
+                    Log.printStackTrace(TAG + "#切回原账号失败", t);
+                }
+            }
+            crossAccountBusy = false;
+            /*
+             * 防止执行完立刻被常规切号接走：手动执行刚结束时当前账号的任务已跑完，
+             * 自动切号的判定会立刻满足，立刻切走，用户根本没时间看到切回来的状态。
+             */
+            lastSwitchEndAt = System.currentTimeMillis();
+            nextAttemptAt = System.currentTimeMillis() + FAILED_RETRY_MILLIS;
+            if (scheduledSwitchAt <= 0) {
+                paused = false;
+            }
+        }
+    }
+
+    /**
+     * 跨账号执行是否已被中止（被定时切号抢占，或被更新的请求取代）。
+     */
+    private static boolean isCrossAborted(long seq) {
+        return crossAbort || seq != crossAccountSeq || scheduledSwitchAt > 0;
+    }
+
+    /**
+     * 执行指定的模块，返回实际起跑的任务数。
+     * <p>BASE 表示「全部模块」；其余按分组逐个执行。
+     */
+    private static int startCrossGroups(List<String> groupCodes) {
+        int count = 0;
+        if (groupCodes == null || groupCodes.isEmpty()) {
+            ModelTask.stopAllTask();
+            Log.record("自动切号🔄️ 开始执行全部任务");
+            ModelTask.startAllTask(false);
+            return 1;
+        }
+        for (String groupCode : groupCodes) {
+            if (StringUtil.isEmpty(groupCode)) {
+                continue;
+            }
+            ModelTask.stopAllTask();
+            if (ModelGroup.BASE == ModelGroup.getByCode(groupCode)) {
+                Log.record("自动切号🔄️ 开始执行全部任务");
+                ModelTask.startAllTask(false);
+                count++;
+                continue;
+            }
+            Log.record("自动切号🔄️ 开始执行分组【" + ModelGroup.getName(groupCode) + "】任务");
+            int groupCount = ModelTask.startGroupTask(groupCode);
+            if (groupCount == 0) {
+                // 一个都没起跑：不能进入等待循环，否则会误判成「立刻执行完」
+                Log.record("自动切号🔄️ 分组【" + ModelGroup.getName(groupCode) + "】无可执行任务");
+                continue;
+            }
+            count += groupCount;
+        }
+        return count;
+    }
+
+    /**
+     * 等待跨账号执行的模块跑完。
+     * <p>带超时与中止检查：模块卡住时不至于永远占着账号，被抢占时能及时退出。
+     */
+    private static void waitCrossGroupsFinished(long seq) {
+        long deadline = System.currentTimeMillis() + CROSS_EXECUTE_TIMEOUT_MILLIS;
+        while (System.currentTimeMillis() < deadline) {
+            if (isCrossAborted(seq)) {
+                Log.record("自动切号🔄️ 跨账号执行被中止");
+                return;
+            }
+            if (ModelTask.isAllTaskFinished()) {
+                Log.record("自动切号🔄️ 跨账号执行：模块任务已结束");
+                return;
+            }
+            try {
+                Thread.sleep(CROSS_EXECUTE_POLL_MILLIS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+        Log.record("自动切号🔄️ 跨账号执行等待超时（" + (CROSS_EXECUTE_TIMEOUT_MILLIS / 60_000L)
+                + " 分钟），放弃等待");
+    }
+
+    /**
+     * 切到指定账号并等它真正切过去。
+     */
+    private static boolean switchToAccount(Host currentHost, String uid, String loginId) {
+        if (StringUtil.isEmpty(uid) || StringUtil.isEmpty(loginId)) {
+            return false;
+        }
+        paused = true;
+        currentHost.pause();
+        // 等旧账号的任务线程真正退出，避免两个账号的任务重叠
+        if (!ModelTask.waitForAllTaskStopped(WAIT_TASK_STOPPED_MILLIS)) {
+            Log.record("自动切号🔄️ 旧账号任务未在 " + (WAIT_TASK_STOPPED_MILLIS / 1000)
+                    + " 秒内完全退出，仍继续切换");
+        }
+        try {
+            if (!AlipayAccountSwitchBridge.switchTo(uid, loginId)) {
+                logSwitchRejected();
+                return false;
+            }
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + "#切换账号失败", t);
+            return false;
+        }
+        if (!waitForAccount(uid)) {
+            Log.record("自动切号🔄️ 等待账号切换超时");
+            return false;
+        }
+        return true;
+    }
+
+    /** 在账号列表里找到指定 uid 的账号 */
+    private static AccountSwitchConfig.Account accountOf(List<AccountSwitchConfig.Account> accounts,
+            String uid) {
+        if (accounts == null || StringUtil.isEmpty(uid)) {
+            return null;
+        }
+        for (AccountSwitchConfig.Account account : accounts) {
+            if (account != null && uid.equals(account.getUid())) {
+                return account;
+            }
+        }
+        return null;
+    }
+
     /**
      * 定时切号第一步：不管当前处于什么状态，立即终止当前账号任务，
      * 终止完成后固定等待 20 秒，再切到保持账号重新执行。
@@ -1386,6 +1845,11 @@ public final class AccountSwitchController {
         pendingSwitchUid = null;
         pendingSwitchResolved = true;
         roundWaitLastLogAt = 0;
+        /*
+         * 定时切号是抢占式的：跨账号执行（手动执行、账号定时任务）必须让位。
+         * 置中止标志后，在途的事务会在下一个检查点退出，不再切回来。
+         */
+        crossAbort = true;
         /*
          * 定时切号是抢占式的：它打断当前轮次、从常态账号重新走一轮。
          * 轮次状态必须一起清掉，否则落盘里还留着被这一轮打断的访问进度，
@@ -1539,6 +2003,12 @@ public final class AccountSwitchController {
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#定时切号失败", t);
         } finally {
+            if (manualPreempt) {
+                roundVisited.clear();
+                roundFinishedAt = 0L;
+                clearPersistedRoundState();
+                manualPreempt = false;
+            }
             if (!completed && host != null) {
                 if (scheduledSwitchAt > 0) {
                     // 新的定时切号已接管，保持任务停止

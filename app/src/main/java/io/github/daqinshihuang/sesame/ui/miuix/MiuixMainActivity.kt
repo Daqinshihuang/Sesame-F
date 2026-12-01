@@ -1027,6 +1027,12 @@ fun ConfigTab(activity: MiuixMainActivity) {
             summary = "自动切号、账号顺序、常态保持账号等（全局生效）",
             onClick = { context.startActivity(Intent(context, MiuixAccountSwitchActivity::class.java)) }
         )
+        // 账号定时任务：按账号单独指定什么时刻跑哪些功能模块
+        ArrowPreference(
+            title = "账号定时任务",
+            summary = "按账号设置功能模块的独立定时（全局生效）",
+            onClick = { context.startActivity(Intent(context, MiuixTaskScheduleActivity::class.java)) }
+        )
         // 这几项原先是「按账号」存在账号配置里，现改为全局配置 AppConfig（模块级，不分账号）
         var newRpc by remember { mutableStateOf(AppConfig.INSTANCE.newRpc ?: true) }
         BooleanSwitch("使用新接口", newRpc, summary = "最低支持 v10.3.96.8100") {

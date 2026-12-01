@@ -29,6 +29,7 @@ import io.github.daqinshihuang.sesame.util.StringUtil;
  * accountSwitchRoundSavedAt         轮次状态最后一次落盘的时刻(用于判断状态是否过期)
  * accountSwitchRoundVisited         本轮已访问过的账号 uid 列表
  * accountSwitchScheduledSwitchAt    已触发但还没切完的定时切号时刻(毫秒时间戳，0=没有待执行的定时切号)
+ * accountTaskSchedules             账号定时任务(账号 × 功能模块 × 时间点，到点自动切到该账号执行该模块)
  *
  * 中间四项是**轮次状态**。切号进度原先只存在注入进程的内存里，
  * 支付宝进程一重启（切号后重启、被系统回收、手动强停）就全丢了：
@@ -40,6 +41,11 @@ import io.github.daqinshihuang.sesame.util.StringUtil;
  * 20 秒后再切到常态保持账号。这 20 秒里进程可能被杀，
  * 此时定时切号就丢了：支付宝会一直停在非常态保持账号上，直到下一个定时点。
  * 落盘后重启能接着把这个切号做完。
+ *
+ * accountTaskSchedules 是**账号定时任务**：按「账号 × 功能模块 × 时间点」配置，
+ * 到点自动切到那个账号执行那些模块，再切回执行前的账号。
+ * 它与 accountSwitchScheduleTimes（切换账号定时执行）是两件事：
+ * 后者是全局一份、到点后把所有账号依次跑一遍；前者每个账号单独指定跑什么、什么时刻跑。
  *
  * 任意一项保存时都会把全部配置一起写回，避免多个字段分别落盘互相覆盖。
  */
@@ -236,6 +242,65 @@ public final class AccountSwitchConfig {
     }
 
     /**
+     * 账号定时任务：按「账号 × 功能模块 × 时间点」配置，到点自动切到该账号执行该模块。
+     * <p>
+     * 与 {@code accountSwitchScheduleTimes}（切换账号定时执行）是两件事：
+     * 那个是全局一份、到点后把**所有**账号依次跑一遍；这里是**每个账号单独**指定
+     * 跑哪些功能模块、什么时刻跑。
+     * <p>
+     * 一条记录 = 一个账号的一个功能模块 + 一组时间点。
+     * 「多选模块」在存储层拆成多条同时间点的记录，调度时按账号聚合成一次切号执行。
+     */
+    public static List<TaskSchedule> getAccountTaskSchedules() {
+        try {
+            return read().getAccountTaskSchedules();
+        } catch (Throwable t) {
+            return new ArrayList<>();
+        }
+    }
+
+    /** 写入账号定时任务（整体替换，走跨进程合并写盘） */
+    public static synchronized boolean setAccountTaskSchedules(List<TaskSchedule> schedules) {
+        List<TaskSchedule> normalized = normalizeTaskSchedules(schedules);
+        return mutateAndWrite(Field.TASK_SCHEDULES, s -> s.setAccountTaskSchedules(normalized));
+    }
+
+    /** 过滤非法时间点与空账号/空模块，并去掉完全重复的记录 */
+    private static List<TaskSchedule> normalizeTaskSchedules(List<TaskSchedule> source) {
+        List<TaskSchedule> result = new ArrayList<>();
+        if (source == null) {
+            return result;
+        }
+        for (TaskSchedule item : source) {
+            if (item == null) {
+                continue;
+            }
+            String uid = item.getUid() == null ? null : item.getUid().trim();
+            String groupCode = item.getGroupCode() == null ? null : item.getGroupCode().trim();
+            if (!isValidUid(uid) || StringUtil.isEmpty(groupCode)) {
+                continue;
+            }
+            List<String> times = normalizeScheduleTimes(item.getTimes());
+            if (times.isEmpty()) {
+                continue;
+            }
+            boolean duplicated = false;
+            for (TaskSchedule exist : result) {
+                if (uid.equals(exist.getUid())
+                        && groupCode.equals(exist.getGroupCode())
+                        && exist.getTimes().equals(times)) {
+                    duplicated = true;
+                    break;
+                }
+            }
+            if (!duplicated) {
+                result.add(new TaskSchedule(uid, groupCode, times));
+            }
+        }
+        return result;
+    }
+
+    /**
      * 改一个字段并落盘。
      * <p>写盘前**重新读一次磁盘**，只把本次真正改动的那个字段套到最新磁盘内容上：
      * 模块 App 进程与支付宝注入进程共用这一个文件，两边的 {@code synchronized}
@@ -315,6 +380,16 @@ public final class AccountSwitchConfig {
             @Override
             void applyTo(Snapshot target, Snapshot source) {
                 target.setAccountSwitchScheduledSwitchAt(source.getAccountSwitchScheduledSwitchAt());
+            }
+        },
+        /**
+         * 账号定时任务单独写：它与账号列表、轮次状态都是彼此独立的字段，
+         * 放在一项里会被别的进程顺手覆盖。
+         */
+        TASK_SCHEDULES {
+            @Override
+            void applyTo(Snapshot target, Snapshot source) {
+                target.setAccountTaskSchedules(source.getAccountTaskSchedules());
             }
         },
         AUTO_SLIDE_CAPTCHA {
@@ -473,6 +548,32 @@ public final class AccountSwitchConfig {
             }
             snapshot.setAccountSwitchRoundVisited(roundVisited);
             snapshot.setAccountSwitchScheduledSwitchAt(json.optLong("accountSwitchScheduledSwitchAt", 0L));
+            List<TaskSchedule> taskSchedules = new ArrayList<>();
+            JSONArray taskScheduleArray = json.optJSONArray("accountTaskSchedules");
+            if (taskScheduleArray != null) {
+                for (int i = 0; i < taskScheduleArray.length(); i++) {
+                    Object item = taskScheduleArray.opt(i);
+                    if (!(item instanceof JSONObject)) {
+                        continue;
+                    }
+                    JSONObject object = (JSONObject) item;
+                    List<String> times = new ArrayList<>();
+                    JSONArray timeArray = object.optJSONArray("times");
+                    if (timeArray != null) {
+                        for (int j = 0; j < timeArray.length(); j++) {
+                            Object time = timeArray.opt(j);
+                            if (time != null) {
+                                times.add(String.valueOf(time));
+                            }
+                        }
+                    }
+                    taskSchedules.add(new TaskSchedule(
+                            object.optString("uid", null),
+                            object.optString("groupCode", null),
+                            times));
+                }
+            }
+            snapshot.setAccountTaskSchedules(taskSchedules);
             JSONArray array = json.optJSONArray("accountSwitchAccounts");
             List<Account> accounts = new ArrayList<>();
             if (array != null) {
@@ -533,6 +634,19 @@ public final class AccountSwitchConfig {
             }
             json.put("accountSwitchRoundVisited", visitedArray);
             json.put("accountSwitchScheduledSwitchAt", snapshot.getAccountSwitchScheduledSwitchAt());
+            JSONArray taskScheduleArray = new JSONArray();
+            for (TaskSchedule schedule : snapshot.getAccountTaskSchedules()) {
+                JSONObject object = new JSONObject();
+                object.put("uid", schedule.getUid());
+                object.put("groupCode", schedule.getGroupCode());
+                JSONArray timeArray = new JSONArray();
+                for (String time : schedule.getTimes()) {
+                    timeArray.put(time);
+                }
+                object.put("times", timeArray);
+                taskScheduleArray.put(object);
+            }
+            json.put("accountTaskSchedules", taskScheduleArray);
             JSONArray array = new JSONArray();
             for (Account account : snapshot.getAccountSwitchAccounts()) {
                 JSONObject object = new JSONObject();
@@ -702,6 +816,56 @@ public final class AccountSwitchConfig {
         }
     }
 
+    /**
+     * 一条账号定时任务：某个账号的某个功能模块，在一组时间点自动执行。
+     * <p>
+     * 「多选模块」在存储层拆成多条同时间点的记录（同一账号多模块共用一份时间点），
+     * 调度时按账号聚合成一次切号执行，避免为每个模块各切一次号。
+     */
+    public static final class TaskSchedule {
+
+        private String uid;
+        private String groupCode;
+        private List<String> times = new ArrayList<>();
+
+        public TaskSchedule() {
+        }
+
+        public TaskSchedule(String uid, String groupCode, List<String> times) {
+            this.uid = uid;
+            this.groupCode = groupCode;
+            this.times = times == null ? new ArrayList<>() : new ArrayList<>(times);
+        }
+
+        public String getUid() {
+            return uid;
+        }
+
+        public void setUid(String uid) {
+            this.uid = uid;
+        }
+
+        public String getGroupCode() {
+            return groupCode;
+        }
+
+        public void setGroupCode(String groupCode) {
+            this.groupCode = groupCode;
+        }
+
+        public List<String> getTimes() {
+            return times;
+        }
+
+        public void setTimes(List<String> times) {
+            this.times = times == null ? new ArrayList<>() : new ArrayList<>(times);
+        }
+
+        public TaskSchedule copy() {
+            return new TaskSchedule(uid, groupCode, times);
+        }
+    }
+
     /** 一份配置快照：读取时返回副本，避免调用方就地改到缓存 */
     public static final class Snapshot {
 
@@ -725,6 +889,8 @@ public final class AccountSwitchConfig {
         private List<String> accountSwitchRoundVisited = new ArrayList<>();
         /** 已触发但还没切完的定时切号时刻（毫秒时间戳），0 表示没有待执行的定时切号 */
         private long accountSwitchScheduledSwitchAt;
+        /** 账号定时任务：账号 × 功能模块 × 时间点 */
+        private List<TaskSchedule> accountTaskSchedules = new ArrayList<>();
 
         public boolean isAutoSlideCaptchaEnabled() {
             return autoSlideCaptchaEnabled;
@@ -834,6 +1000,15 @@ public final class AccountSwitchConfig {
             this.accountSwitchScheduledSwitchAt = Math.max(0L, accountSwitchScheduledSwitchAt);
         }
 
+        public List<TaskSchedule> getAccountTaskSchedules() {
+            return accountTaskSchedules;
+        }
+
+        public void setAccountTaskSchedules(List<TaskSchedule> accountTaskSchedules) {
+            this.accountTaskSchedules =
+                    accountTaskSchedules == null ? new ArrayList<>() : accountTaskSchedules;
+        }
+
         public Snapshot copy() {
             Snapshot copy = new Snapshot();
             copy.accountSwitchEnabled = accountSwitchEnabled;
@@ -855,6 +1030,13 @@ public final class AccountSwitchConfig {
             copy.accountSwitchRoundSavedAt = accountSwitchRoundSavedAt;
             copy.accountSwitchRoundVisited = new ArrayList<>(accountSwitchRoundVisited);
             copy.accountSwitchScheduledSwitchAt = accountSwitchScheduledSwitchAt;
+            List<TaskSchedule> schedules = new ArrayList<>();
+            for (TaskSchedule schedule : accountTaskSchedules) {
+                if (schedule != null) {
+                    schedules.add(schedule.copy());
+                }
+            }
+            copy.accountTaskSchedules = schedules;
             return copy;
         }
     }

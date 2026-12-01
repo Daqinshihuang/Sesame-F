@@ -83,6 +83,11 @@
             android:resizeableActivity="true" />
 
         <activity
+            android:name=".ui.miuix.MiuixTaskScheduleActivity"
+            android:exported="false"
+            android:resizeableActivity="true" />
+
+        <activity
             android:name=".ui.miuix.MiuixExtensionsActivity"
             android:exported="false"
             android:resizeableActivity="true"

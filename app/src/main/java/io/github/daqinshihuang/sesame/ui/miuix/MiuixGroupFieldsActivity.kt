@@ -223,11 +223,19 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
     /**
      * 执行当前分组：本进程没有 libxposed 类（一碰就 NoClassDefFoundError），也不能压主线程，
      * 交给宿主进程跑；BASE 由注入侧解释为「执行全部任务」。
+     *
+     * 账号配置页（userId 非空）要的是「跑这个账号的模块」：宿主会先切到该账号、
+     * 跑完再切回执行前的账号。「默认」配置没有对应账号，仍走原来的 execute。
      */
     val onExecute = remember {
         {
-            HostBridge.send(activity, "execute", null, group.getCode(), false)
-            ToastUtil.show(activity, "已发送执行请求：${group.getName()}")
+            if (userId.isNullOrEmpty()) {
+                HostBridge.send(activity, "execute", null, group.getCode(), false)
+                ToastUtil.show(activity, "已发送执行请求：${group.getName()}")
+            } else {
+                HostBridge.send(activity, "switchExecute", userId, group.getCode(), false)
+                ToastUtil.show(activity, "已提交执行请求：${group.getName()}（将切换到该账号执行）")
+            }
             Unit
         }
     }

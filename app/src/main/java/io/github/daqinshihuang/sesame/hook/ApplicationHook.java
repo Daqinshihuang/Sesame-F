@@ -152,7 +152,7 @@ public class ApplicationHook extends XposedModule {
      */
     private static final java.util.Set<String> CONTROL_OPS = new java.util.HashSet<>(java.util.Arrays.asList(
             "restart", "reloadConfig", "execute", "status", "openProfile", "forestQuery", "walkPath",
-            "syncAccounts", "refreshNotice"));
+            "syncAccounts", "refreshNotice", "switchExecute"));
     /** 森林查询允许的 method，与扩展页按钮一一对应 */
     private static final java.util.Set<String> FOREST_QUERY_METHODS = new java.util.HashSet<>(java.util.Arrays.asList(
             "getWateredItems", "getWateringItems", "getTreeItems", "getNewTreeItems",
@@ -171,6 +171,11 @@ public class ApplicationHook extends XposedModule {
     private static final long CONTROL_MIN_INTERVAL_OPEN_PROFILE = 1_000L;
     /** 手动刷新账号列表：允许连续点，窗口只挡住狂刷 */
     private static final long CONTROL_MIN_INTERVAL_SYNC_ACCOUNTS = 3_000L;
+    /**
+     * 跨账号执行：切号 + 跑模块 + 切回来要十几秒，窗口只用来挡住连点。
+     * <p>真正的互斥在 {@link AccountSwitchController} 里（在途时直接拒绝新请求）。
+     */
+    private static final long CONTROL_MIN_INTERVAL_SWITCH_EXECUTE = 10_000L;
     /**
      * 刷新状态栏：窗口要比 restart 短。
      * <p>改定时执行时间点时用户可能连着改好几次，每次都要能刷到，
@@ -631,6 +636,16 @@ public class ApplicationHook extends XposedModule {
                                      * <p>这一轮不跑任务，但要排上下一跳，
                                      * 否则任务链会断。
                                      */
+                                    /*
+                                     * 跨账号执行进行中：当前账号的任务不该起跑。
+                                     * <p>这时支付宝可能正停在别的账号上，
+                                     * 按当前账号跑一遍等于跑在了错误的账号上。
+                                     */
+                                    if (AccountSwitchController.isCrossAccountBusy()) {
+                                        Log.record("跨账号执行中，暂不执行任务");
+                                        execDelayedHandler(checkInterval > 0 ? checkInterval : FALLBACK_INTERVAL);
+                                        return;
+                                    }
                                     if (AccountSwitchController.isRoundWaiting()) {
                                         Log.record("轮次等待中，暂不执行任务");
                                         execDelayedHandler(checkInterval > 0 ? checkInterval : FALLBACK_INTERVAL);
@@ -1727,6 +1742,8 @@ public class ApplicationHook extends XposedModule {
                 return CONTROL_MIN_INTERVAL_STATUS;
             case "execute":
                 return CONTROL_MIN_INTERVAL_EXECUTE;
+            case "switchExecute":
+                return CONTROL_MIN_INTERVAL_SWITCH_EXECUTE;
             case "openProfile":
                 return CONTROL_MIN_INTERVAL_OPEN_PROFILE;
             case "syncAccounts":
@@ -1785,6 +1802,16 @@ public class ApplicationHook extends XposedModule {
                 if (StringUtil.isEmpty(userId) || Objects.equals(UserIdMap.getCurrentUid(), userId)) {
                     hook.executeGroup(group);
                 }
+                return null;
+            case "switchExecute":
+                /*
+                 * 跨账号执行：切到 userId 指定的账号跑 group 指定的模块，跑完切回执行前的账号。
+                 * <p>group 传逗号分隔的模块 code 列表（多选模块），为空表示全部模块。
+                 */
+                if (StringUtil.isEmpty(userId)) {
+                    return "missing userId";
+                }
+                AccountSwitchController.requestCrossAccountExecute(userId, splitGroups(group));
                 return null;
             case "status":
                 hook.replyStatus();
@@ -1865,6 +1892,20 @@ public class ApplicationHook extends XposedModule {
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);
         }
+    }
+
+    /** 把逗号分隔的模块 code 列表拆成数组 */
+    private static List<String> splitGroups(String group) {
+        List<String> groups = new java.util.ArrayList<>();
+        if (StringUtil.isEmpty(group)) {
+            return groups;
+        }
+        for (String item : group.split(",")) {
+            if (item != null && !item.trim().isEmpty()) {
+                groups.add(item.trim());
+            }
+        }
+        return groups;
     }
 
     /** UI 侧改完共享配置后通知本进程重读：只重读 AppConfig，不重挂 Model hook */
