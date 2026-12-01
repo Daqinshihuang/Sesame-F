@@ -27,5 +27,7 @@ if [[ ! -f "$KEYSTORE" ]]; then
 fi
 
 cd "$ROOT_DIR"
-exec "$GRADLE_BIN" :app:assembleNormalRelease \
+# 两个 flavor 一次构建：标准版（现代 ART 打包）+ 兼容版（legacy JNI 打包），
+# 共用同一版本号与签名配置；产物名见 app/build.gradle 的 androidComponents。
+exec "$GRADLE_BIN" :app:assembleNormalRelease :app:assembleCompatibleRelease \
   -Pversion="$VERSION_NAME" -Dorg.gradle.workers.max=1 "$@"

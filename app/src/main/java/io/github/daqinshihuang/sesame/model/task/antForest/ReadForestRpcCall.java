@@ -1,5 +1,6 @@
 package io.github.daqinshihuang.sesame.model.task.antForest;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
@@ -161,7 +162,12 @@ public final class ReadForestRpcCall {
                 + " Region/CNAriver/" + alipayVer + " DTN/2.0";
     }
 
-    /** 当前网络类型(WIFI/5G/4G)，取不到按 WIFI */
+    /**
+     * 当前网络类型(WIFI/5G/4G)，取不到按 WIFI。
+     * <p>本方法在宿主（支付宝）进程内执行，ACCESS_NETWORK_STATE / READ_PHONE_STATE 由宿主清单声明，
+     * 模块清单声明了也不会在宿主进程生效；只用于拼 UA，取不到就退回 WIFI，故不额外申请权限。
+     */
+    @SuppressLint("MissingPermission")
     private static String networkType() {
         try {
             Context context = ApplicationHook.getContext();

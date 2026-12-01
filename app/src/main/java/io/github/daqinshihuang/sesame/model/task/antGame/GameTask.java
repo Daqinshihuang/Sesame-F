@@ -1,5 +1,6 @@
 package io.github.daqinshihuang.sesame.model.task.antGame;
 
+import io.github.daqinshihuang.sesame.hook.AlipayMiniMarkHelper;
 import io.github.daqinshihuang.sesame.hook.ApplicationHook;
 import io.github.daqinshihuang.sesame.hook.AuthCodeHelper;
 import io.github.daqinshihuang.sesame.util.Log;
@@ -101,11 +102,9 @@ public enum GameTask {
     private String login() {
         try {
             String authCode = AuthCodeHelper.getAuthCode(appId);
-            // 小程序标记（紧邻的 alipayMiniMark 请求头）在当前支付宝版本上必然为空：
-            // 承载它的宿主类 H5HttpUtils 已不存在（AlipayMiniMarkHelper 探测两个候选类名都找不到，
-            // 并会在日志里说明一次）。这里直接用空串，省掉逐游戏的反射调用；
-            // 将来某版支付宝恢复该能力时，把空串换回 AlipayMiniMarkHelper.getAlipayMiniMark(appId, version) 即可。
-            String mark = "";
+            // 小程序标记（紧邻的 alipayMiniMark 请求头）：新版本宿主类可能改名，
+            // AlipayMiniMarkHelper 会多候选探测并用 DEX 扫描兜底，取不到时返回空串。
+            String mark = AlipayMiniMarkHelper.getAlipayMiniMark(appId, version);
             String reqId = System.currentTimeMillis() + "_" + new Random().nextInt(350) + 1;
 
             JSONObject bodyJson = new JSONObject();
@@ -311,8 +310,8 @@ public enum GameTask {
 
     private boolean executeSingleReport(String gameType, int current, int total, String channelOverride) {
         try {
-            // 同 login()：当前宿主没有 H5HttpUtils，标记必然为空，直接用空串（header 值不变）
-            String mark = "";
+            // 同 login()：取不到小程序标记时返回空串，header 值不变
+            String mark = AlipayMiniMarkHelper.getAlipayMiniMark(appId, version);
             String reqId = System.currentTimeMillis() + "_" + (new Random().nextInt(90) + 10); // 10-99随机数
 
             // 构建请求体

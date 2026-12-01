@@ -105,16 +105,17 @@ jobs:
           VERSION: ${{ steps.version.outputs.value }}
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          OUT="app/build/outputs/apk/normal/release"
           APK_SIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
-          APKS=("$OUT"/Sesame-F-Normal-*-"$VERSION".apk)
-          if [[ ${#APKS[@]} -eq 0 ]]; then
-            echo "No APK matched $OUT/Sesame-F-Normal-*-$VERSION.apk" >&2
-            ls -la "$OUT" >&2 || true
-            exit 1
-          fi
+          APKS=(
+            "app/build/outputs/apk/normal/release/Sesame-F-Normal-v$VERSION-signed.apk"
+            "app/build/outputs/apk/compatible/release/Sesame-F-Compatible-v$VERSION-signed.apk"
+          )
           for apk in "${APKS[@]}"; do
+            if [[ ! -f "$apk" ]]; then
+              echo "Missing APK: $apk" >&2
+              ls -la "$(dirname "$apk")" >&2 || true
+              exit 1
+            fi
             echo "Verify: $apk"
             "$APK_SIGNER" verify "$apk"
             sha256sum "$apk" > "$apk.sha256"
@@ -127,8 +128,6 @@ jobs:
           VERSION: ${{ steps.version.outputs.value }}
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          OUT="app/build/outputs/apk/normal/release"
           TMP="$(mktemp -d)"
 
           PREVIOUS_TAG="$(git tag --sort=-creatordate | grep -vx "v$VERSION" | head -n 1 || true)"
@@ -164,15 +163,19 @@ jobs:
             echo "- $text" >> "$TMP/$cat_file.md"
           done < <(git log --first-parent --pretty=tformat:'%s' "${RANGE[@]}" 2>/dev/null || true)
 
-          # 安装包：文件名 + SHA-256
+          # 安装包：标准版 / 兼容版各一个全架构包，文件名 + SHA-256
           : > "$TMP/sec_apk.md"
-          for abi in arm64-v8a armeabi-v7a universal; do
-            apk="$OUT/Sesame-F-Normal-$abi-$VERSION.apk"
+          for item in "标准版（优先）:normal:Normal" "兼容版（兜底）:compatible:Compatible"; do
+            label="${item%%:*}"
+            rest="${item#*:}"
+            dir="${rest%%:*}"
+            type="${rest##*:}"
+            apk="app/build/outputs/apk/$dir/release/Sesame-F-$type-v$VERSION-signed.apk"
             if [[ -f "$apk" ]]; then
               sha="$(awk '{print $1}' "$apk.sha256")"
-              echo "- $abi：\`$(basename "$apk")\` — SHA-256 \`$sha\`" >> "$TMP/sec_apk.md"
+              echo "- $label：\`$(basename "$apk")\` — SHA-256 \`$sha\`" >> "$TMP/sec_apk.md"
             else
-              echo "- $abi：本次未产出" >> "$TMP/sec_apk.md"
+              echo "- $label：本次未产出" >> "$TMP/sec_apk.md"
             fi
           done
 
@@ -195,8 +198,11 @@ jobs:
             echo "### 安装包"
             cat "$TMP/sec_apk.md"
             echo
+            echo '> 优先安装 **Normal（标准版）**：面向新版 Android 与标准 LSPosed/LSPatch/NPatch，常规 ART 打包。'
+            echo '> 若在旧 Android、特殊 ROM 或免 root 框架下加载失败，再换 **Compatible（兼容版）**：仅改用 legacy JNI 打包，安装时解压原生库。'
+            echo '> 两个包版本号与签名一致，可直接覆盖安装；均要求 Android 8.0（API 26）及以上。'
             echo "> 对比范围：$PREV_LABEL → v$VERSION"
-            echo '> 均要求 Android 8.0（API 26）及以上；安装前请核对同目录 SHA-256 文件。'
+            echo '> 安装前请核对同目录 SHA-256 文件。'
           } > release-notes.md
 
           echo '--- release-notes.md 预览 ---'
@@ -209,13 +215,20 @@ jobs:
           VERSION: ${{ steps.version.outputs.value }}
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          OUT="app/build/outputs/apk/normal/release"
-          FILES=("$OUT"/Sesame-F-Normal-*-"$VERSION".apk "$OUT"/Sesame-F-Normal-*-"$VERSION".apk.sha256)
-          if [[ ${#FILES[@]} -eq 0 ]]; then
-            echo "No APK assets matched in $OUT" >&2
-            exit 1
-          fi
+          OUT_N="app/build/outputs/apk/normal/release"
+          OUT_C="app/build/outputs/apk/compatible/release"
+          FILES=(
+            "$OUT_N/Sesame-F-Normal-v${VERSION}-signed.apk"
+            "$OUT_N/Sesame-F-Normal-v${VERSION}-signed.apk.sha256"
+            "$OUT_C/Sesame-F-Compatible-v${VERSION}-signed.apk"
+            "$OUT_C/Sesame-F-Compatible-v${VERSION}-signed.apk.sha256"
+          )
+          for f in "${FILES[@]}"; do
+            if [[ ! -f "$f" ]]; then
+              echo "Missing asset: $f" >&2
+              exit 1
+            fi
+          done
           echo "Uploading ${#FILES[@]} asset(s):"
           printf '  %s\n' "${FILES[@]##*/}"
           if gh release view "$TAG" >/dev/null 2>&1; then

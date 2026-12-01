@@ -16,6 +16,7 @@ import android.os.Looper
 import io.github.daqinshihuang.sesame.ui.HostBridge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -214,11 +215,8 @@ class MiuixMainActivity : MiuixBaseActivity() {
         updateSubTitle(ViewAppInfo.getRunType())
         val intentFilter = IntentFilter()
         intentFilter.addAction("io.github.daqinshihuang.sesame.status")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(broadcastReceiver, intentFilter, Context.RECEIVER_EXPORTED)
-        } else {
-            registerReceiver(broadcastReceiver, intentFilter)
-        }
+        // 状态广播来自注入宿主的模块进程 ⇒ EXPORTED；低版本由兼容层忽略该参数
+        ContextCompat.registerReceiver(this, broadcastReceiver, intentFilter, ContextCompat.RECEIVER_EXPORTED)
         setAppContent {
             // 未同意协议只渲染门禁页：此阶段不碰宿主、不读统计，已同意的用户行为完全不变
             if (agreed) {

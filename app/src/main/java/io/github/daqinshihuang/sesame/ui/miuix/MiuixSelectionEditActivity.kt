@@ -3,6 +3,7 @@ package io.github.daqinshihuang.sesame.ui.miuix
 import android.content.Intent
 import io.github.daqinshihuang.sesame.ui.HostBridge
 import android.os.Bundle
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -90,6 +91,12 @@ class MiuixSelectionEditActivity : MiuixBaseActivity() {
         groupCode = intent.getStringExtra(EXTRA_GROUP_CODE)
         fieldCode = intent.getStringExtra(EXTRA_FIELD_CODE)
         modelCode = intent.getStringExtra(EXTRA_MODEL_CODE)
+        // 系统返回键也走「先保存再退出」；用 OnBackPressedDispatcher 取代已废弃的 onBackPressed 重写
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                saveAndFinish()
+            }
+        })
         setAppContent {
             val modelCodeVal = modelCode
             val fieldCodeVal = fieldCode
@@ -110,11 +117,6 @@ class MiuixSelectionEditActivity : MiuixBaseActivity() {
                 top.yukonga.miuix.kmp.basic.Text("缺少参数")
             }
         }
-    }
-
-    override fun onBackPressed() {
-        saveHandler?.invoke()
-        finish()
     }
 
     /** 顶部返回按钮与系统返回统一入口：先保存再退出。 */

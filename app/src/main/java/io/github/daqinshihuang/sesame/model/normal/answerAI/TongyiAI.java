@@ -19,6 +19,8 @@ import java.util.List;
 public class TongyiAI implements AnswerAIInterface {
 
     private final String TAG = TongyiAI.class.getSimpleName();
+    /** 复用连接池，避免每次提问都新建客户端与线程。 */
+    private static final OkHttpClient CLIENT = new OkHttpClient();
 
     private final String url = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions";
 
@@ -43,7 +45,7 @@ public class TongyiAI implements AnswerAIInterface {
         String result = "";
         Response response = null;
         try {
-            OkHttpClient client = new OkHttpClient().newBuilder().build();
+            OkHttpClient client = CLIENT;
             JSONObject contentObject = new JSONObject();
             contentObject.put("role", "user");
             contentObject.put("content", text);
@@ -74,6 +76,7 @@ public class TongyiAI implements AnswerAIInterface {
             result = JsonUtil.getValueByPath(jsonObject, "choices.[0].message.content");
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);
+        } finally {
             if (response != null) {
                 response.close();
             }

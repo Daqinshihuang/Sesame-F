@@ -5,11 +5,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 
 import java.security.SecureRandom;
+
+import androidx.core.content.ContextCompat;
 import java.util.Locale;
 
 /**
@@ -106,11 +107,8 @@ public final class HostBridge {
         };
         IntentFilter filter = new IntentFilter(ACTION_PAIR_RESULT);
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                app.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
-            } else {
-                app.registerReceiver(receiver, filter);
-            }
+            // 宿主在另一个进程，回包必须跨进程接收 ⇒ EXPORTED；低版本由兼容层忽略该参数
+            ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_EXPORTED);
         } catch (Throwable t) {
             android.util.Log.w(TAG, "register pair receiver failed", t);
             return;

@@ -32,6 +32,9 @@ final class PuzzleSampleArchive {
     private static final String TAG = "PuzzleSampleArchive";
     /** 最多保留的截图张数。 */
     private static final int MAX_ENTRIES = 20;
+    /** 成功完整图单独保留 20 张，目录仅作为 ZIP 条目前缀存在。 */
+    private static final int MAX_COMPLETE = 20;
+    private static final String COMPLETE_PREFIX = "puzzle-complete/";
     private static final Object LOCK = new Object();
 
     private PuzzleSampleArchive() {
@@ -75,7 +78,67 @@ final class PuzzleSampleArchive {
         }
     }
 
-    /** 删掉不是 matched 的条目（验证结束后调用），返回删除张数。 */
+    /** 把验证成功后补齐缺口的完整图保存为 ZIP 内的 puzzle-complete/ 条目。 */
+    static String saveComplete(byte[] data) {
+        if (data == null || data.length == 0) {
+            return null;
+        }
+        String name = COMPLETE_PREFIX + "complete-"
+                + new SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US).format(new Date()) + ".png";
+        return saveBytes(name, data);
+    }
+
+    /** 读取 ZIP 内的成功完整图，供下一次同图对比使用。 */
+    static byte[] read(String name) {
+        if (name == null || name.isEmpty()) {
+            return null;
+        }
+        synchronized (LOCK) {
+            File file = zipFile();
+            if (!file.isFile()) {
+                return null;
+            }
+            try (ZipFile zip = new ZipFile(file)) {
+                ZipEntry entry = zip.getEntry(name);
+                if (entry == null || entry.isDirectory()) {
+                    return null;
+                }
+                long size = entry.getSize();
+                if (size <= 0 || size > 16L * 1024 * 1024) {
+                    return null;
+                }
+                try (InputStream in = zip.getInputStream(entry)) {
+                    ByteArrayOutputStream buffer = new ByteArrayOutputStream((int) size);
+                    copyStream(in, buffer);
+                    return buffer.toByteArray();
+                }
+            } catch (Throwable t) {
+                Log.printStackTrace(TAG, t);
+                return null;
+            }
+        }
+    }
+
+    private static String saveBytes(String name, byte[] data) {
+        synchronized (LOCK) {
+            try {
+                append(name, data);
+                return name;
+            } catch (Throwable t) {
+                Log.printStackTrace(TAG, t);
+                // 包损坏时重建，至少保留这一张
+                try {
+                    deleteQuietly(zipFile());
+                    append(name, data);
+                    return name;
+                } catch (Throwable ignored) {
+                    return null;
+                }
+            }
+        }
+    }
+
+    /** 删掉临时截图，保留 matched 截图和 puzzle-complete/ 成功完整图。 */
     static int deleteNonMatched() {
         synchronized (LOCK) {
             File zip = zipFile();
@@ -89,7 +152,7 @@ final class PuzzleSampleArchive {
                 Enumeration<? extends ZipEntry> en = old.entries();
                 while (en.hasMoreElements()) {
                     ZipEntry entry = en.nextElement();
-                    if (!entry.getName().startsWith("matched")) {
+                    if (!entry.getName().startsWith("matched") && !isComplete(entry.getName())) {
                         deleted++;
                         continue;
                     }
@@ -111,17 +174,24 @@ final class PuzzleSampleArchive {
         }
     }
 
-    /** 追加一张并裁掉最旧的，保证不超过 {@link #MAX_ENTRIES} 张。 */
+    /** 追加一张，并按截图/成功完整图各自的限额裁掉该类最旧的条目。 */
     private static void append(String name, byte[] data) throws IOException {
         File zip = zipFile();
         File tmp = new File(zip.getAbsolutePath() + ".tmp");
+        boolean complete = isComplete(name);
         int total = 0;
         if (zip.isFile()) {
             try (ZipFile old = new ZipFile(zip)) {
-                total = old.size();
+                Enumeration<? extends ZipEntry> en = old.entries();
+                while (en.hasMoreElements()) {
+                    if (isComplete(en.nextElement().getName()) == complete) {
+                        total++;
+                    }
+                }
             }
         }
-        int drop = Math.max(0, total + 1 - MAX_ENTRIES);
+        int limit = complete ? MAX_COMPLETE : MAX_ENTRIES;
+        int drop = Math.max(0, total + 1 - limit);
         try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(tmp))) {
             if (zip.isFile()) {
                 try (ZipFile old = new ZipFile(zip)) {
@@ -129,7 +199,7 @@ final class PuzzleSampleArchive {
                     Enumeration<? extends ZipEntry> en = old.entries();
                     while (en.hasMoreElements()) {
                         ZipEntry entry = en.nextElement();
-                        if (index++ < drop) {
+                        if (isComplete(entry.getName()) == complete && index++ < drop) {
                             continue;
                         }
                         copyEntry(old, entry, zos);
@@ -189,6 +259,10 @@ final class PuzzleSampleArchive {
         } finally {
             tmp.delete();
         }
+    }
+
+    private static boolean isComplete(String name) {
+        return name.startsWith(COMPLETE_PREFIX);
     }
 
     private static File zipFile() {

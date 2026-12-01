@@ -20,7 +20,10 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.Process;
 
+import dalvik.system.BaseDexClassLoader;
+
 import io.github.daqinshihuang.sesame.util.compat.XC_MethodHook;
+import io.github.daqinshihuang.sesame.util.compat.XposedBridge;
 
 import io.github.daqinshihuang.sesame.util.XHelpers;
 import io.github.daqinshihuang.sesame.util.compat.XC_LoadPackage;
@@ -430,7 +433,8 @@ public class ApplicationHook extends XposedModule {
                         AlipayMiniMarkHelper.init(classLoader);
                         AuthCodeHelper.init(classLoader);
                         // 小程序抓包（游戏等小程序数据）：与日志页「抓包记录」共用开关
-                        MiniProgramHook.install(classLoader, processName);
+                        MiniProgramCaptureHook.install(classLoader, processName, ApplicationHook::miniDebugEnabled);
+                        installDeferredNetworkHook();
                         // 同步调用：异步写法会被当成不阻塞，实际这里会等初始化完成
                         // 启动时不再调 getAuthCode：返回值被丢弃，且在当前版本必然失败（facade 为 null）
                         installFeatureHooks();
@@ -1832,6 +1836,37 @@ public class ApplicationHook extends XposedModule {
         }
     }
 
+    /** 抓包开关：与日志页「抓包记录」共用 AppConfig.enableDebugLog。 */
+    static boolean miniDebugEnabled() {
+        try {
+            return AppConfig.INSTANCE.getEnableDebugLog();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * 监听后续加载的目标类：小程序/小游戏通道的类多在进程启动后才由宿主动态加载，
+     * 只在 attach 时遍历一次会漏掉；这里等类真正加载出来再交给抓包 Hook。
+     */
+    private static void installDeferredNetworkHook() {
+        try {
+            XC_MethodHook callback = new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    Object result = param.getResult();
+                    if (result instanceof Class) {
+                        MiniProgramCaptureHook.onClassLoaded((Class<?>) result);
+                    }
+                }
+            };
+            XposedBridge.hookAllMethods(ClassLoader.class, "loadClass", callback);
+            XposedBridge.hookAllMethods(BaseDexClassLoader.class, "loadClass", callback);
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+        }
+    }
+
     /** UI 侧改完共享配置后通知本进程重读：只重读 AppConfig，不重挂 Model hook */
     private static void reloadAppConfig() {
         try {
@@ -1839,7 +1874,7 @@ public class ApplicationHook extends XposedModule {
             // 「抓包记录」开关即时装卸钩子（原来只在 initHandler 判定，改了必须重启进程才生效）
             if (AppConfig.INSTANCE.getEnableDebugLog()) {
                 installRpcRecordHook();
-                MiniProgramHook.install(classLoader, processName);
+                MiniProgramCaptureHook.install(classLoader, processName, ApplicationHook::miniDebugEnabled);
                 // 调试模式一开就把令牌镜像到共享目录，PC 侧立刻可读，不必等进程重启或下次解析令牌
                 String mirrorToken = resolveHttpToken();
                 if (!mirrorToken.isEmpty()) {
@@ -1847,7 +1882,8 @@ public class ApplicationHook extends XposedModule {
                 }
             } else {
                 uninstallRpcRecordHook();
-                MiniProgramHook.uninstall();
+                // 抓包 hook 常装、只读且受开关约束，这里只需把 WebView 调试复位
+                MiniProgramCaptureHook.resetWebViewDebugging();
             }
             // 令牌副本跟随抓包开关：关掉调试就立刻删副本，不留到进程重启
             if (!Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog())) {

@@ -12,7 +12,6 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.os.Build;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.LayoutInflater;
@@ -30,6 +29,8 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+
+import androidx.core.content.ContextCompat;
 
 import io.github.daqinshihuang.sesame.data.ModelFields;
 import io.github.daqinshihuang.sesame.data.ModelGroup;
@@ -463,11 +464,9 @@ public class FriendManage extends ModelTask {
                     }
                 }
             };
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                ctx.registerReceiver(receiver, new IntentFilter(ACTION_RESULT), Context.RECEIVER_EXPORTED);
-            } else {
-                ctx.registerReceiver(receiver, new IntentFilter(ACTION_RESULT));
-            }
+            // 统一走 ContextCompat：Android 13+ 必须显式声明导出标记，低版本由兼容层忽略该参数
+            ContextCompat.registerReceiver(ctx, receiver, new IntentFilter(ACTION_RESULT),
+                    ContextCompat.RECEIVER_EXPORTED);
 
             Intent intent = new Intent(ACTION_DELETE);
             intent.putExtra("type", "delete");

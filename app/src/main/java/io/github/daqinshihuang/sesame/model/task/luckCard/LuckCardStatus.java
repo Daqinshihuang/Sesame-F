@@ -11,7 +11,6 @@ import io.github.daqinshihuang.sesame.data.ModelFields;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.daqinshihuang.sesame.model.task.rewardSupport.IsolatedRewardTask;
 import io.github.daqinshihuang.sesame.util.Log;
-import okhttp3.HttpUrl;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -36,13 +35,13 @@ public final class LuckCardStatus extends IsolatedRewardTask {
             Log.record(getName() + "：查询开关未开启");
             return;
         }
-        JSONObject jSONObjectOptJSONObject = run.query("com.alipay.pcreditcardweb.activity.LuckCard.consult", HttpUrl.PATH_SEGMENT_ENCODE_SET_URI).optJSONObject("result");
+        JSONObject jSONObjectOptJSONObject = run.query("com.alipay.pcreditcardweb.activity.LuckCard.consult", "[]").optJSONObject("result");
         JSONObject jSONObjectOptJSONObject2 = jSONObjectOptJSONObject == null ? null : jSONObjectOptJSONObject.optJSONObject("taskInfo");
         if ((jSONObjectOptJSONObject2 != null ? jSONObjectOptJSONObject2.optString("taskCenterId", "") : "").isEmpty()) {
             Log.record(getName() + "：当前没有任务中心");
             return;
         }
-        JSONArray jSONArrayOptJSONArray = run.query("com.alipay.pcreditcardweb.activity.LuckCard.queryTaskList", HttpUrl.PATH_SEGMENT_ENCODE_SET_URI).optJSONArray("result");
+        JSONArray jSONArrayOptJSONArray = run.query("com.alipay.pcreditcardweb.activity.LuckCard.queryTaskList", "[]").optJSONArray("result");
         if (jSONArrayOptJSONArray == null || jSONArrayOptJSONArray.length() > 100) {
             Log.record(getName() + "：任务列表格式不明确");
             return;

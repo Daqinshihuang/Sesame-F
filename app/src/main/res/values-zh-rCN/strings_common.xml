@@ -14,4 +14,7 @@
     <string name="watered">浇</string>
     <string name="wateredcount">被水次数</string>
     <string name="wateringcount">浇水次数</string>
+
+    <string name="ok">确定</string>
+    <string name="cancel">取消</string>
 </resources>

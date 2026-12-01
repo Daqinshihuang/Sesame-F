@@ -1,5 +1,6 @@
 package io.github.daqinshihuang.sesame.hook;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.Application;
 import android.app.Dialog;
@@ -397,6 +398,9 @@ public final class PuzzleCaptchaHook {
      * 弹窗场景的“模式A/B 直接写字段提交”在 {@link #handleDialogShownLegacy} 里，页面路径拿不到 CaptchaDialog
      * 对象，这里只负责视图层的滑动兜底。
      */
+    // 处理器内部会 sleep 等界面稳定并做滑动，放主线程会卡住宿主界面，故必须留在后台线程；
+    // 视图读取失败已在方法内 try/catch 兜住，不会抛到线程外。
+    @SuppressLint("ThreadConstraint")
     private static void armPuzzleForPage(final Activity activity) {
         final View decor = activity.getWindow() == null ? null : activity.getWindow().getDecorView();
         if (decor == null) {

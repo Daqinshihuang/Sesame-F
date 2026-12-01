@@ -228,6 +228,7 @@ public class XHelpers {
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
                 .intercept(chain -> {
                     XC_MethodHook.MethodHookParam param = new XC_MethodHook.MethodHookParam();
+                    param.method = member;
                     param.thisObject = chain.getThisObject();
                     param.args = chain.getArgs().toArray();
                     // 允许 hook 主动调用原方法拿真实结果（见 MethodHookParam.callOriginal）。

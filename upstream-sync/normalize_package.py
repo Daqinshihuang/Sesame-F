@@ -31,6 +31,24 @@ TEXT_SUFFIXES = {
 }
 # 隔离清单需要准确保留历史包名，不能把它改写成三个目标包名。
 TEXT_EXEMPT_FILES = {"docs/项目隔离改动清单.md"}
+# 上游仍在使用旧 Xposed API 时，归一到本仓库的兼容层，避免编译期缺包。
+XPOSED_REPLACEMENTS = {
+    "de.robv.android.xposed.XposedHelpers": f"{TARGET_PACKAGE}.util.XHelpers",
+    "de.robv.android.xposed.XC_MethodHook": f"{TARGET_PACKAGE}.util.compat.XC_MethodHook",
+    "de.robv.android.xposed.XC_MethodReplacement": f"{TARGET_PACKAGE}.util.compat.XC_MethodReplacement",
+    "de.robv.android.xposed.XposedBridge": f"{TARGET_PACKAGE}.util.compat.XposedBridge",
+    "de.robv.android.xposed.callbacks.XC_LoadPackage": f"{TARGET_PACKAGE}.util.compat.XC_LoadPackage",
+}
+
+
+def normalize_content(text: str, source_package: str) -> str:
+    """归一化内存中的上游源码，供逐文件三方合并使用。"""
+    for package in dict.fromkeys((source_package, *LEGACY_PACKAGES)):
+        text = text.replace(package, TARGET_PACKAGE)
+        text = text.replace(package.replace(".", "/"), TARGET_PACKAGE.replace(".", "/"))
+    for old, new in XPOSED_REPLACEMENTS.items():
+        text = text.replace(old, new)
+    return text.replace("Sesame-Fusion", "Sesame-F")
 
 
 def iter_files(root: Path):
@@ -92,10 +110,6 @@ def move_legacy_source_trees(root: Path, check: bool) -> tuple[list[str], list[s
 def normalize_text(root: Path, check: bool) -> tuple[list[str], list[str]]:
     changed: list[str] = []
     remaining: list[str] = []
-    replacements: list[tuple[str, str]] = []
-    for legacy in LEGACY_PACKAGES:
-        replacements.append((legacy, TARGET_PACKAGE))
-        replacements.append((legacy.replace(".", "/"), TARGET_PACKAGE.replace(".", "/")))
     for path in iter_files(root):
         relative = str(path.relative_to(root))
         if relative in TEXT_EXEMPT_FILES or not is_text_candidate(path):
@@ -104,13 +118,10 @@ def normalize_text(root: Path, check: bool) -> tuple[list[str], list[str]]:
             original = path.read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
             continue
-        updated = original
-        for old, new in replacements:
-            updated = updated.replace(old, new)
+        updated = normalize_content(original, TARGET_PACKAGE)
         updated = updated.replace(
             f"原包名：{TARGET_PACKAGE}", "原包名：见对应上游仓库（已隔离）"
         )
-        updated = updated.replace("Sesame-Fusion", "Sesame-F")
         if updated != original:
             changed.append(relative)
             if not check:

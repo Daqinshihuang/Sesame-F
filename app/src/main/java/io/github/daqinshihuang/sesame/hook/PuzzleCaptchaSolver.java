@@ -549,8 +549,12 @@ public final class PuzzleCaptchaSolver {
         float startY = location[1] + slider.centerY;
         float trackEndX = location[0] + slider.trackEndX;
         int sourceLeft = Math.round(slider.centerX - slider.buttonWidth / 2f);
-        PuzzleSliderMatcher.Result match = PuzzleSliderMatcher.estimate(
+        PuzzleSliderMatcher.Result algorithm = PuzzleSliderMatcher.estimate(
                 bitmap, startY, location[1], MATCH_BUDGET_MS, sourceLeft);
+        // 第三种：算法；再叠加第一条（历史成功位置）与第二条（同图完整图差异），差异优先。
+        PuzzleHistory.Choice choice = PuzzleHistory.choose(
+                bitmap, sourceLeft, startY, location[1], algorithm);
+        PuzzleSliderMatcher.Result match = choice.result;
         if (!match.success) {
             diag(root, "缺口位移识别失败（不拖动）：" + match.error);
             saveSample(bitmap, "match-failed");
@@ -560,9 +564,12 @@ public final class PuzzleCaptchaSolver {
         }
         // 先把拖动排到主线程，再做整屏截图存档：PNG 压缩一张 1080x2400 的图要 1~2 秒，
         // 放在拖动前会把验证页等没（实测 08:39 那次就是存档期间页面已被关掉）。
-        MAIN.post(() -> swipe(target, web, slider, match, startX, startY, trackEndX, "异步保存", release));
+        MAIN.post(() -> swipe(target, web, slider, match, startX, startY, trackEndX,
+                choice.pending, "异步保存", release));
         try {
             String sampleName = saveSample(bitmap, "matched-d" + match.displacement);
+            // 成功时要把“补齐缺口的完整图”落盘，PNG 压缩同样放到拖动之后的工作线程做。
+            PuzzleHistory.prepare(bitmap, choice.pending);
             Log.i(TAG, "拖动前截图已保存: " + sampleName + "（位移=" + match.displacement
                     + " 方法=" + match.method + " 匹配耗时=" + match.elapsedMs + "ms）");
         } finally {
@@ -572,7 +579,8 @@ public final class PuzzleCaptchaSolver {
 
     /** 主线程：窗口仍然有效才拖动，并只拖一次。 */
     private static void swipe(Target target, View web, Slider slider, PuzzleSliderMatcher.Result match,
-                              float startX, float startY, float trackEndX, String sampleName, Runnable release) {
+                              float startX, float startY, float trackEndX,
+                              PuzzleHistory.Pending pending, String sampleName, Runnable release) {
         View root = target.root;
         if (!handling || fallbackFired || !web.isShown() || !web.isAttachedToWindow()
                 || attemptsOf(web) >= maxAttempts()) {
@@ -627,6 +635,11 @@ public final class PuzzleCaptchaSolver {
                         handling = false;
                         ATTEMPTS.remove(web); // 验证成功：尝试次数归零
                         Log.record("拼图验证✅成功（拖动后验证窗口已关闭）");
+                        if (sent) {
+                            commitHistory(pending); // 只记录真正完整发出的位移，避免误记成功位置
+                        } else {
+                            Log.i(TAG, "触摸未完整发送（" + reason + "），本次不记录位移历史");
+                        }
                         cleanupNoSlider(); // 验证结束：只留包含验证码的截图
                     }, () -> {
                         if (downRejected) {
@@ -680,6 +693,18 @@ public final class PuzzleCaptchaSolver {
      */
     private static void saveAfterShot(Target target, View web, int displacement, int attempt) {
         saveShot(target, web, "matched-after-d" + displacement + "-a" + attempt);
+    }
+
+    /** 验证成功后在工作线程记录位移/保存完整图，避免主线程做文件与压缩。 */
+    private static void commitHistory(PuzzleHistory.Pending pending) {
+        if (pending == null) {
+            return;
+        }
+        try {
+            WORKER.execute(() -> PuzzleHistory.commit(pending));
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+        }
     }
 
     /** 截图并按名字存进 puzzle.zip（matched 前缀的会保留）。 */

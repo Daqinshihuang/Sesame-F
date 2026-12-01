@@ -4,9 +4,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.setContent
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -100,11 +100,8 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
         val filter = IntentFilter("io.github.daqinshihuang.sesame.accountsync")
         var registered = false
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
-            } else {
-                context.registerReceiver(receiver, filter)
-            }
+            // 结果由宿主进程回播 ⇒ EXPORTED；低版本由兼容层忽略该参数
+            ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
             registered = true
         } catch (t: Throwable) {
             Log.i("register account sync receiver failed: $t")

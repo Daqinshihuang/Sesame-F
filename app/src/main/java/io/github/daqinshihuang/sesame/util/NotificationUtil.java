@@ -1,5 +1,6 @@
 package io.github.daqinshihuang.sesame.util;
 
+import android.annotation.SuppressLint;
 import android.app.*;
 import android.content.Context;
 import android.content.Intent;
@@ -76,6 +77,8 @@ public class NotificationUtil {
         return runningCount.get();
     }
 
+    // 通知由宿主（支付宝）进程发出，POST_NOTIFICATIONS 属于宿主清单；模块清单里的声明在宿主进程不生效
+    @SuppressLint("NotificationPermission")
     public static void start(Context context) {
         try {
             NotificationUtil.context = context;
@@ -335,6 +338,7 @@ public class NotificationUtil {
         builder.setStyle(new Notification.BigTextStyle().bigText(bigText));
     }
 
+    @SuppressLint("NotificationPermission")
     private static void sendText() {
         try {
             applyText();

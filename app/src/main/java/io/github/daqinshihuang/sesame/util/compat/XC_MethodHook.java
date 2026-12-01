@@ -7,6 +7,8 @@ package io.github.daqinshihuang.sesame.util.compat;
 public abstract class XC_MethodHook {
 
     public static final class MethodHookParam {
+        /** 当前被 hook 的方法或构造器，供需要按返回类型区分重载的 hook 使用。 */
+        public java.lang.reflect.Member method;
         public Object thisObject;
         public Object[] args;
         public Object result = null;

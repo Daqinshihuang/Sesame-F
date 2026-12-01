@@ -22,6 +22,8 @@ import static io.github.daqinshihuang.sesame.util.JsonUtil.getValueByPath;
  */
 public class GeminiAI implements AnswerAIInterface {
     private final String TAG = GeminiAI.class.getSimpleName();
+    /** 复用连接池，避免每次提问都新建客户端与线程。 */
+    private static final OkHttpClient CLIENT = new OkHttpClient();
 
     private final String url = "https://api.genai.gd.edu.kg/google";
 
@@ -58,7 +60,7 @@ public class GeminiAI implements AnswerAIInterface {
                     "        }\n" +
                     "    ]\n" +
                     "}";
-            OkHttpClient client = new OkHttpClient().newBuilder().build();
+            OkHttpClient client = CLIENT;
             MediaType mediaType = MediaType.parse("application/json");
             RequestBody body = RequestBody.create(content, mediaType);
             String url2 = url + "/v1beta/models/gemini-1.5-flash:generateContent?key=" + token;
@@ -82,6 +84,7 @@ public class GeminiAI implements AnswerAIInterface {
             result = getValueByPath(jsonObject, "candidates.[0].content.parts.[0].text");
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);
+        } finally {
             if (response != null) {
                 response.close();
             }

@@ -85,6 +85,11 @@ android {
             dimension "default"
             ext.applicationType = "Normal"
         }
+        // 兼容版：与标准版同包名、同版本号、同签名，仅改 JNI 打包方式（见 androidComponents）
+        compatible {
+            dimension "default"
+            ext.applicationType = "Compatible"
+        }
     }
     signingConfigs {
         debug {
@@ -119,15 +124,6 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
-    // 按 ABI 拆分 APK：仅发布 arm 主流架构，保留 universal 全架构兜底包
-    splits {
-        abi {
-            enable true
-            reset()
-            include "armeabi-v7a", "arm64-v8a"
-            universalApk true
-        }
-    }
     packaging {
         resources {
             merges += "META-INF/xposed/**"
@@ -140,16 +136,20 @@ android {
 }
 
 androidComponents {
-    onVariants(selector().withBuildType('release')) { variant ->
-        variant.outputs.forEach { output ->
-            // 按 ABI 区分产物名：arm64-v8a / armeabi-v7a；无 ABI filter 的为 universal 兜底包
-            String abiTag = "-universal"
-            output.getFilters().forEach { f ->
-                if (f.getFilterType().name() == 'ABI') {
-                    abiTag = "-" + f.getIdentifier()
-                }
+    onVariants(selector().all()) { variant ->
+        boolean compatible = variant.productFlavors.any { flavors -> flavors.second == 'compatible' }
+        if (compatible) {
+            // 兼容版走 legacy JNI 打包：.so 压缩进 APK、安装时解压到 lib/。
+            // 标准版用现代方式（.so 不压缩、按页对齐直接 mmap），对旧 ROM 或经
+            // LSPatch/NPatch 等第三方重打包后对齐被破坏的包更易加载失败，故留此兜底。
+            variant.packaging.jniLibs.useLegacyPackaging.set(true)
+        }
+        if (variant.buildType == 'release') {
+            String type = compatible ? 'Compatible' : 'Normal'
+            variant.outputs.forEach { output ->
+                // 每个 flavor 只出一个全架构包；版本号取自 -Pversion，两个包保持一致
+                output.outputFileName.set("Sesame-F-${type}-v${project.appVersion}-signed.apk")
             }
-            output.outputFileName.set("Sesame-F-Normal${abiTag}-${project.appVersion}.apk")
         }
     }
 }
@@ -161,18 +161,18 @@ dependencies {
     compileOnly group: 'org.projectlombok', name: 'lombok', version: '1.18.48'
     annotationProcessor group: 'org.projectlombok', name: 'lombok', version: '1.18.48'
     implementation 'com.elvishew:xlog:1.11.1'
-    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'com.squareup.okhttp3:okhttp:5.5.1'
 
-    implementation group: 'com.fasterxml.jackson.core', name: 'jackson-core', version: '2.22.3'
-    implementation group: 'com.fasterxml.jackson.core', name: 'jackson-databind', version: '2.22.3'
+    implementation group: 'com.fasterxml.jackson.core', name: 'jackson-core', version: '2.23.0'
+    implementation group: 'com.fasterxml.jackson.core', name: 'jackson-databind', version: '2.23.0'
     // annotations 走独立版本线：只有 2.22，没有 2.22.3，勿与 core/databind 对齐
-    implementation group: 'com.fasterxml.jackson.core', name: 'jackson-annotations', version: '2.22'
+    implementation group: 'com.fasterxml.jackson.core', name: 'jackson-annotations', version: '2.23'
 
     // NanoHTTPD 核心依赖（最新稳定版）
     implementation 'org.nanohttpd:nanohttpd:2.3.1'
 
     // Kotlin + Compose（miuix UI 重构基础）
-    implementation "org.jetbrains.kotlin:kotlin-stdlib:2.4.20"
+    implementation "org.jetbrains.kotlin:kotlin-stdlib:${kotlinVersion}"
     implementation "androidx.activity:activity-compose:1.13.0"
     implementation "top.yukonga.miuix.kmp:miuix-ui:0.9.4"
     implementation "top.yukonga.miuix.kmp:miuix-preference:0.9.4"
