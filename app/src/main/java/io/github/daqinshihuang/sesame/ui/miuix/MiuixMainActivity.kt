@@ -103,7 +103,9 @@ import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
+import androidx.compose.ui.window.Dialog
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
 import kotlin.math.roundToInt
@@ -399,7 +401,7 @@ fun MainScreen(activity: MiuixMainActivity) {
     val floatingNav = LiquidGlass.floatingNavEnabled
     // 只有「悬浮底栏 + 液态玻璃 + 设备支持」三者同时成立时才需要录制内容做 backdrop blur，
     // 否则跳过离屏录制，避免每帧白做一次开销
-    val useGlassBackdrop = floatingNav && LiquidGlass.enabled && LiquidGlass.supported
+    val useGlassBackdrop = floatingNav && LiquidGlass.effectiveLevel == GlassLevel.ENHANCED
 
     Scaffold(
         bottomBar = {
@@ -1200,7 +1202,9 @@ fun SettingsTab(activity: MiuixMainActivity) {
     LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
     val monetEnabled = LiquidGlass.monetEnabled
     val floatingNavEnabled = LiquidGlass.floatingNavEnabled
-    val glassEnabled = LiquidGlass.enabled
+    val glassLevel = LiquidGlass.level
+    val effectiveGlassLevel = LiquidGlass.effectiveLevel
+    var showGlassLevelDialog by remember { mutableStateOf(false) }
     CardColumn {
         SwitchPreference(
             checked = monetEnabled,
@@ -1232,24 +1236,47 @@ fun SettingsTab(activity: MiuixMainActivity) {
                 )
             }
         )
-        SwitchPreference(
-            checked = glassEnabled,
-            onCheckedChange = { LiquidGlass.setEnabled(context, it) },
-            title = "液态玻璃底栏",
+        ArrowPreference(
+            title = "液态玻璃效果",
             summary = when {
-                !LiquidGlass.supported -> "当前设备不支持渲染效果，已自动降级为半透明底栏"
-                else -> "为悬浮底栏启用模糊、鲜明、透镜与高光效果"
+                glassLevel == GlassLevel.ENHANCED && effectiveGlassLevel != glassLevel ->
+                    "当前设备不支持背景模糊，已按「标准」渲染"
+                else -> "${glassLevel.label}：${glassLevel.summary}"
             },
-            startAction = {
-                Icon(
-                    imageVector = Icons.Filled.BlurOn,
-                    contentDescription = null,
-                    tint = MiuixTheme.colorScheme.primary
-                )
-            }
+            onClick = { showGlassLevelDialog = true }
         )
     }
     Spacer(Modifier.height(16.dp))
+
+    if (showGlassLevelDialog) {
+        Dialog(onDismissRequest = { showGlassLevelDialog = false }) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .background(MiuixTheme.colorScheme.surface, RoundedCornerShape(16.dp))
+                    .padding(vertical = 8.dp)
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "液态玻璃效果",
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        color = MiuixTheme.colorScheme.onBackground
+                    )
+                    GlassLevel.entries.forEach { lv ->
+                        RadioButtonPreference(
+                            title = lv.label,
+                            summary = lv.summary,
+                            selected = glassLevel == lv,
+                            onClick = {
+                                LiquidGlass.setLevel(context, lv)
+                                showGlassLevelDialog = false
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     SmallTitle(text = "关于")
     CardColumn {

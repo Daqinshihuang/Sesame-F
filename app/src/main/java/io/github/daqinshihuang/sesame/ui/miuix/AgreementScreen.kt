@@ -260,7 +260,7 @@ private fun TermsCard() {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(liquidGlassCardBrush(), RoundedCornerShape(16.dp))
+            .background(liquidGlassCardBrush(), GlassCardShape)
             .padding(horizontal = 16.dp, vertical = 6.dp)
     ) {
         TERMS.forEachIndexed { index, term ->

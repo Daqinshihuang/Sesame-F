@@ -66,18 +66,60 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * - 卡片：半透明渐变 + 渐变描边 + 顶部柔光，不再做 3D 倾斜；
  * - Android 12（API 31）以下或无法创建 RenderEffect 时，静默降级为普通半透明圆角背景。
  */
+/**
+ * 液态玻璃档位。纯 Compose 分级，不引入第三方玻璃库：
+ * - [STANDARD] 不依赖 RenderEffect，所有系统版本都能得到半透明 + 描边 + 柔光；
+ * - [ENHANCED] 才额外为底栏采样真实背景做模糊，设备不支持时自动按标准渲染。
+ */
+enum class GlassLevel(val code: Int, val label: String, val summary: String) {
+    OFF(0, "关闭", "卡片与底栏使用不透明纯色"),
+    STANDARD(1, "标准", "半透明渐变、描边与顶部柔光，所有系统版本可用"),
+    ENHANCED(2, "增强", "标准效果 + 底栏真实背景模糊（Android 12+）");
+
+    companion object {
+        fun fromCode(code: Int): GlassLevel = entries.firstOrNull { it.code == code } ?: ENHANCED
+    }
+}
+
+/** 某一档位的视觉参数；卡片与底栏共用同一套来源，避免不同页面观感漂移 */
+internal data class GlassSpec(
+    val surfaceTop: Float,
+    val surfaceBottom: Float,
+    val borderStrong: Float,
+    val borderWeak: Float,
+    val highlight: Float,
+    val blurRadius: Float?
+)
+
+/** 卡片圆角：全项目统一，改这一处即可全局对齐 */
+val GlassCardShape = RoundedCornerShape(16.dp)
+
 object LiquidGlass {
 
     private const val PREFS_NAME = "sesame_f_ui_state"
+    private const val KEY_LEVEL = "liquid_glass_level"
+    /** 旧版布尔开关，仅用于迁移，不再写入 */
     private const val KEY_ENABLED = "liquid_glass_enabled"
     private const val KEY_MONET = "monet_enabled"
     private const val KEY_FLOATING_NAV = "floating_nav_enabled"
 
     private var loaded = false
 
-    /** 液态玻璃开关；默认开启，读取本地偏好后覆盖 */
-    var enabled by mutableStateOf(true)
+    /** 液态玻璃档位；默认增强，读取本地偏好后覆盖 */
+    var level by mutableStateOf(GlassLevel.ENHANCED)
         private set
+
+    /** 实际生效档位：设备不支持 RenderEffect 时，增强档自动降为标准档 */
+    val effectiveLevel: GlassLevel
+        get() = when {
+            level == GlassLevel.OFF -> GlassLevel.OFF
+            level == GlassLevel.ENHANCED && !supported -> GlassLevel.STANDARD
+            else -> level
+        }
+
+    /** 是否有任何玻璃效果（非关闭档） */
+    val glassActive: Boolean
+        get() = effectiveLevel != GlassLevel.OFF
 
     /** Monet 动态取色；默认开启（Android 12 以下无效） */
     var monetEnabled by mutableStateOf(true)
@@ -99,16 +141,23 @@ object LiquidGlass {
     fun ensureLoaded(context: Context) {
         if (loaded) return
         val sp = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        enabled = sp.getBoolean(KEY_ENABLED, true)
+        level = if (sp.contains(KEY_LEVEL)) {
+            GlassLevel.fromCode(sp.getInt(KEY_LEVEL, GlassLevel.ENHANCED.code))
+        } else {
+            // 旧版只有开/关：开 → 增强档（低版本会自动降为标准），关 → 关闭档
+            val migrated = if (sp.getBoolean(KEY_ENABLED, true)) GlassLevel.ENHANCED else GlassLevel.OFF
+            sp.edit().putInt(KEY_LEVEL, migrated.code).apply()
+            migrated
+        }
         monetEnabled = sp.getBoolean(KEY_MONET, true)
         floatingNavEnabled = sp.getBoolean(KEY_FLOATING_NAV, true)
         loaded = true
     }
 
-    fun setEnabled(context: Context, value: Boolean) {
-        enabled = value
+    fun setLevel(context: Context, value: GlassLevel) {
+        level = value
         loaded = true
-        prefs(context).edit().putBoolean(KEY_ENABLED, value).apply()
+        prefs(context).edit().putInt(KEY_LEVEL, value.code).apply()
     }
 
     fun setMonetEnabled(context: Context, value: Boolean) {
@@ -125,6 +174,20 @@ object LiquidGlass {
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    /** 卡片参数：标准/增强只差模糊，颜色与描边保持一致 */
+    internal fun cardSpec(level: GlassLevel): GlassSpec = when (level) {
+        GlassLevel.OFF -> GlassSpec(0.96f, 0.96f, 0f, 0f, 0f, null)
+        GlassLevel.STANDARD -> GlassSpec(0.90f, 0.78f, 0.50f, 0.14f, 0.24f, null)
+        GlassLevel.ENHANCED -> GlassSpec(0.88f, 0.70f, 0.60f, 0.10f, 0.34f, 30f)
+    }
+
+    /** 底栏参数：比卡片更透一点，让身后内容透出来 */
+    internal fun navSpec(level: GlassLevel): GlassSpec = when (level) {
+        GlassLevel.OFF -> GlassSpec(0.96f, 0.96f, 0f, 0f, 0f, null)
+        GlassLevel.STANDARD -> GlassSpec(0.84f, 0.70f, 0.60f, 0.16f, 0.26f, null)
+        GlassLevel.ENHANCED -> GlassSpec(0.72f, 0.55f, 0.75f, 0.15f, 0.30f, 30f)
+    }
 
     /** 仅在支持时返回模糊效果；调用方需判空 */
     internal fun blurEffect(radius: Float): ComposeRenderEffect? =
@@ -155,9 +218,10 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
     val context = LocalContext.current
     LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
 
-    val glass = LiquidGlass.enabled && LiquidGlass.supported
+    val glass = LiquidGlass.effectiveLevel != GlassLevel.OFF
+    val spec = LiquidGlass.cardSpec(LiquidGlass.effectiveLevel)
     val scheme = MiuixTheme.colorScheme
-    val shape = remember { RoundedCornerShape(16.dp) }
+    val shape = remember { GlassCardShape }
 
     Box(
         modifier = modifier
@@ -167,8 +231,8 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
                 if (glass) {
                     Brush.verticalGradient(
                         listOf(
-                            scheme.surface.copy(alpha = 0.88f),
-                            scheme.surface.copy(alpha = 0.70f)
+                            scheme.surface.copy(alpha = spec.surfaceTop),
+                            scheme.surface.copy(alpha = spec.surfaceBottom)
                         )
                     )
                 } else {
@@ -180,12 +244,12 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
             .then(
                 if (glass) {
                     Modifier.drawBehind {
-                        // 顶部柔光：模拟玻璃受光面，替代原先的 3D 倾斜
+                        // 顶部柔光：模拟玻璃受光面
                         drawRect(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = 0.34f),
-                                    Color.White.copy(alpha = 0.04f),
+                                    Color.White.copy(alpha = spec.highlight),
+                                    Color.White.copy(alpha = spec.highlight * 0.12f),
                                     Color.Transparent
                                 ),
                                 startY = 0f,
@@ -202,8 +266,8 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
                 brush = Brush.linearGradient(
                     if (glass) {
                         listOf(
-                            Color.White.copy(alpha = 0.60f),
-                            Color.White.copy(alpha = 0.10f),
+                            Color.White.copy(alpha = spec.borderStrong),
+                            Color.White.copy(alpha = spec.borderWeak),
                             scheme.primary.copy(alpha = 0.10f)
                         )
                     } else {
@@ -246,8 +310,12 @@ fun FloatingGlassNavBar(
     LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
 
     val scheme = MiuixTheme.colorScheme
-    val glass = LiquidGlass.enabled && LiquidGlass.supported
-    val blur = remember(glass) { if (glass) LiquidGlass.blurEffect(30f) else null }
+    val level = LiquidGlass.effectiveLevel
+    val glass = level != GlassLevel.OFF
+    val spec = LiquidGlass.navSpec(level)
+    val blur = remember(level) {
+        if (level == GlassLevel.ENHANCED) spec.blurRadius?.let { LiquidGlass.blurEffect(it) } else null
+    }
     val shape = remember { RoundedCornerShape(percent = 50) }
 
     // 底栏相对父容器（被录制的那个 Box）的偏移，用于把内容快照对齐到底栏位置
@@ -266,8 +334,8 @@ fun FloatingGlassNavBar(
                 if (glass) {
                     Brush.verticalGradient(
                         listOf(
-                            scheme.surface.copy(alpha = 0.72f),
-                            scheme.surface.copy(alpha = 0.55f)
+                            scheme.surface.copy(alpha = spec.surfaceTop),
+                            scheme.surface.copy(alpha = spec.surfaceBottom)
                         )
                     )
                 } else {
@@ -281,8 +349,8 @@ fun FloatingGlassNavBar(
                 brush = Brush.verticalGradient(
                     if (glass) {
                         listOf(
-                            Color.White.copy(alpha = 0.75f),
-                            Color.White.copy(alpha = 0.15f)
+                            Color.White.copy(alpha = spec.borderStrong),
+                            Color.White.copy(alpha = spec.borderWeak)
                         )
                     } else {
                         listOf(
@@ -294,8 +362,8 @@ fun FloatingGlassNavBar(
                 shape = shape
             )
     ) {
-        // 1) 身后内容的模糊快照（真实 backdrop blur）
-        if (glass && blur != null && backdrop != null) {
+        // 1) 身后内容的模糊快照（仅增强档，真实 backdrop blur）
+        if (blur != null && backdrop != null) {
             Box(
                 Modifier
                     .matchParentSize()
@@ -316,7 +384,7 @@ fun FloatingGlassNavBar(
                         drawRect(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = 0.30f),
+                                    Color.White.copy(alpha = spec.highlight),
                                     Color.Transparent
                                 ),
                                 startY = 0f,
@@ -364,7 +432,7 @@ fun FloatingGlassNavBar(
                         .padding(vertical = 7.dp)
                         .clip(RoundedCornerShape(percent = 50))
                         .background(
-                            if (selected) scheme.primary.copy(alpha = if (glass) 0.16f else 0.12f)
+                            if (selected) scheme.primary.copy(alpha = if (level == GlassLevel.ENHANCED) 0.18f else 0.14f)
                             else Color.Transparent
                         )
                         .clickable { onSelect(index) },
@@ -400,14 +468,16 @@ fun FloatingGlassNavBar(
 fun liquidGlassCardBrush(): Brush {
     val context = LocalContext.current
     LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
-    val glass = LiquidGlass.enabled && LiquidGlass.supported
+    val level = LiquidGlass.effectiveLevel
+    val glass = level != GlassLevel.OFF
+    val spec = LiquidGlass.cardSpec(level)
     val scheme = MiuixTheme.colorScheme
-    return remember(glass, scheme) {
+    return remember(level, scheme) {
         if (glass) {
             Brush.verticalGradient(
                 listOf(
-                    scheme.surface.copy(alpha = 0.88f),
-                    scheme.surface.copy(alpha = 0.72f)
+                    scheme.surface.copy(alpha = spec.surfaceTop),
+                    scheme.surface.copy(alpha = spec.surfaceBottom)
                 )
             )
         } else {
