@@ -53,8 +53,13 @@ public class goldenbeansRpcCall {
     /** 订单查询的 source 与列表不同，取自官方页面调用 */
     private static final String MALL_ORDER_SOURCE = "antorchard";
     private static final String MALL_SUB_CHANNEL = "babafarm";
-    /** 商城接口版本，与主页 VERSION 不同，勿混用 */
-    public static final String MALL_VERSION = "20260901.01";
+    /**
+     * 商城接口版本，与主页 VERSION 不同，勿混用。
+     * <p>
+     * 日志实测（2026-12-02）：商品列表 itemList、兑换 exchangeBenefit、商品详情 itemDetail
+     * 均用 20261106.01；旧值 20260901.01 与官方页面实际请求不一致。
+     */
+    public static final String MALL_VERSION = "20261106.01";
     /** 金猫矿工页面来源 */
     public static final String MINER_PAGE_SOURCE =
             "ch_url-https://render.alipay.com/p/yuyan/180020010001291350/index.html";
