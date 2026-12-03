@@ -52,7 +52,7 @@ public class OldRpcBridge implements RpcBridge {
                 getResponseMethod = loader.loadClass("com.alipay.mobile.nebulaappproxy.api.rpc.H5Response").getMethod("getResponse");
                 Log.i(TAG, "get oldRpcCallMethod successfully");
             } catch (Exception e) {
-                Log.error(TAG, "get oldRpcCallMethod err:");
+                Log.i(TAG, "get oldRpcCallMethod err:");
                 throw e;
             }
         }
@@ -124,7 +124,6 @@ public class OldRpcBridge implements RpcBridge {
                                         RuntimeInfo.getInstance().put(RuntimeInfo.RuntimeInfoKey.ForestPauseTime, waitTime);
                                         NotificationUtil.updateStatusText("异常");
                                         Log.record("触发异常,等待至" + TimeUtil.getCommonDate(waitTime));
-                                        Log.error("触发异常,等待至" + TimeUtil.getCommonDate(waitTime));
                                     }
                                     if (retryInterval < 0) {
                                         try {

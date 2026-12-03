@@ -65,7 +65,7 @@ public class AncientTree extends ModelTask {
         try {
             Log.record("开始检测古树保护"); ancientTree(ancientTreeCityCodeList.getValue());
         } catch (Throwable t) {
-            Log.error(TAG, "start.run err:"); Log.printStackTrace(TAG, t);
+            Log.err(TAG, "start.run err:", t);
         }
     }
 
@@ -76,7 +76,7 @@ public class AncientTree extends ModelTask {
                     continue; ancientTreeProtect(cityCode); Thread.sleep(1000L);
             }
         } catch (Throwable th) {
-            Log.error(TAG, "ancientTree err:"); Log.printStackTrace(TAG, th);
+            Log.err(TAG, "ancientTree err:", th);
         }
     }
 
@@ -103,7 +103,7 @@ public class AncientTree extends ModelTask {
                 TimeUtil.sleep(1000L);
             } Status.ancientTreeToday(cityCode);
         } catch (Throwable th) {
-            Log.error(TAG, "ancientTreeProtect err:"); Log.printStackTrace(TAG, th);
+            Log.err(TAG, "ancientTreeProtect err:", th);
         }
     }
 
@@ -157,7 +157,7 @@ public class AncientTree extends ModelTask {
                 } TimeUtil.sleep(500L);
             }
         } catch (Throwable th) {
-            Log.error(TAG, "districtDetail err:"); Log.printStackTrace(TAG, th);
+            Log.err(TAG, "districtDetail err:", th);
         }
     }
 }

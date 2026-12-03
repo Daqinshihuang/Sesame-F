@@ -378,8 +378,7 @@ public class GameCenterMiniGameReporter {
                     return 0;
             }
         } catch (Throwable t) {
-            Log.error(TAG, "report " + spec.title + " err:");
-            Log.printStackTrace(TAG, t);
+            Log.err(TAG, "report " + spec.title + " err:", t);
             return 0;
         }
     }
@@ -448,7 +447,7 @@ public class GameCenterMiniGameReporter {
                 done++;
                 progress(spec, done, times);
             } else {
-                Log.error("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
+                Log.i("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
                 break;
             }
             TimeUtil.sleep(1200);
@@ -471,7 +470,7 @@ public class GameCenterMiniGameReporter {
                         System.currentTimeMillis() + "_" + (new Random().nextInt(90) + 10)), "POST");
         String token = valueByPath(loginResp, "data", "token");
         if (token.isEmpty()) {
-            Log.error("游戏中心🎮[" + spec.title + "]登录失败：" + trim(loginResp));
+            Log.i("游戏中心🎮[" + spec.title + "]登录失败：" + trim(loginResp));
             return 0;
         }
 
@@ -487,7 +486,7 @@ public class GameCenterMiniGameReporter {
                 done++;
                 progress(spec, done, times);
             } else {
-                Log.error("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
+                Log.i("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
                 break;
             }
             TimeUtil.sleep(1200);
@@ -512,7 +511,7 @@ public class GameCenterMiniGameReporter {
                     openId = valueByPath(resp, "data", "openId");
                 }
             } catch (Throwable t) {
-                Log.error("游戏中心🎮[" + spec.title + "]devourad 登录异常: " + t);
+                Log.i("游戏中心🎮[" + spec.title + "]devourad 登录异常: " + t);
             }
         }
         if (openId.isEmpty()) {
@@ -531,14 +530,14 @@ public class GameCenterMiniGameReporter {
                 resp = MiniGameVendorReporter.devouradSubmit(spec.appId, secret, channelOf(spec),
                         spec.action, openId, headers);
             } catch (Throwable t) {
-                Log.error("游戏中心🎮[" + spec.title + "]上报异常: " + t);
+                Log.i("游戏中心🎮[" + spec.title + "]上报异常: " + t);
                 break;
             }
             if (resp != null && resp.contains("\"code\":1")) {
                 done++;
                 progress(spec, done, times);
             } else {
-                Log.error("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
+                Log.i("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
                 break;
             }
             TimeUtil.sleep(1200);
@@ -593,7 +592,7 @@ public class GameCenterMiniGameReporter {
                 switched = true;
                 continue;
             }
-            Log.error("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
+            Log.i("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
             break;
         }
         return done;
@@ -669,7 +668,7 @@ public class GameCenterMiniGameReporter {
                 done++;
                 progress(spec, done, times);
             } else {
-                Log.error("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
+                Log.i("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
                 break;
             }
             TimeUtil.sleep(1200);
@@ -699,7 +698,7 @@ public class GameCenterMiniGameReporter {
                 TimeUtil.sleep(400);
             }
         } catch (Throwable t) {
-            Log.error("游戏中心🎮[" + spec.title + "]mmhygame 启动会话异常: " + t);
+            Log.i("游戏中心🎮[" + spec.title + "]mmhygame 启动会话异常: " + t);
         }
     }
 
@@ -768,7 +767,7 @@ public class GameCenterMiniGameReporter {
                 done++;
                 progress(spec, done, submits);
             } else {
-                Log.error("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
+                Log.i("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
                 break;
             }
             TimeUtil.sleep(1200);
@@ -839,7 +838,7 @@ public class GameCenterMiniGameReporter {
                 done++;
                 progress(spec, done, times);
             } else {
-                Log.error("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
+                Log.i("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
                 break;
             }
             TimeUtil.sleep(1200);
@@ -870,7 +869,7 @@ public class GameCenterMiniGameReporter {
                 TimeUtil.sleep(400);
             }
         } catch (Throwable t) {
-            Log.error("游戏中心🎮[" + spec.title + "]haligame 启动会话异常: " + t);
+            Log.i("游戏中心🎮[" + spec.title + "]haligame 启动会话异常: " + t);
         }
     }
 
@@ -913,7 +912,7 @@ public class GameCenterMiniGameReporter {
                 done++;
                 progress(spec, done, times);
             } else {
-                Log.error("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
+                Log.i("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
                 break;
             }
             TimeUtil.sleep(1200);
@@ -1006,7 +1005,7 @@ public class GameCenterMiniGameReporter {
                 done++;
                 progress(spec, done, times);
             } else {
-                Log.error("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
+                Log.i("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
                 break;
             }
             TimeUtil.sleep(1200);
@@ -1080,7 +1079,7 @@ public class GameCenterMiniGameReporter {
                 done++;
                 progress(spec, done, times);
             } else {
-                Log.error("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
+                Log.i("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
                 break;
             }
             TimeUtil.sleep(1200);
@@ -1190,7 +1189,7 @@ public class GameCenterMiniGameReporter {
                 done++;
                 progress(spec, done, times);
             } else {
-                Log.error("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
+                Log.i("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
                 break;
             }
             TimeUtil.sleep(1200);
@@ -1227,7 +1226,7 @@ public class GameCenterMiniGameReporter {
             }
             return code.trim();
         } catch (Throwable t) {
-            Log.error(TAG, "getAuthCode " + appId + " err: " + t);
+            Log.i(TAG, "getAuthCode " + appId + " err: " + t);
             return "";
         }
     }
@@ -1431,7 +1430,7 @@ public class GameCenterMiniGameReporter {
                 }
             }
             if (token.isEmpty()) {
-                Log.error("游戏中心🎮[" + spec.title + "]JY 登录失败：" + jyClip(resp));
+                Log.i("游戏中心🎮[" + spec.title + "]JY 登录失败：" + jyClip(resp));
                 return 0;
             }
         }
@@ -1448,7 +1447,7 @@ public class GameCenterMiniGameReporter {
             String resp = jyPost(JY_BASE + "/api/v1/platform/action_report", params, token);
             JSONObject jo = jyJson(resp);
             boolean ok = jo != null && jo.optInt("code", -1) == 0;
-            Log.error("游戏中心🎮[" + spec.title + "]JY 上报第" + (i + 1) + "/" + times + "次"
+            Log.i("游戏中心🎮[" + spec.title + "]JY 上报第" + (i + 1) + "/" + times + "次"
                     + (ok ? " 成功" : " 失败：" + jyClip(resp)));
             if (ok) {
                 done++;
@@ -1653,7 +1652,7 @@ public class GameCenterMiniGameReporter {
                 done++;
                 progress(spec, done, times);
             } else {
-                Log.error("游戏中心🎮[" + spec.title + "]上报失败：" + trim(r));
+                Log.i("游戏中心🎮[" + spec.title + "]上报失败：" + trim(r));
                 break;
             }
             TimeUtil.sleep(900);

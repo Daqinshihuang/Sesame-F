@@ -55,8 +55,7 @@ public class AntBookRead extends ModelTask {
             queryTask();
             queryTreasureBox();
         } catch (Throwable t) {
-            Log.error(TAG, "start.run err:");
-            Log.printStackTrace(TAG, t);
+            Log.err(TAG, "start.run err:", t);
         }
     }
 
@@ -113,8 +112,7 @@ public class AntBookRead extends ModelTask {
                 Log.i(s);
             }
         } catch (Throwable t) {
-            Log.error(TAG, "queryTaskCenterPage err:");
-            Log.printStackTrace(TAG, t);
+            Log.err(TAG, "queryTaskCenterPage err:", t);
         }
     }
 
@@ -174,8 +172,7 @@ public class AntBookRead extends ModelTask {
                 Log.i(s);
             }
         } catch (Throwable t) {
-            Log.error(TAG, "queryTask err:");
-            Log.printStackTrace(TAG, t);
+            Log.err(TAG, "queryTask err:", t);
         }
     }
 
@@ -188,8 +185,7 @@ public class AntBookRead extends ModelTask {
                 Log.other("阅读任务📖[" + name + "]#" + coinNum);
             }
         } catch (Throwable t) {
-            Log.error(TAG, "collectTaskPrize err:");
-            Log.printStackTrace(TAG, t);
+            Log.err(TAG, "collectTaskPrize err:", t);
         }
     }
 
@@ -201,8 +197,7 @@ public class AntBookRead extends ModelTask {
 
             }
         } catch (Throwable t) {
-            Log.error(TAG, "taskFinish err:");
-            Log.printStackTrace(TAG, t);
+            Log.err(TAG, "taskFinish err:", t);
         }
     }
 
@@ -224,8 +219,7 @@ public class AntBookRead extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.error(TAG, "queryTreasureBox err:");
-            Log.printStackTrace(TAG, t);
+            Log.err(TAG, "queryTreasureBox err:", t);
         }
     }
 }

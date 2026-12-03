@@ -31,8 +31,7 @@ public class MtopHook {
                 }
                 return svc;
             } catch (Throwable t) {
-                Log.error(TAG, "resolveInstance 失败: " + t);
-                Log.printStackTrace(TAG, t);
+                Log.err(TAG, "resolveInstance 失败: " + t, t);
                 return null;
             }
         }

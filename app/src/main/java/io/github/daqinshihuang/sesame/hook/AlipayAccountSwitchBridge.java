@@ -66,7 +66,7 @@ public final class AlipayAccountSwitchBridge {
                 }
             }
         } catch (Throwable t) {
-            Log.error(TAG, "读取当前账号失败: " + t);
+            Log.i(TAG, "读取当前账号失败: " + t);
         }
         return ApplicationHook.getUserId();
     }
@@ -138,7 +138,7 @@ public final class AlipayAccountSwitchBridge {
             result = login.invoke(loginService, loginId, null, "switchAccount", null, null, true, bundle);
         } catch (Throwable t) {
             Log.record("自动切号🔄️ 调用切号接口异常: " + t);
-            Log.error("自动切号🔄️ 调用切号接口异常: " + t);
+            Log.record("自动切号🔄️ 调用切号接口异常: " + t);
             throw t;
         }
         // 切号被拒时没有更多信息，把支付宝返回的状态打出来便于定位（尤其是从主账号切出失败时）

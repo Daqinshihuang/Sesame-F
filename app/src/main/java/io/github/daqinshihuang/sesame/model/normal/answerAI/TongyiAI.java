@@ -69,7 +69,7 @@ public class TongyiAI implements AnswerAIInterface {
             String json = response.body().string();
             if (!response.isSuccessful()) {
                 Log.other("Tongyi请求失败");
-                Log.error("Tongyi接口异常：" + json);
+                Log.i("Tongyi接口异常：" + json);
                 return result;
             }
             JSONObject jsonObject = new JSONObject(json);

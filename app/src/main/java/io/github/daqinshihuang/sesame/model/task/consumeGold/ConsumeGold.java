@@ -54,8 +54,7 @@ public class ConsumeGold extends ModelTask {
             taskV2Index("CG_BROWSER_AD_FEEDS");
             consumeGoldIndex();
         } catch (Throwable t) {
-            Log.error(TAG, "start.run err:");
-            Log.printStackTrace(TAG, t);
+            Log.err(TAG, "start.run err:", t);
         }
     }
 
@@ -91,8 +90,7 @@ public class ConsumeGold extends ModelTask {
                 Log.i(s);
             }
         } catch (Throwable t) {
-            Log.error(TAG, "taskV2Index err:");
-            Log.printStackTrace(TAG, t);
+            Log.err(TAG, "taskV2Index err:", t);
         }
     }
 
@@ -105,8 +103,7 @@ public class ConsumeGold extends ModelTask {
                 Log.other("赚消费金💰[" + name + "]#" + receiveAmount);
             }
         } catch (Throwable t) {
-            Log.error(TAG, "taskV2TriggerReceive err:");
-            Log.printStackTrace(TAG, t);
+            Log.err(TAG, "taskV2TriggerReceive err:", t);
         }
     }
 
@@ -118,8 +115,7 @@ public class ConsumeGold extends ModelTask {
 
             }
         } catch (Throwable t) {
-            Log.error(TAG, "taskV2TriggerSignUp err:");
-            Log.printStackTrace(TAG, t);
+            Log.err(TAG, "taskV2TriggerSignUp err:", t);
         }
     }
 
@@ -131,8 +127,7 @@ public class ConsumeGold extends ModelTask {
 
             }
         } catch (Throwable t) {
-            Log.error(TAG, "taskV2TriggerSend err:");
-            Log.printStackTrace(TAG, t);
+            Log.err(TAG, "taskV2TriggerSend err:", t);
         }
     }
 
@@ -170,8 +165,7 @@ public class ConsumeGold extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.error(TAG, "queryTreasureBox err:");
-            Log.printStackTrace(TAG, t);
+            Log.err(TAG, "queryTreasureBox err:", t);
         }
     }
 
@@ -190,8 +184,7 @@ public class ConsumeGold extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.error(TAG, "signinCalendar err:");
-            Log.printStackTrace(TAG, t);
+            Log.err(TAG, "signinCalendar err:", t);
         }
     }
 }

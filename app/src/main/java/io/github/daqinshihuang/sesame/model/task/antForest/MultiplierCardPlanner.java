@@ -389,7 +389,7 @@ final class MultiplierCardPlanner {
                 }
                 if (!isSuccess(result)) {
                     Log.record("倍卡规划🧮 使用[" + item.propName + "]失败(" + failureText(result) + ")，停止今日规划");
-                    Log.error("倍卡规划🧮 使用[" + item.propName + "]失败(" + failureText(result) + ")，停止今日规划");
+                    Log.record("倍卡规划🧮 使用[" + item.propName + "]失败(" + failureText(result) + ")，停止今日规划");
                     break;
                 }
 
@@ -415,7 +415,7 @@ final class MultiplierCardPlanner {
                     if (!isSuccess(result)) {
                         Log.record("倍卡规划🧮 确认使用[" + item.propName + "]失败("
                                 + failureText(result) + ")，停止今日规划");
-                        Log.error("倍卡规划🧮 确认使用[" + item.propName + "]失败("
+                        Log.record("倍卡规划🧮 确认使用[" + item.propName + "]失败("
                                 + failureText(result) + ")，停止今日规划");
                         break;
                     }
@@ -449,8 +449,7 @@ final class MultiplierCardPlanner {
                         + Status.getCountToday(countTag) + "/" + config.dailyLimit);
             }
         } catch (Throwable th) {
-            Log.error(TAG, "planAndUse err:");
-            Log.printStackTrace(TAG, th);
+            Log.err(TAG, "planAndUse err:", th);
         }
     }
 
@@ -469,8 +468,7 @@ final class MultiplierCardPlanner {
             return unwrap(new JSONObject(AntForestRpcCall.consumeProp(
                     "robExpandCard", item.propId, item.propType, secondConfirm)));
         } catch (Throwable th) {
-            Log.error(TAG, "consumeProp err:");
-            Log.printStackTrace(TAG, th);
+            Log.err(TAG, "consumeProp err:", th);
             return null;
         }
     }
@@ -578,8 +576,7 @@ final class MultiplierCardPlanner {
                 return new CurrentState(rate, remainMillis / 60000L);
             }
         } catch (Throwable th) {
-            Log.error(TAG, "queryCurrentState err:");
-            Log.printStackTrace(TAG, th);
+            Log.err(TAG, "queryCurrentState err:", th);
         }
         return new CurrentState(0, 0);
     }
@@ -626,8 +623,7 @@ final class MultiplierCardPlanner {
                 inventory.add(minutes, rate, holdsNum, new PropItem(propId, propType, propName, expireTime));
             }
         } catch (Throwable th) {
-            Log.error(TAG, "queryInventory err:");
-            Log.printStackTrace(TAG, th);
+            Log.err(TAG, "queryInventory err:", th);
         }
         inventory.sortProps();
         return inventory;
