@@ -293,15 +293,90 @@ def resolve_style_conflicts(merged: str) -> tuple[str, int]:
     return "".join(result), remaining
 
 
+# ---------------------------------------------------------------------------
+# 日志严重度恢复
+#
+# 上游常把 Sesame-F 用于预期路径的 Log.i / Log.record / Log.debug 等升级为
+# Log.error，造成运行日志噪音。合并后若能在本地（F）版本中找到"参数归一后
+# 完全一致、仅日志级别不同"的调用，就把结果中的 Log.error 还原为本地原级
+# 别。只改级别记号，不动参数与上游逻辑；基数不一致或级别有歧义时跳过，交
+# 由人工复核。
+# ---------------------------------------------------------------------------
+
+_LOG_CALL_RE = re.compile(r"Log\.(error|err|i|d|w|v|debug|record|info|warn)\s*\(")
+_LOW_LEVELS = {"i", "d", "w", "v", "debug", "record", "info", "warn", "err"}
+
+
+def _iter_log_calls(text: str):
+    for match in _LOG_CALL_RE.finditer(text):
+        try:
+            args, _end = _extract_args(text, match.end() - 1)
+        except ValueError:
+            continue
+        yield match.group(1), args, match.start(1), match.end(1)
+
+
+def _norm_args(args: str) -> str:
+    return re.sub(r"\s+", " ", args).strip()
+
+
+def restore_severity(local: str, content: str) -> tuple[str, int]:
+    """把 content 中被上游升级为 Log.error 的调用还原为 local 的原级别。
+
+    返回 (新文本, 恢复处数)。仅当 local 中存在"参数归一后完全相同、级别唯
+    一且非 error"的调用，且 content 中 Log.error 数量与 local 该低级别调用
+    数量一致时才恢复，避免误伤上游新增的错误日志。
+    """
+    from collections import Counter
+
+    local_levels: dict[str, set] = {}
+    local_counts: dict[str, Counter] = {}
+    for level, args, _s, _e in _iter_log_calls(local):
+        key = _norm_args(args)
+        local_levels.setdefault(key, set()).add(level)
+        local_counts.setdefault(key, Counter())[level] += 1
+
+    content_calls = list(_iter_log_calls(content))
+    content_err_counts: Counter = Counter()
+    for level, args, _s, _e in content_calls:
+        if level == "error":
+            content_err_counts[_norm_args(args)] += 1
+
+    restorable: dict[str, str] = {}
+    for key, levels in local_levels.items():
+        low = levels & _LOW_LEVELS
+        if not low or "error" in levels or len(low) != 1:
+            continue
+        low_lvl = next(iter(low))
+        if content_err_counts.get(key, 0) == local_counts[key][low_lvl]:
+            restorable[key] = low_lvl
+
+    if not restorable:
+        return content, 0
+
+    chars = list(content)
+    restored = 0
+    for level, args, lev_start, lev_end in reversed(content_calls):
+        if level != "error":
+            continue
+        target = restorable.get(_norm_args(args))
+        if target is None:
+            continue
+        chars[lev_start:lev_end] = list(target)
+        restored += 1
+    return "".join(chars), restored
+
+
 def plan(remote: str, base_commit: str, head: str, policy: str, overlay: dict[str, str | None],
-         style_resolve: bool):
+         style_resolve: bool, severity_restore: bool):
     if base_commit == head:
-        return [], [], 0, 0
+        return [], [], 0, 0, 0
     base = load_snapshot(base_commit)
     upstream = load_snapshot(head)
     conflicts: list[dict] = []
     reviewed = 0
     style_resolved = 0
+    severity_restored = 0
 
     def resolved(relative: str) -> None:
         nonlocal reviewed
@@ -311,6 +386,14 @@ def plan(remote: str, base_commit: str, head: str, policy: str, overlay: dict[st
         conflicts.append({"remote": remote, "path": relative,
                           "reason": "按显式策略处理", "resolution": policy})
 
+    def emit(relative: str, local_ref, content) -> None:
+        """写入 overlay；若启用且存在本地参照，先恢复日志严重度。"""
+        nonlocal severity_restored
+        if severity_restore and local_ref is not None and content is not None:
+            content, n = restore_severity(local_ref, content)
+            severity_restored += n
+        put(overlay, relative, content)
+
     for relative in sorted(set(base) | set(upstream)):
         before, after = base.get(relative), upstream.get(relative)
         if before == after or "ui" in Path(relative).parts:
@@ -318,9 +401,9 @@ def plan(remote: str, base_commit: str, head: str, policy: str, overlay: dict[st
         local = local_text(relative, overlay)
         if after is None:
             if local is None or relative.startswith("entity/") or local == before:
-                put(overlay, relative, None)
+                emit(relative, local, None)
             elif policy == "theirs":
-                put(overlay, relative, None)
+                emit(relative, local, None)
                 resolved(relative)
             elif policy == "ours":
                 resolved(relative)
@@ -331,7 +414,7 @@ def plan(remote: str, base_commit: str, head: str, policy: str, overlay: dict[st
             continue
         if local is None:
             if before is None or relative.startswith("entity/") or policy == "theirs":
-                put(overlay, relative, after)
+                emit(relative, local, after)
                 if before is not None:
                     resolved(relative)
             elif policy == "ours":
@@ -341,7 +424,7 @@ def plan(remote: str, base_commit: str, head: str, policy: str, overlay: dict[st
             continue
         if before is None:
             if policy == "theirs":
-                put(overlay, relative, after)
+                emit(relative, local, after)
                 resolved(relative)
             elif policy == "ours":
                 resolved(relative)
@@ -349,7 +432,7 @@ def plan(remote: str, base_commit: str, head: str, policy: str, overlay: dict[st
                 conflicts.append({"remote": remote, "path": relative, "reason": "新增文件与本地同名"})
             continue
         if local == before or relative.startswith("entity/"):
-            put(overlay, relative, after)
+            emit(relative, local, after)
             continue
         merged, count = merge3(local, before, after, relative)
         if count > 0 and style_resolve:
@@ -357,9 +440,9 @@ def plan(remote: str, base_commit: str, head: str, policy: str, overlay: dict[st
             style_resolved += count - auto_resolved
             count = auto_resolved
         if count == 0:
-            put(overlay, relative, merged)
+            emit(relative, local, merged)
         elif policy == "theirs":
-            put(overlay, relative, after)
+            emit(relative, local, after)
             resolved(relative)
         elif policy == "ours":
             resolved(relative)
@@ -368,18 +451,19 @@ def plan(remote: str, base_commit: str, head: str, policy: str, overlay: dict[st
                               "reason": f"三方合并有 {count} 处冲突", "candidate": merged})
     non_java = [p for p in git_text(["diff", "--name-only", base_commit, head]).splitlines()
                 if not p.endswith(".java") or "/ui/" in p]
-    return conflicts, non_java, reviewed, style_resolved
+    return conflicts, non_java, reviewed, style_resolved, severity_restored
 
 
 def write_report(stamp, heads, bases, conflicts, skipped, overlay, reviewed, style_resolved,
-                 message) -> Path:
+                 severity_restored, message) -> Path:
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     report = REPORT_DIR / f"{stamp}-sync.md"
     lines = ["# 上游同步报告", "",
              f"- 时间：{datetime.now().astimezone().isoformat(timespec='seconds')}",
              f"- 结果：{message}", f"- 待写源码：{len(overlay)} 个文件",
              f"- 显式策略处理：{reviewed} 个",
-             f"- 日志风格自动消解：{style_resolved} 处", "", "## 上游提交", ""]
+             f"- 日志风格自动消解：{style_resolved} 处",
+             f"- 日志严重度恢复：{severity_restored} 处", "", "## 上游提交", ""]
     for remote, head in heads.items():
         lines.append(f"- `{remote}`：`{bases.get(remote, '-')}` → `{head}`")
     lines.extend(["", "## 待写源码", ""])
@@ -434,6 +518,8 @@ def main() -> int:
     parser.add_argument("--conflict", choices=["abort", "ours", "theirs"], default="abort")
     parser.add_argument("--no-style-resolve", dest="style_resolve", action="store_false",
                         default=True, help="关闭日志风格等价冲突的自动消解（保留本地 Log.err 写法）")
+    parser.add_argument("--no-severity-restore", dest="severity_restore", action="store_false",
+                        default=True, help="关闭日志严重度恢复（不把上游 Log.error 还原为本地原级别）")
     parser.add_argument("--write-conflicts", action="store_true",
                         help="把仍有冲突的合并候选（带冲突标记）写入源码树，供人工解决；不构建、不推进基线")
     args = parser.parse_args()
@@ -449,6 +535,7 @@ def main() -> int:
     overlay: dict[str, str | None] = {}
     reviewed = 0
     style_resolved = 0
+    severity_restored = 0
     initialized: list[str] = []
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     try:
@@ -466,19 +553,21 @@ def main() -> int:
                 initialized.append(remote)
                 continue
             bases[remote] = recorded
-            new_conflicts, non_java, count, auto = plan(
-                remote, recorded, heads[remote], args.conflict, overlay, args.style_resolve)
+            new_conflicts, non_java, count, auto, sev = plan(
+                remote, recorded, heads[remote], args.conflict, overlay,
+                args.style_resolve, args.severity_restore)
             conflicts.extend(new_conflicts)
             skipped[remote] = non_java
             reviewed += count
             style_resolved += auto
+            severity_restored += sev
     except (RuntimeError, UnicodeError, json.JSONDecodeError) as error:
         print(f"同步失败：{error}", file=sys.stderr)
         return 3
 
     if conflicts and args.conflict == "abort" and not args.write_conflicts:
         report = write_report(stamp, heads, bases, conflicts, skipped, overlay, reviewed,
-                              style_resolved, "发现冲突，未修改工作区")
+                              style_resolved, severity_restored, "发现冲突，未修改工作区")
         print(f"发现 {len(conflicts)} 个文件仍有冲突（已自动消解 {style_resolved} 处等价冲突），"
               f"未修改工作区。报告：{report}", file=sys.stderr)
         return 4
@@ -519,7 +608,7 @@ def main() -> int:
     else:
         message = "同步完成"
     report = write_report(stamp, heads, bases, conflicts, skipped, overlay, reviewed,
-                          style_resolved, message)
+                          style_resolved, severity_restored, message)
     print(f"{message}\n报告：{report}")
     return 0 if (ok or has_markers) else 5
 
