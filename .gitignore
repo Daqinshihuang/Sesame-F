@@ -77,3 +77,5 @@ plugin/
 
 # Local upstream-sync reports and merge logs
 upstream-sync/reports/
+__pycache__/
+*.pyc
