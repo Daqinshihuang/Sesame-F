@@ -477,10 +477,11 @@ def main() -> int:
         print(f"发现 {len(conflicts)} 个文件仍有冲突（已自动消解 {style_resolved} 处等价冲突），"
               f"未修改工作区。报告：{report}", file=sys.stderr)
         return 4
-    # 候选合并结果：干净文件来自 overlay；仍有冲突的文件用带标记的候选覆盖（更新的一方优先）
+    # 候选合并结果：干净文件来自 overlay；仍有冲突的文件用带标记的候选覆盖。
+    # candidate 已基于 overlay（前面远程的合并结果）做本地，因此比 overlay 更新，必须覆盖。
     to_write: dict[str, str | None] = dict(overlay)
     for item in conflicts:
-        if "candidate" in item and item["path"] not in overlay:
+        if "candidate" in item:
             to_write[item["path"]] = item["candidate"]
     has_markers = bool(conflicts) and args.conflict == "abort"
     if not args.dry_run:
