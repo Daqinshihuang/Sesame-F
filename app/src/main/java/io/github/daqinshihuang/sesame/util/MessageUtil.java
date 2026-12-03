@@ -123,6 +123,10 @@ public class MessageUtil {
         if (jo == null) {
             return false;
         }
+        // 好友未开通新村：friend.home 的常态返回，不是故障
+        if ("UNREGISTER".equals(jo.optString("userStatus", "").trim())) {
+            return true;
+        }
         String[] codeFields = {"resultCode", "errorCode", "code"};
         for (String field : codeFields) {
             String code = jo.optString(field, "").trim();
@@ -149,6 +153,11 @@ public class MessageUtil {
 
     /** @return true 表示本次应打印风控日志 */
     public static boolean shouldLogRisk(String key) {
+        return shouldLogOncePerDay(key);
+    }
+
+    /** @return true 表示本次应打印（同一 key 每天只打印一次） */
+    public static boolean shouldLogOncePerDay(String key) {
         return RISK_LOGGED_KEYS.add(Log.getFormatDate() + '#' + key);
     }
 
@@ -224,7 +233,9 @@ public class MessageUtil {
             }
             // 可预期的业务结果：不是故障，只留一行过程记录，不进异常日志
             if (isExpectedBusinessResult(jo)) {
-                Log.i(tag, memo);
+                if (shouldLogOncePerDay("expected::" + tag + "::" + memo)) {
+                    Log.i(tag, memo);
+                }
                 return;
             }
             if (isUnsupportedRpc(jo)) {

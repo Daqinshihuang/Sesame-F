@@ -467,12 +467,17 @@ public class TaskAttemptPolicy {
             return Outcome.UNABLE;
         }
         if (Status.hasFlagToday(flag)) {
-            Log.i(TAG, "今日已试[" + title + "]#跳过");
+            // 已试过属正常跳过：明细只在抓包日志里保留，避免每轮给每个任务刷一行
+            Log.debug(TAG + ", 今日已试[" + title + "]#跳过");
             return Outcome.TRIED_TODAY;
         }
         // 临时故障重试次数已用尽：当日不再尝试（次日标记清空后自动恢复）
         if (Status.getIntFlagToday("attemptRetry::" + sanitize(key)) >= RETRY_MAX_PER_DAY) {
-            Log.i(TAG, "临时故障重试已用尽[" + title + "]#今日不再尝试");
+            String exhaustedFlag = "attemptRetryExhausted::" + sanitize(key);
+            if (!Status.hasFlagToday(exhaustedFlag)) {
+                Status.flagToday(exhaustedFlag);
+                Log.i(TAG, "临时故障重试已用尽[" + title + "]#今日不再尝试");
+            }
             return Outcome.TRIED_TODAY;
         }
         // 当日额度已用尽（如 rightsTimes 已达上限）：只打当日标记、不进黑名单——

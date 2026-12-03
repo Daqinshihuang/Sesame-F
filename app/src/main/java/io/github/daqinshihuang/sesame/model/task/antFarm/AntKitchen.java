@@ -19,6 +19,7 @@ import io.github.daqinshihuang.sesame.model.base.TaskAlternative;
 import io.github.daqinshihuang.sesame.model.task.antGame.TaskAlternative.GameTask;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.MessageUtil;
+import io.github.daqinshihuang.sesame.util.Status;
 import io.github.daqinshihuang.sesame.util.StringUtil;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
 import io.github.daqinshihuang.sesame.util.idMap.AntKitchenTaskListMap;
@@ -37,6 +38,9 @@ public class AntKitchen {
 
     private static final String TAG = "KITCHEN";
 
+    /** 上一次打印的任务列表摘要：内容没变化就不再重复 */
+    private static String lastTaskSummary;
+
     /** 厨房任务场景码：任务列表与领奖都用它，不能拿庄园的 ANTFARM 顶替 */
     private static final String TASK_SCENE = "ANTFARM_AI_KITCHEN_TASK";
 
@@ -51,6 +55,16 @@ public class AntKitchen {
     private static final int MAX_COOK_TIMES = 100;
 
     private AntKitchen() {
+    }
+
+    /** 同一原因每天只提示一次：做菜停止原因每轮都会出现，逐轮打印没有新信息 */
+    private static void logOncePerDay(String key, String message) {
+        String flag = "antKitchen::once::" + key;
+        if (Status.hasFlagToday(flag)) {
+            return;
+        }
+        Status.flagToday(flag);
+        Log.i(TAG, message);
     }
 
     /**
@@ -256,7 +270,8 @@ public class AntKitchen {
                     changed = true;
                 }
                 if (blackList != null && blackList.contains(title)) {
-                    Log.record("小鸡大厨任务[" + title + "]在黑名单中，跳过");
+                    logOncePerDay("blacklist::" + title,
+                            "小鸡大厨任务[" + title + "]在黑名单中，跳过");
                     continue;
                 }
                 int awardCount = task.optInt("canReceiveAwardCount", 0);
@@ -266,9 +281,14 @@ public class AntKitchen {
                 receiveTaskAward(taskId, awardCount, title, autoBlackList);
                 TimeUtil.sleep(600);
             }
-            Log.i(TAG, "小鸡大厨任务列表 " + taskList.length() + " 个：可领 " + finishedCount
+            String summary = "小鸡大厨任务列表 " + taskList.length() + " 个：可领 " + finishedCount
                     + "、已领 " + receivedCount + "、未完成 " + todoTitles.size()
-                    + (todoTitles.isEmpty() ? "" : "[" + String.join("、", todoTitles) + "]"));
+                    + (todoTitles.isEmpty() ? "" : "[" + String.join("、", todoTitles) + "]");
+            // 列表数量/待办没变化就不再重复打印，减少每轮一条的固定噪音
+            if (!summary.equals(lastTaskSummary)) {
+                lastTaskSummary = summary;
+                Log.i(TAG, summary);
+            }
             if (changed) {
                 AntKitchenTaskListMap.save();
             }
@@ -369,12 +389,12 @@ public class AntKitchen {
      */
     private static void cookLoop(JSONObject state) {
         if (!state.optBoolean("canCook", true)) {
-            Log.i(TAG, "小鸡大厨当前不可做美食（canCook=false）");
+            logOncePerDay("cannotCook", "小鸡大厨当前不可做美食（canCook=false）");
             return;
         }
         String seasonId = state.optString("seasonId", "");
         if (StringUtil.isEmpty(seasonId)) {
-            Log.i(TAG, "小鸡大厨未取到赛季 id，跳过做菜");
+            logOncePerDay("noSeason", "小鸡大厨未取到赛季 id，跳过做菜");
             return;
         }
         int feedStock = state.optInt("feedStock", 0);
@@ -385,12 +405,13 @@ public class AntKitchen {
         int notDecreased = 0;
         while (cooked < MAX_COOK_TIMES) {
             if (feedCost > 0 && feedStock < feedCost) {
-                Log.i(TAG, "小鸡大厨饲料不足[" + feedStock + "g<" + feedCost + "g]，停止做菜");
+                logOncePerDay("feedShort::" + feedCost,
+                        "小鸡大厨饲料不足[" + feedStock + "g<" + feedCost + "g]，停止做菜");
                 break;
             }
             List<String> ids = pickIngredients(stock, tried);
             if (ids == null) {
-                Log.i(TAG, "小鸡大厨可做食材不足 3 种，停止做菜");
+                logOncePerDay("ingredientShort", "小鸡大厨可做食材不足 3 种，停止做菜");
                 break;
             }
             int before = totalCount(stock);
@@ -407,13 +428,13 @@ public class AntKitchen {
                 stock = parseStock(left);
             }
             if (!result.optBoolean("canCook", true)) {
-                Log.i(TAG, "小鸡大厨服务端返回 canCook=false，停止做菜");
+                logOncePerDay("serverCannotCook", "小鸡大厨服务端返回 canCook=false，停止做菜");
                 break;
             }
             // 服务端没扣食材时库存不降，继续做只会空转（也说明食材组合已被拒）
             notDecreased = totalCount(stock) >= before ? notDecreased + 1 : 0;
             if (notDecreased >= 2) {
-                Log.i(TAG, "小鸡大厨食材库存未减少，停止做菜");
+                logOncePerDay("stockNotDecreased", "小鸡大厨食材库存未减少，停止做菜");
                 break;
             }
             TimeUtil.sleep(1200);
@@ -421,7 +442,7 @@ public class AntKitchen {
         if (cooked > 0) {
             Log.farm("小鸡大厨🍳本轮共做[" + cooked + "]道美食");
         } else {
-            Log.i(TAG, "小鸡大厨本轮没有做出美食");
+            logOncePerDay("noDish", "小鸡大厨本轮没有做出美食");
         }
     }
 

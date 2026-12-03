@@ -817,11 +817,19 @@ public class AntFarm extends ModelTask {
         }
         long nextFeedTime = nowTime + (long) ((foodInTrough - foodHaveEatten) / consumeSpeed) * 1000;
         String taskId = "FA|" + ownerFarmId;
-        if (hasChildTask(taskId)) {
+        boolean rescheduled = hasChildTask(taskId);
+        if (rescheduled) {
             removeChildTask(taskId);
         }
         addChildTask(new ChildModelTask(taskId, "FA", () -> feedAnimal(ownerFarmId), nextFeedTime));
-        Log.record("添加蹲点投喂🥣[" + UserIdMap.getCurrentMaskName() + "]在[" + TimeUtil.getCommonDate(nextFeedTime) + "]执行");
+        if (rescheduled) {
+            // 同一喂食周期被下一轮重新排时间属正常，明细只进抓包日志
+            Log.debug("重新安排蹲点投喂🥣[" + UserIdMap.getCurrentMaskName() + "]在["
+                    + TimeUtil.getCommonDate(nextFeedTime) + "]执行");
+        } else {
+            Log.record("添加蹲点投喂🥣[" + UserIdMap.getCurrentMaskName() + "]在["
+                    + TimeUtil.getCommonDate(nextFeedTime) + "]执行");
+        }
     }
 
     private void animalSleepTime(long animalSleepTime) {
@@ -2085,9 +2093,9 @@ public class AntFarm extends ModelTask {
             String bizKey = task.getString("bizKey");
             String taskId = task.optString("taskId");
             // 诊断：多阶段游戏任务的 bizKey 仅在运行时由服务端下发，App 未写死中文名，
-            // 单独打印 title 便于定位具体是哪个小游戏（命中 1009 风控前也能看到）
+            // 单独打印 title 便于定位具体是哪个小游戏；每轮都会出现，故只进抓包日志
             if (bizKey.contains("multistage_gametask")) {
-                Log.record("庄园多阶段游戏任务🎮[" + title + "]#bizKey=" + bizKey);
+                Log.debug("庄园多阶段游戏任务🎮[" + title + "]#bizKey=" + bizKey);
             }
             if (bizKey.contains("HEART_DONAT") || bizKey.equals("BAIDUJS_202512")) {
                 return false;
@@ -4209,7 +4217,10 @@ public class AntFarm extends ModelTask {
                 int used = drawRights.optInt("usedQuota");   // 今日已开数量
                 int remainToTask = limit - used;
                 if (remainToTask <= 0) {
-                    Log.record("今日 " + limit + " 个金蛋任务已全部满额");
+                    if (!Status.hasFlagToday("antFarm::goldEggFull")) {
+                        Status.flagToday("antFarm::goldEggFull");
+                        Log.record("今日 " + limit + " 个金蛋任务已全部满额");
+                    }
                     return;
                 }
                 if (quotaCanUse > 0) {
