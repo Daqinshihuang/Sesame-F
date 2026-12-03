@@ -2183,8 +2183,8 @@ public class ApplicationHook {
             }
             if (uid == Process.INVALID_UID) {
                 // 系统代发的广播（如闹钟到点触发 PendingIntent 的定时执行）取不到来源；
-                // 这里放行以免定时任务失效，是本校验唯一的松口
-                Log.record("广播来源无法判定，按放行处理");
+                // 这里放行以免定时任务失效，是本校验唯一的松口。属正常路径，明细只在抓包日志里留痕
+                Log.debug("广播来源无法判定，按放行处理");
                 return true;
             }
             String[] packages = context.getPackageManager().getPackagesForUid(uid);

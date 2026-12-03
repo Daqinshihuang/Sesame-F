@@ -34,6 +34,9 @@ import java.util.concurrent.TimeUnit;
  */
 public class AntStall extends ModelTask {
     private static final String TAG = AntStall.class.getSimpleName();
+
+    /** 未注册新村的用户：当天记住，避免每轮重复请求 friend.home */
+    private static final String FLAG_UNREGISTER_PREFIX = "antstall::unreg::";
     
     private static class Seat {
         public String userId;
@@ -574,28 +577,46 @@ public class AntStall extends ModelTask {
                 }
             }
             String userId = seat.userId;
+            String unregFlag = FLAG_UNREGISTER_PREFIX + userId;
+            if (Status.hasFlagToday(unregFlag)) {
+                continue;
+            }
             try {
                 JSONObject jo = new JSONObject(AntStallRpcCall.friendHome(userId));
-                if (!MessageUtil.checkResultCode(TAG, jo)) {
-                    return;
+                // 先识别未注册：部分版本该响应不带 success，若先走 checkResultCode 会漏掉缓存
+                if ("UNREGISTER".equals(jo.optString("userStatus", ""))) {
+                    Status.flagToday(unregFlag);
+                    continue;
                 }
-                JSONObject seatsMap = jo.getJSONObject("seatsMap");
+                if (!MessageUtil.checkResultCode(TAG, jo)) {
+                    // 风控期间继续逐个好友请求只会加重拦截，直接结束本轮
+                    if (MessageUtil.isRiskControl(jo)) {
+                        return;
+                    }
+                    continue;
+                }
+                JSONObject seatsMap = jo.optJSONObject("seatsMap");
+                if (seatsMap == null) {
+                    continue;
+                }
                 String seatId = null;
                 boolean canOpenShop = true;
-                
-                jo = seatsMap.getJSONObject("GUEST_02");
-                if (jo.getBoolean("canOpenShop")) {
-                    seatId = jo.getString("seatId");
+
+                JSONObject guest02 = seatsMap.optJSONObject("GUEST_02");
+                if (guest02 != null) {
+                    if (guest02.optBoolean("canOpenShop")) {
+                        seatId = guest02.optString("seatId", null);
+                    } else if (Objects.equals(selfId, guest02.optString("rentLastUser", ""))) {
+                        canOpenShop = false;
+                    }
                 }
-                else if (Objects.equals(selfId, jo.getString("rentLastUser"))) {
-                    canOpenShop = false;
-                }
-                jo = seatsMap.getJSONObject("GUEST_01");
-                if (jo.getBoolean("canOpenShop")) {
-                    seatId = jo.getString("seatId");
-                }
-                else if (Objects.equals(selfId, jo.getString("rentLastUser"))) {
-                    canOpenShop = false;
+                JSONObject guest01 = seatsMap.optJSONObject("GUEST_01");
+                if (guest01 != null) {
+                    if (guest01.optBoolean("canOpenShop")) {
+                        seatId = guest01.optString("seatId", null);
+                    } else if (Objects.equals(selfId, guest01.optString("rentLastUser", ""))) {
+                        canOpenShop = false;
+                    }
                 }
                 if (canOpenShop && seatId != null) {
                     if (openShop(seatId, userId, shopId)) {
@@ -912,7 +933,7 @@ public class AntStall extends ModelTask {
             }
             for (int i = 0; i < friendRankList.length(); i++) {
                 JSONObject friend = friendRankList.getJSONObject(i);
-                if (!friend.optBoolean("canInviteRegister", false) || !"UNREGISTER".equals(friend.getString("userStatus"))) {
+                if (!friend.optBoolean("canInviteRegister", false) || !"UNREGISTER".equals(friend.optString("userStatus", ""))) {
                     continue;
                 }
                 /* 名单筛选 */
@@ -1267,18 +1288,29 @@ public class AntStall extends ModelTask {
         if (!isStallTicket) {
             return;
         }
+        String unregFlag = FLAG_UNREGISTER_PREFIX + friendUserId;
+        if (Status.hasFlagToday(unregFlag)) {
+            return;
+        }
         try {
             JSONObject jo = new JSONObject(AntStallRpcCall.friendHome(friendUserId));
+            if ("UNREGISTER".equals(jo.optString("userStatus", ""))) {
+                Status.flagToday(unregFlag);
+                return;
+            }
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return;
             }
-            JSONObject seatsMap = jo.getJSONObject("seatsMap");
+            JSONObject seatsMap = jo.optJSONObject("seatsMap");
+            if (seatsMap == null) {
+                return;
+            }
             for (int i = 1; i <= 2; i++) {
-                jo = seatsMap.getJSONObject("GUEST_0" + i);
-                if (jo.getBoolean("canOpenShop") || !jo.getBoolean("overTicketProtection")) {
+                JSONObject seat = seatsMap.optJSONObject("GUEST_0" + i);
+                if (seat == null || seat.optBoolean("canOpenShop") || !seat.optBoolean("overTicketProtection")) {
                     continue;
                 }
-                jo = new JSONObject(AntStallRpcCall.pasteTicket(jo.getString("rentLastBill"), jo.getString("seatId"), jo.getString("rentLastShop"), jo.getString("rentLastUser"), jo.getString("userId")));
+                jo = new JSONObject(AntStallRpcCall.pasteTicket(seat.optString("rentLastBill"), seat.optString("seatId"), seat.optString("rentLastShop"), seat.optString("rentLastUser"), seat.optString("userId")));
                 if (MessageUtil.checkResultCode(TAG, jo)) {
                     double amount = jo.getJSONObject("pasteIncome").getDouble("amount");
                     Log.farm("蚂蚁新村⚠️在[" + UserIdMap.getMaskName(friendUserId) + "]的新村贴罚单#获得[" + amount + "木兰币]");

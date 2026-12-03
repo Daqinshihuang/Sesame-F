@@ -447,16 +447,27 @@ public class AntDodo extends ModelTask {
                 if (!MessageUtil.checkResultCode(TAG, jo)) {
                     break;
                 }
-                jo = jo.getJSONObject("data");
-                JSONArray propList = jo.getJSONArray("propList");
+                JSONObject data = jo.optJSONObject("data");
+                JSONArray propList = data == null ? null : data.optJSONArray("propList");
+                if (propList == null) {
+                    break;
+                }
                 for (int i = 0; i < propList.length(); i++) {
-                    JSONObject prop = propList.getJSONObject(i);
-                    String propType = prop.getString("propType");
-                    String propGroup = prop.getJSONObject("propConfig").getString("propGroup");
-                    JSONArray propIdList = prop.getJSONArray("propIdList");
-                    String propId = propIdList.getString(0);
-                    long recentExpireTime = prop.getLong("recentExpireTime");
-                    boolean willExpireSoon = recentExpireTime - TimeUnit.DAYS.toMillis(1) < System.currentTimeMillis();
+                    JSONObject prop = propList.optJSONObject(i);
+                    if (prop == null) {
+                        continue;
+                    }
+                    String propType = prop.optString("propType", "");
+                    JSONObject propConfig = prop.optJSONObject("propConfig");
+                    String propGroup = propConfig == null ? "" : propConfig.optString("propGroup", "");
+                    JSONArray propIdList = prop.optJSONArray("propIdList");
+                    String propId = propIdList == null || propIdList.length() == 0 ? "" : propIdList.optString(0, "");
+                    if (propType.isEmpty() || propGroup.isEmpty() || propId.isEmpty()) {
+                        continue;
+                    }
+                    // 永久道具服务端不下发 recentExpireTime：按「不会自然过期」处理，避免整段解析被中断
+                    boolean willExpireSoon = prop.has("recentExpireTime")
+                            && prop.optLong("recentExpireTime") - TimeUnit.DAYS.toMillis(1) < System.currentTimeMillis();
                     boolean isUseProp = usePropList.getValue().contains(propType);
                     if (!isUseProp && !willExpireSoon) {
                         continue;

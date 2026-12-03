@@ -88,6 +88,110 @@ public class MessageUtil {
         return false;
     }
 
+    /**
+     * 风控/验证拦截（1009）。命中后请求照常发送，但同一模块当天只留一条过程日志：
+     * 这类响应通常持续数小时，逐条打异常只会把真正的故障淹没。
+     */
+    public static boolean isRiskControl(JSONObject jo) {
+        if (jo == null) {
+            return false;
+        }
+        if (isRiskControlFields(jo)) {
+            return true;
+        }
+        JSONObject data = jo.optJSONObject("data");
+        return data != null && isRiskControlFields(data);
+    }
+
+    private static boolean isRiskControlFields(JSONObject jo) {
+        String[] fields = {"error", "errorTip", "code", "resultCode"};
+        for (String field : fields) {
+            if ("1009".equals(jo.optString(field, "").trim())) {
+                return true;
+            }
+        }
+        String msg = jo.optString("errorMessage", "");
+        return msg.contains("验证后继续") || msg.contains("人气太旺");
+    }
+
+    /**
+     * 可预期的业务结果：不是程序故障，不进异常日志。
+     * <p>如「收摊时小摊已不在营业」「摆摊时已在营业」「凭证点数不足」「今日次数已满」，
+     * 这些都是正常的服务端状态，按过程记录即可。
+     */
+    public static boolean isExpectedBusinessResult(JSONObject jo) {
+        if (jo == null) {
+            return false;
+        }
+        String[] codeFields = {"resultCode", "errorCode", "code"};
+        for (String field : codeFields) {
+            String code = jo.optString(field, "").trim();
+            switch (code) {
+                case "B_NOT_OPEN_SHOP":          // 收摊：小摊已不在营业
+                case "B_USER_SHOP_OPENING":      // 摆摊：已在营业中
+                case "10000801":                 // 财资凭证点数不足
+                case "MAP_BRANCH_STATUS_WRONG":  // 地图分支已变化，下一轮重试
+                    return true;
+                default:
+            }
+        }
+        for (String field : FAIL_TEXT_FIELDS) {
+            String text = jo.optString(field, "");
+            if (text.contains("次数超过限制") || text.contains("已全部满额")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 风控日志当日去重：同一 tag（或 rpc::方法名）每天只打印一次 */
+    private static final Set<String> RISK_LOGGED_KEYS = ConcurrentHashMap.newKeySet();
+
+    /** @return true 表示本次应打印风控日志 */
+    public static boolean shouldLogRisk(String key) {
+        return RISK_LOGGED_KEYS.add(Log.getFormatDate() + '#' + key);
+    }
+
+    /**
+     * RPC 响应缺少 success/isSuccess 时统一入口：风控与预期业务结果只进抓包日志，
+     * 其余仍按异常记录，避免「每个 1009 响应都把完整请求和响应打两遍」。
+     */
+    public static void logRpcResponseWithoutSuccess(String prefix, int id, String method, String request, String response) {
+        JSONObject jo = null;
+        try {
+            jo = new JSONObject(response);
+        } catch (Throwable ignored) {
+        }
+        if (isRiskControl(jo)) {
+            if (shouldLogRisk("rpc::" + method)) {
+                Log.i("风控1009 | method: " + method + "，同类响应今日不再打印");
+            }
+            Log.debug(prefix + " risk | id: " + id + " | method: " + method + " | args: " + request + " | data: " + response);
+            return;
+        }
+        if (isExpectedBusinessResult(jo)) {
+            Log.debug(prefix + " expected | id: " + id + " | method: " + method + " | args: " + request + " | data: " + response);
+            return;
+        }
+        Log.error(prefix + " | id: " + id + " | method: " + method + " args: " + request + " | data: " + response);
+    }
+
+    /** 无明确失败文案时的兜底记录：风控/预期业务结果不再整段打印 JSON */
+    private static void logUnclassifiedFailure(String tag, JSONObject jo) {
+        if (isRiskControl(jo)) {
+            if (shouldLogRisk("msg::" + tag)) {
+                Log.i(tag, "命中风控(1009)，同类响应今日不再打印");
+            }
+            return;
+        }
+        if (isExpectedBusinessResult(jo)) {
+            return;
+        }
+        if (!isServerBusy(jo)) {
+            Log.i(tag, jo.toString());
+        }
+    }
+
     /** 在多个文案字段里找关键字（各接口字段不统一，不能只扫 desc） */
     private static boolean anyFieldContains(JSONObject jo, String keyword) {
         for (String field : FAIL_TEXT_FIELDS) {
@@ -109,6 +213,18 @@ public class MessageUtil {
             String memo = jo.getString(errorMessageField);
             // 已领取/已完结这类幂等应答不是故障：不打印、不落分类文件
             if (isAlreadyDone(jo)) {
+                return;
+            }
+            // 风控 1009：当天同一模块只留一行提示，其余静默（请求照常发送）
+            if (isRiskControl(jo)) {
+                if (shouldLogRisk("msg::" + tag)) {
+                    Log.i(tag, "命中风控(1009)，同类响应今日不再打印");
+                }
+                return;
+            }
+            // 可预期的业务结果：不是故障，只留一行过程记录，不进异常日志
+            if (isExpectedBusinessResult(jo)) {
+                Log.i(tag, memo);
                 return;
             }
             if (isUnsupportedRpc(jo)) {
@@ -264,7 +380,7 @@ public class MessageUtil {
                 if (jo.has("memo")) {
                     printErrorMessage(tag, jo, "memo");
                 } else {
-                    Log.i(tag, jo.toString());
+                    logUnclassifiedFailure(tag, jo);
                 }
                 return false;
             }
@@ -293,7 +409,7 @@ public class MessageUtil {
 
             Object resultCode = jo.opt("resultCode");
             if (resultCode == null) {
-                Log.i(tag, jo.toString());
+                logUnclassifiedFailure(tag, jo);
                 return false;
             }
             if (resultCode instanceof Integer) {
@@ -301,7 +417,7 @@ public class MessageUtil {
             } else if (resultCode instanceof String) {
                 return checkResultCodeString(tag, jo);
             }
-            Log.i(tag, jo.toString());
+            logUnclassifiedFailure(tag, jo);
             return false;
         } catch (Throwable t) {
             Log.err(TAG, "checkResultCode err:", t);
@@ -322,10 +438,7 @@ public class MessageUtil {
                 } else if (jo.has("resultView")) {
                     printErrorMessage(tag, jo, "resultView");
                 } else {
-                    // 服务端繁忙（102）已有 printErrorMessage 统一降噪，这里跳过避免重复刷行
-                    if (!isServerBusy(jo)) {
-                        Log.i(tag, jo.toString());
-                    }
+                    logUnclassifiedFailure(tag, jo);
                 }
                 return false;
             }
@@ -343,7 +456,7 @@ public class MessageUtil {
                 if (jo.has("resultMsg")) {
                     printErrorMessage(tag, jo, "resultMsg");
                 } else {
-                    Log.i(tag, jo.toString());
+                    logUnclassifiedFailure(tag, jo);
                 }
                 return false;
             }
@@ -372,7 +485,7 @@ public class MessageUtil {
                 } else if (jo.has("resultView")) {
                     printErrorMessage(tag, jo, "resultView");
                 } else {
-                    Log.i(tag, jo.toString());
+                    logUnclassifiedFailure(tag, jo);
                 }
                 return false;
             }

@@ -410,8 +410,11 @@ public class AntSports extends ModelTask {
         if (!isRisk(jo)) {
             return false;
         }
-        Status.flagToday(FLAG_RISK_TODAY);
-        Log.other("运动任务⚠️命中风控(1009)，今日不再执行");
+        // 当天首次命中才提示：一轮里多个接口连续 1009 时不再重复刷屏
+        if (!Status.hasFlagToday(FLAG_RISK_TODAY)) {
+            Status.flagToday(FLAG_RISK_TODAY);
+            Log.other("运动任务⚠️命中风控(1009)，今日不再执行");
+        }
         return true;
     }
 

@@ -54,6 +54,8 @@ public class AntFarm extends ModelTask {
     private static final int MAX_FAMILY_SHARE_ATTEMPT = 3;
     /** 雇佣NPC：当天已处理过的 NPC 标记前缀（后接枚举名）；农场同时只有一只 NPC，按天标记避免每轮遣返重雇 */
     private static final String FLAG_HIRE_NPC_DONE = "antFarm::hireNpcDone::";
+    /** 未识别 NPC 的字段明细每天只打一次，避免每轮刷屏 */
+    private static final String FLAG_NPC_UNKNOWN_LOGGED = "antFarm::npcUnknownLogged";
 
     /**
      * 喂鸡「使用美食」：当天被服务端判定"食谱未配置"的菜品标记前缀（后接 cuisineId）。
@@ -3866,7 +3868,8 @@ public class AntFarm extends ModelTask {
             Animal current = findNpcAnimal();
             if (current == null && hiredAnyNpcToday()) {
                 // 雇过却认不出来时打印真实字段：认不出会反复雇佣并报数量超限
-                if (animals != null) {
+                if (animals != null && !Status.hasFlagToday(FLAG_NPC_UNKNOWN_LOGGED)) {
+                    Status.flagToday(FLAG_NPC_UNKNOWN_LOGGED);
                     for (Animal a : animals) {
                         Log.i(TAG, "未识别到NPC：animalId=" + a.animalId + " subAnimalType=" + a.subAnimalType
                                 + " masterFarmId=" + a.masterFarmId + " interact=" + a.animalInteractStatus);
@@ -3956,6 +3959,10 @@ public class AntFarm extends ModelTask {
             if ("SUCCESS".equals(memo)) {
                 Log.farm("雇佣NPC🐤[" + npc.nickName + "]");
                 return true;
+            }
+            // 当日雇佣次数已被服务端用尽：当天不再重试，避免每轮都发一次必失败的请求
+            if (memo.contains("次数超过限制")) {
+                Status.flagToday(FLAG_HIRE_NPC_DONE + npc.name());
             }
             Log.record("雇佣NPC🐤[" + npc.nickName + "]雇佣失败#" + memo);
         } catch (Throwable t) {

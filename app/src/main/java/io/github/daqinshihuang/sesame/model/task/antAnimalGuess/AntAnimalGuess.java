@@ -24,6 +24,7 @@ import io.github.daqinshihuang.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.daqinshihuang.sesame.data.task.ModelTask;
 import io.github.daqinshihuang.sesame.hook.AuthCodeHelper;
 import io.github.daqinshihuang.sesame.util.Log;
+import io.github.daqinshihuang.sesame.util.Status;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
 
 public class AntAnimalGuess extends ModelTask {
@@ -237,8 +238,8 @@ public class AntAnimalGuess extends ModelTask {
             URL url = new URL(host + path);
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod(method.toUpperCase());
-            conn.setConnectTimeout(10_000);
-            conn.setReadTimeout(15_000);
+            conn.setConnectTimeout(4_000);
+            conn.setReadTimeout(8_000);
             conn.setRequestProperty("content-type", "application/json");
             conn.setRequestProperty("x-release-type", "ONLINE");
             conn.setRequestProperty("Accept-Charset", "UTF-8");
@@ -265,12 +266,26 @@ public class AntAnimalGuess extends ModelTask {
                 conn.disconnect();
             }
             return responseText.toString();
+        } catch (java.net.SocketTimeoutException e) {
+            // 厂商接口经常不可达：缩短超时后只保留当天一条提示，不再每条都打完整堆栈
+            logNetErrorOnce(host, path, "连接超时");
+            return null;
         } catch (IOException e) {
-            Log.err(TAG, DISPLAY_NAME + " 请求网络异常(" + host + path + "):", e);
+            logNetErrorOnce(host, path, e.getClass().getSimpleName());
             return null;
         } catch (Throwable t) {
             Log.err(TAG, DISPLAY_NAME + " 请求异常(" + host + path + "):", t);
             return null;
         }
+    }
+
+    /** 同一接口当天只提示一次网络异常，避免不可达域名每轮刷堆栈 */
+    private void logNetErrorOnce(String host, String path, String reason) {
+        String flag = "antAnimalGuess::netErr::" + host + path;
+        if (Status.hasFlagToday(flag)) {
+            return;
+        }
+        Status.flagToday(flag);
+        Log.i(DISPLAY_NAME + " 请求网络异常(" + host + path + ")：" + reason + "，今日同类不再提示");
     }
 }
