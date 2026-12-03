@@ -13,6 +13,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import sys
@@ -126,13 +127,176 @@ def merge3(local: str, base: str, upstream: str, relative: str) -> tuple[str, in
     return result.stdout, result.returncode
 
 
-def plan(remote: str, base_commit: str, head: str, policy: str, overlay: dict[str, str | None]):
+# ---------------------------------------------------------------------------
+# 日志风格冲突自动消解
+#
+# Sesame-F 把成对的 Log.i/Log.error + Log.printStackTrace 收敛成单次
+# Log.err(tag, msg, t)；上游 GR 在新版本里把它们改成了 Log.error +
+# Log.printStackTrace。两边都从同一段旧代码改起，于是同一区域必然冲突，
+# 但语义完全等价。归一两侧后若相等，就保留本地写法，避免成百上千个
+# 伪冲突拖慢合并。
+# ---------------------------------------------------------------------------
+
+def _extract_args(text: str, open_paren_idx: int) -> tuple[str, int]:
+    """text[open_paren_idx]=='('，返回 (括号内文本, 闭括号后下标)。"""
+    depth = 0
+    in_str: str | None = None
+    escape = False
+    i = open_paren_idx
+    while i < len(text):
+        c = text[i]
+        if in_str:
+            if escape:
+                escape = False
+            elif c == "\\":
+                escape = True
+            elif c == in_str:
+                in_str = None
+        else:
+            if c in "\"'":
+                in_str = c
+            elif c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+                if depth == 0:
+                    return text[open_paren_idx + 1:i], i + 1
+        i += 1
+    raise ValueError("括号不匹配")
+
+
+def _top_commas(args: str) -> list[str]:
+    parts: list[str] = []
+    cur: list[str] = []
+    depth = 0
+    in_str: str | None = None
+    escape = False
+    for c in args:
+        if in_str:
+            cur.append(c)
+            if escape:
+                escape = False
+            elif c == "\\":
+                escape = True
+            elif c == in_str:
+                in_str = None
+        else:
+            if c in "\"'":
+                in_str = c
+                cur.append(c)
+            elif c == "(":
+                depth += 1
+                cur.append(c)
+            elif c == ")":
+                depth -= 1
+                cur.append(c)
+            elif c == "," and depth == 0:
+                parts.append("".join(cur).strip())
+                cur = []
+            else:
+                cur.append(c)
+    parts.append("".join(cur).strip())
+    return parts
+
+
+def canonical_log(text: str) -> str:
+    """把 Log.error(tag,msg); Log.printStackTrace(tag,t); 归一为 Log.err(tag,msg,t);。"""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        idx = text.find("Log.error(", i)
+        if idx == -1:
+            out.append(text[i:])
+            break
+        out.append(text[i:idx])
+        try:
+            args1, end1 = _extract_args(text, idx + len("Log.error"))
+        except ValueError:
+            out.append("Log.error(")
+            i = idx + len("Log.error")
+            continue
+        j = end1
+        while j < n and text[j] in " \t\r\n":
+            j += 1
+        if j < n and text[j] == ";":
+            j += 1
+        while j < n and text[j] in " \t\r\n":
+            j += 1
+        if text.startswith("Log.printStackTrace(", j):
+            try:
+                args2, end2 = _extract_args(text, j + len("Log.printStackTrace"))
+            except ValueError:
+                out.append(text[idx:end1])
+                i = end1
+                continue
+            p1 = _top_commas(args1)
+            p2 = _top_commas(args2)
+            if len(p1) >= 2 and len(p2) >= 2 and p1[0] == p2[0]:
+                out.append(f"Log.err({p1[0]}, {p1[1]}, {p2[1]});")
+                k = end2
+                while k < n and text[k] in " \t\r\n":
+                    k += 1
+                if k < n and text[k] == ";":
+                    k += 1
+                i = k
+                continue
+        out.append(text[idx:end1])
+        i = end1
+    return "".join(out)
+
+
+def _ws_norm(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _style_equivalent(local_text: str, upstream_text: str) -> bool:
+    return _ws_norm(canonical_log(local_text)) == _ws_norm(canonical_log(upstream_text))
+
+
+def resolve_style_conflicts(merged: str) -> tuple[str, int]:
+    """消解 merge-file 输出中"两侧只是日志写法不同"的冲突块，返回 (结果文本, 剩余冲突数)。"""
+    lines = merged.splitlines(keepends=True)
+    result: list[str] = []
+    remaining = 0
+    i = 0
+    while i < len(lines):
+        if lines[i].startswith("<<<<<<<"):
+            local: list[str] = []
+            up: list[str] = []
+            i += 1
+            while i < len(lines) and not lines[i].startswith("======="):
+                local.append(lines[i])
+                i += 1
+            i += 1  # =======
+            while i < len(lines) and not lines[i].startswith(">>>>>>>"):
+                up.append(lines[i])
+                i += 1
+            i += 1  # >>>>>>>
+            if _style_equivalent("".join(local), "".join(up)):
+                result.extend(local)  # 保留本地（Sesame-F）写法
+            else:
+                result.append("<<<<<<< local\n")
+                result.extend(local)
+                result.append("=======\n")
+                result.extend(up)
+                result.append(">>>>>>> upstream\n")
+                remaining += 1
+        else:
+            result.append(lines[i])
+            i += 1
+    return "".join(result), remaining
+
+
+def plan(remote: str, base_commit: str, head: str, policy: str, overlay: dict[str, str | None],
+         style_resolve: bool):
     if base_commit == head:
-        return [], [], 0
+        return [], [], 0, 0
     base = load_snapshot(base_commit)
     upstream = load_snapshot(head)
     conflicts: list[dict] = []
     reviewed = 0
+    style_resolved = 0
 
     def resolved(relative: str) -> None:
         nonlocal reviewed
@@ -183,6 +347,10 @@ def plan(remote: str, base_commit: str, head: str, policy: str, overlay: dict[st
             put(overlay, relative, after)
             continue
         merged, count = merge3(local, before, after, relative)
+        if count > 0 and style_resolve:
+            merged, auto_resolved = resolve_style_conflicts(merged)
+            style_resolved += count - auto_resolved
+            count = auto_resolved
         if count == 0:
             put(overlay, relative, merged)
         elif policy == "theirs":
@@ -195,16 +363,18 @@ def plan(remote: str, base_commit: str, head: str, policy: str, overlay: dict[st
                               "reason": f"三方合并有 {count} 处冲突", "candidate": merged})
     non_java = [p for p in git_text(["diff", "--name-only", base_commit, head]).splitlines()
                 if not p.endswith(".java") or "/ui/" in p]
-    return conflicts, non_java, reviewed
+    return conflicts, non_java, reviewed, style_resolved
 
 
-def write_report(stamp, heads, bases, conflicts, skipped, overlay, reviewed, message) -> Path:
+def write_report(stamp, heads, bases, conflicts, skipped, overlay, reviewed, style_resolved,
+                 message) -> Path:
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     report = REPORT_DIR / f"{stamp}-sync.md"
     lines = ["# 上游同步报告", "",
              f"- 时间：{datetime.now().astimezone().isoformat(timespec='seconds')}",
              f"- 结果：{message}", f"- 待写源码：{len(overlay)} 个文件",
-             f"- 显式策略处理：{reviewed} 个", "", "## 上游提交", ""]
+             f"- 显式策略处理：{reviewed} 个",
+             f"- 日志风格自动消解：{style_resolved} 处", "", "## 上游提交", ""]
     for remote, head in heads.items():
         lines.append(f"- `{remote}`：`{bases.get(remote, '-')}` → `{head}`")
     lines.extend(["", "## 待写源码", ""])
@@ -257,6 +427,10 @@ def main() -> int:
     parser.add_argument("--no-build", action="store_true", help="合并后不执行 Gradle 构建")
     parser.add_argument("--init", action="store_true", help="无基线的上游先记录当前提交，不同步历史差异")
     parser.add_argument("--conflict", choices=["abort", "ours", "theirs"], default="abort")
+    parser.add_argument("--no-style-resolve", dest="style_resolve", action="store_false",
+                        default=True, help="关闭日志风格等价冲突的自动消解（保留本地 Log.err 写法）")
+    parser.add_argument("--write-conflicts", action="store_true",
+                        help="把仍有冲突的合并候选（带冲突标记）写入源码树，供人工解决；不构建、不推进基线")
     args = parser.parse_args()
     if args.remote == "all" and args.ref:
         parser.error("--ref 只能用于单个 remote")
@@ -269,6 +443,7 @@ def main() -> int:
     heads, bases, skipped, conflicts = {}, {}, {}, []
     overlay: dict[str, str | None] = {}
     reviewed = 0
+    style_resolved = 0
     initialized: list[str] = []
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     try:
@@ -286,20 +461,30 @@ def main() -> int:
                 initialized.append(remote)
                 continue
             bases[remote] = recorded
-            new_conflicts, non_java, count = plan(remote, recorded, heads[remote], args.conflict, overlay)
+            new_conflicts, non_java, count, auto = plan(
+                remote, recorded, heads[remote], args.conflict, overlay, args.style_resolve)
             conflicts.extend(new_conflicts)
             skipped[remote] = non_java
             reviewed += count
+            style_resolved += auto
     except (RuntimeError, UnicodeError, json.JSONDecodeError) as error:
         print(f"同步失败：{error}", file=sys.stderr)
         return 3
 
-    if conflicts and args.conflict == "abort":
-        report = write_report(stamp, heads, bases, conflicts, skipped, overlay, reviewed, "发现冲突，未修改工作区")
-        print(f"发现 {len(conflicts)} 个冲突，未修改工作区。报告：{report}", file=sys.stderr)
+    if conflicts and args.conflict == "abort" and not args.write_conflicts:
+        report = write_report(stamp, heads, bases, conflicts, skipped, overlay, reviewed,
+                              style_resolved, "发现冲突，未修改工作区")
+        print(f"发现 {len(conflicts)} 个文件仍有冲突（已自动消解 {style_resolved} 处等价冲突），"
+              f"未修改工作区。报告：{report}", file=sys.stderr)
         return 4
+    # 候选合并结果：干净文件来自 overlay；仍有冲突的文件用带标记的候选覆盖（更新的一方优先）
+    to_write: dict[str, str | None] = dict(overlay)
+    for item in conflicts:
+        if "candidate" in item and item["path"] not in overlay:
+            to_write[item["path"]] = item["candidate"]
+    has_markers = bool(conflicts) and args.conflict == "abort"
     if not args.dry_run:
-        for relative, content in overlay.items():
+        for relative, content in to_write.items():
             path = target_path(relative)
             if content is None:
                 if path.is_file():
@@ -308,25 +493,29 @@ def main() -> int:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(content, encoding="utf-8")
     ok, log = True, None
-    if overlay and not args.dry_run and not args.no_build:
-        print(f"==> 构建验证 {len(overlay)} 个变更文件")
+    if to_write and not args.dry_run and not args.no_build and not has_markers:
+        print(f"==> 构建验证 {len(to_write)} 个变更文件")
         ok, log = build(stamp)
-    if ok and not args.dry_run:
+    if ok and not args.dry_run and not has_markers:
         state.setdefault("remotes", {})
         for remote in selected:
             state["remotes"][remote] = {"commit": heads[remote]}
         STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if args.dry_run:
         message = "计划完成（未修改工作区）"
+    elif has_markers:
+        message = (f"已写入 {len(to_write)} 个文件，其中 {len(conflicts)} 个带冲突标记需人工解决；"
+                   f"解决后构建，再手动推进基线")
     elif not ok:
         message = f"构建失败，基线未更新；日志：{log}"
     elif initialized and not overlay:
         message = "已初始化 " + ", ".join(initialized)
     else:
         message = "同步完成"
-    report = write_report(stamp, heads, bases, conflicts, skipped, overlay, reviewed, message)
+    report = write_report(stamp, heads, bases, conflicts, skipped, overlay, reviewed,
+                          style_resolved, message)
     print(f"{message}\n报告：{report}")
-    return 0 if ok else 5
+    return 0 if (ok or has_markers) else 5
 
 
 if __name__ == "__main__":
