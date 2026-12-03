@@ -86,7 +86,12 @@ def load_snapshot(commit: str) -> dict[str, str]:
                 raise RuntimeError(f"上游包含不安全路径：{member.name}")
             handle = tar.extractfile(member)
             if handle is not None:
-                snapshot[relative] = normalize_content(handle.read().decode("utf-8"), source_package)
+                content = normalize_content(handle.read().decode("utf-8"), source_package)
+                # 加载即归一上游日志风格：把 Log.error + Log.printStackTrace 配对
+                # 收敛为 F 约定的 Log.err。这样 entity/ 纯覆盖、干净合并与冲突消解
+                # 三条写出路径拿到的都是归一后的上游内容，避免同步后再次人工批量
+                # 修正日志风格回退。canonical_log 幂等，对已归一的本地内容无副作用。
+                snapshot[relative] = canonical_log(content)
         return snapshot
 
 
