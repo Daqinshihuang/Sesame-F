@@ -132,6 +132,10 @@ public class BaseModel extends Model {
                 TimeUtil.sleep(5000);
                 ProtectEcology.initForest();
                 ProtectEcology.initOcean();
+                // 合种条目列表：这是「合种 | 日浇水量列表」勾选项的唯一数据来源，
+                // 只靠任务执行时刷新的话，用户得先跑一轮「保护」才能在设置页看到条目，
+                // 且没开「开启保护」就永远看不到。这里在启动后无条件刷新一次。
+                ProtectEcology.refreshCooperateList(UserIdMap.getCurrentUid());
             }
             catch (Exception e) {
                 Log.printStackTrace(e);

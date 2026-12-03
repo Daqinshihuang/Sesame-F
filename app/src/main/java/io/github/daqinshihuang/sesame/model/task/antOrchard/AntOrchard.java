@@ -74,10 +74,20 @@ public class AntOrchard extends ModelTask {
     private BooleanModelField orchardChouChouLe;
     private BooleanModelField AutoOrchardChouChouLeTaskList;
     private SelectModelField OrchardChouChouLeTaskList;
+    private BooleanModelField supportAgriDraw;
     private static int fertilizerProgress = 0;
+
+    /**
+     * 助农活动期标识：换活动只改这里（当前昭通苹果）。
+     * <p>查询活动与领取阶段奖励都用它，两个接口的 periodId 必须与活动一致，否则领不到奖。
+     */
+    private static final String SUPPORT_AGRI_PERIOD_ID = "ZHAOTONG_APPLE";
 
     /** 本次施肥是否用一键5次批量（由 canSpreadManure 判定，doSpreadManure 消费） */
     private static boolean spreadUseBatchThisTime = false;
+
+    /** 本次施肥前服务端已计的施肥次数（canSpreadManure 写入，日志显示当前次数用） */
+    private static int spreadUsedTimes = 0;
 
     /** 本轮是否已记过「已达次数上限」：主场景额度用完后每轮还会再查一次，只留一行 */
     private static boolean spreadLimitLoggedThisRun = false;
@@ -88,6 +98,14 @@ public class AntOrchard extends ModelTask {
 
     /** 本轮是否已记过「肥料不足」：同池的另一个场景不再重复播报同一事实 */
     private static boolean spreadShortageLoggedThisRun = false;
+
+    /**
+     * 施肥计数所属日期（yyyy/MM/dd）。
+     * <p>施肥次数是「当日」概念，进程跨 0 点常驻时 static 字段不会自动清零，
+     * 会把昨天的次数当成今天的继续累加，故按日期戳判断是否跨天并重置。
+     */
+    private static String spreadStatDate = "";
+
     private static final ArrayList<String> enableSceneList = new ArrayList<>();
 
     @Override
@@ -129,6 +147,8 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(orchardChouChouLe = new BooleanModelField("orchardChouChouLe", "抽抽乐(阿肥寻宝记)", false));
         modelFields.addField(AutoOrchardChouChouLeTaskList = new BooleanModelField("AutoOrchardChouChouLeTaskList", "抽抽乐任务 | 自动黑名单", true).setDependsOn("orchardChouChouLe"));
         modelFields.addField(OrchardChouChouLeTaskList = new SelectModelField("OrchardChouChouLeTaskList", "抽抽乐任务 | 黑名单列表", new LinkedHashSet<>(), AlipayOrchardChouChouLeTaskList::getList).setDependsOn("AutoOrchardChouChouLeTaskList"));
+        modelFields.addField(supportAgriDraw = new BooleanModelField("supportAgriDraw", "助农刮刮乐(好农货抽抽乐)", false)
+                .setDescription("自动领取助农成就奖励（各阶段肥料）并刮刮乐，与「抽抽乐(阿肥寻宝记)」是两个不同活动"));
         return modelFields;
     }
 
@@ -178,6 +198,11 @@ public class AntOrchard extends ModelTask {
             // 农场抽抽乐
             if (orchardChouChouLe.getValue()) {
                 orchardChouChouLe();
+            }
+
+            // 助农刮刮乐（好农货抽抽乐）
+            if (supportAgriDraw.getValue()) {
+                orchardSupportAgriDraw();
             }
 
             // 完成游戏时长任务: 极速模拟游玩悬浮球游戏领肥料
@@ -234,6 +259,160 @@ public class AntOrchard extends ModelTask {
             }
         } catch (Throwable t) {
             Log.err(TAG, "orchardChouChouLe err:", t);
+        }
+    }
+
+    /**
+     * 助农刮刮乐（好农货抽抽乐）：领助农成就奖励 + 刮刮乐。
+     * <p>流程：查活动 → 逐个领取已达标的阶段奖励 → 进入活动取可刮次数 → 连刮优先、单刮清零。
+     * <p>阶段奖励在服务端领完即置 {@code claimable=false}，刮奖次数领完即扣减，
+     * 两个环节都由服务端状态驱动，天然幂等。
+     */
+    private void orchardSupportAgriDraw() {
+        try {
+            String res = AntOrchardRpcCall.querySupportAgriActivity(SUPPORT_AGRI_PERIOD_ID);
+            JSONObject resData = new JSONObject(res);
+            if (!isSupportAgriSuccess(resData)) {
+                Log.i(TAG, "助农刮刮乐:查询活动失败:" + resData);
+                return;
+            }
+            JSONObject activity = resData.optJSONObject("activity");
+            if (activity == null || !"COUNTING".equals(activity.optString("status"))) {
+                Log.i(TAG, "助农刮刮乐:活动未在进行中");
+                return;
+            }
+            String activityId = activity.optString("drawActivityId");
+            if (activityId.isEmpty()) {
+                return;
+            }
+            JSONObject personal = resData.optJSONObject("personal");
+
+            // 1. 领取已达标的助农成就奖励（按阶段领，领完服务端置 claimable=false）
+            if (personal != null) {
+                JSONArray stages = personal.optJSONArray("stages");
+                if (stages != null) {
+                    for (int i = 0; i < stages.length(); i++) {
+                        JSONObject stage = stages.optJSONObject(i);
+                        if (stage == null || !stage.optBoolean("claimable")) {
+                            continue;
+                        }
+                        String stageId = stage.optString("stageId");
+                        if (stageId.isEmpty()) {
+                            continue;
+                        }
+                        JSONObject badge = stage.optJSONObject("badge");
+                        JSONObject bdi = badge == null ? null : badge.optJSONObject("badgeDisplayInfo");
+                        String medalName = bdi == null ? stageId : bdi.optString("medalName", stageId);
+                        int rewardAmount = bdi == null ? 0 : bdi.optInt("rewardManureAmount");
+                        JSONObject claimJo = new JSONObject(AntOrchardRpcCall.claimSupportAgriReward(
+                                SUPPORT_AGRI_PERIOD_ID, stageId));
+                        // antorchard 系列的成功标志不统一（有的回 resultCode=100，有的只有 success），
+                        // 这里直接读字段判定，避免用 checkResultCode/checkSuccess 时
+                        // 一个判成功、另一个又打一行错误日志
+                        if (isSupportAgriSuccess(claimJo)) {
+                            Log.farm("助农奖🏅领取[" + medalName + "]#" + rewardAmount + "肥");
+                        } else {
+                            Log.i(TAG, "助农奖🏅领取[" + medalName + "]失败:" + claimJo);
+                        }
+                        TimeUtil.sleep(800);
+                    }
+                }
+            }
+
+            // 2. 刮刮乐：先进入活动拿本轮可刮次数（drawAsset.blance），不能直接刮
+            JSONObject enterJo = new JSONObject(AntOrchardRpcCall.enterDrawActivityGoodsDraw(activityId));
+            if (!isSupportAgriSuccess(enterJo)) {
+                Log.i(TAG, "助农刮刮乐:进入活动失败:" + enterJo);
+                return;
+            }
+            JSONObject drawAsset = enterJo.optJSONObject("drawAsset");
+            int blance = drawAsset == null ? 0 : drawAsset.optInt("blance");
+            if (blance <= 0) {
+                Log.i(TAG, "助农刮刮乐:今日可刮次数已用完");
+                return;
+            }
+            Log.i(TAG, "助农刮刮乐:可刮" + blance + "次");
+
+            // 连刮优先（每次 5 张），剩余不足 5 次再单刮清零
+            while (blance >= 5) {
+                JSONObject batchJo = new JSONObject(AntOrchardRpcCall.batchDrawantorchard(activityId, 5));
+                if (!isSupportAgriSuccess(batchJo) || !batchJo.has("drawAsset")) {
+                    Log.i(TAG, "助农刮刮乐:刮奖失败:" + batchJo);
+                    return;
+                }
+                JSONArray drawResultList = batchJo.optJSONArray("drawResultList");
+                if (drawResultList != null) {
+                    for (int i = 0; i < drawResultList.length(); i++) {
+                        JSONObject item = drawResultList.optJSONObject(i);
+                        logSupportAgriPrize(item == null ? null : item.optJSONObject("prizeVO"));
+                    }
+                }
+                blance = batchJo.getJSONObject("drawAsset").optInt("blance");
+                TimeUtil.sleep(800);
+            }
+            while (blance > 0) {
+                JSONObject drawJo = new JSONObject(AntOrchardRpcCall.drawGoodsDraw(activityId));
+                if (!isSupportAgriSuccess(drawJo) || !drawJo.has("drawAsset")) {
+                    Log.i(TAG, "助农刮刮乐:刮奖失败:" + drawJo);
+                    return;
+                }
+                logSupportAgriPrize(drawJo.optJSONObject("prizeVO"));
+                blance = drawJo.getJSONObject("drawAsset").optInt("blance");
+                TimeUtil.sleep(800);
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "orchardSupportAgriDraw err:", t);
+        }
+    }
+
+    /**
+     * 助农接口成功判定：antorchard 系列的标志不统一，兼容三种形态。
+     * <p>{@code resultCode} 为 100/SUCCESS、为 {@code success=true}、或回 {@code code=100000000}
+     * 都算成功（最后一种是抽抽乐活动类接口的形态）。
+     */
+    private static boolean isSupportAgriSuccess(JSONObject jo) {
+        if (jo == null) {
+            return false;
+        }
+        String resultCode = jo.optString("resultCode");
+        if ("100".equals(resultCode) || "SUCCESS".equalsIgnoreCase(resultCode)) {
+            return true;
+        }
+        if (jo.optBoolean("success") || jo.optBoolean("isSuccess")) {
+            return true;
+        }
+        return "100000000".equals(jo.optString("code"));
+    }
+
+    /**
+     * 打印单张刮刮乐的奖励。
+     * <p>刮奖响应里肥料走 {@code decideAwardCount}（克），其余奖品走 {@code prizeNum}（个）。
+     */
+    private void logSupportAgriPrize(JSONObject prizeVO) {        try {
+            if (prizeVO == null) {
+                return;
+            }
+            String prizeName = prizeVO.optString("prizeName");
+            if (prizeName.isEmpty()) {
+                return;
+            }
+            String decided = prizeVO.optString("decideAwardCount");
+            StringBuilder text = new StringBuilder();
+            text.append("助农刮刮乐🎁[").append(prizeName).append("]");
+            if (decided != null && !decided.isEmpty()) {
+                text.append("#").append(decided);
+                if (prizeName.contains("肥")) {
+                    text.append("g");
+                }
+            } else {
+                int prizeNum = prizeVO.optInt("prizeNum", 1);
+                if (prizeNum > 1) {
+                    text.append("*").append(prizeNum);
+                }
+            }
+            Log.farm(text.toString());
+        } catch (Throwable t) {
+            Log.err(TAG, "logSupportAgriPrize err:", t);
         }
     }
 
@@ -1161,6 +1340,7 @@ public class AntOrchard extends ModelTask {
      */
     private void orchardSpreadManure() {
         try {
+            resetSpreadStatIfNewDay();
             spreadLimitLoggedThisRun = false;
             spreadShortageLoggedThisRun = false;
             spreadHappyPoint = -1;
@@ -1217,6 +1397,27 @@ public class AntOrchard extends ModelTask {
     }
 
     /**
+     * 施肥统计跨天重置：进程常驻跨 0 点时 static 计数不会自动清零，
+     * 不重置会把昨天的施肥次数当成今天的，日志「当前[xx次]」会越滚越大。
+     */
+    private static void resetSpreadStatIfNewDay() {
+        String today = TimeUtil.getDateStr();
+        if (today.equals(spreadStatDate)) {
+            return;
+        }
+        if (!spreadStatDate.isEmpty()) {
+            Log.record("农场施肥🌱已跨天，重置施肥次数统计[" + spreadStatDate + "→" + today + "]");
+        }
+        spreadStatDate = today;
+        fertilizerProgress = 0;
+        spreadUsedTimes = 0;
+        spreadLimitLoggedThisRun = false;
+        spreadShortageLoggedThisRun = false;
+        spreadHappyPoint = -1;
+        spreadWateringCost = -1;
+    }
+
+    /**
      * 执行施肥操作
      */
     private boolean doSpreadManure(PlantScene scene) {
@@ -1242,8 +1443,10 @@ public class AntOrchard extends ModelTask {
             JSONObject taobaoData = new JSONObject(jo.getString("taobaoData"));
             int cost = taobaoData.getInt("currentCost");
             boolean batch = spreadUseBatchThisTime;
+            // 当前次数 = 施肥前服务端已计 + 本次实际生效量（一键5次按 5 计）
             Log.farm("芭芭农场🌳" + scene.nickname() + "施肥#消耗[" + cost + "g肥料]"
-                    + (batch ? "#一键5次" : "") + "#目标[" + targetSpreadTimes() + "次]");
+                    + (batch ? "#一键5次" : "") + "#目标[" + targetSpreadTimes() + "次]"
+                    + "#当前[" + (spreadUsedTimes + (batch ? BATCH_SPREAD_SIZE : 1)) + "次]");
 
             // 检查施肥进度：单次只加 0.01%(1) 或 一键5次只加 0.05%(5) 即被限制施肥，当天不再施肥。
             // 这是**风控信号**：服务端受理了请求却只让进度挪最小一格，继续施只会白耗肥料，故当日停。
@@ -1366,6 +1569,8 @@ public class AntOrchard extends ModelTask {
                     spreadWateringCost = wateringCost;
                     int leftTimes = accountInfo.getInt("wateringLeftTimes");
                     int usedTimes = MAIN_SPREAD_DAILY_LIMIT - leftTimes;
+                    // 主场景的已施肥次数同样要写进统计字段，否则日志「当前[xx次]」一直是旧值
+                    spreadUsedTimes = usedTimes;
 
                     // 剩余次数为 5 的整数倍时才批量，余数先单次补足，总数精确且不会越过；
                     // 配到 200 时对齐目标取漏洞上限 204，计数序列 4,9,…,199,204 恰在 199 处 +5 突破
@@ -1405,6 +1610,7 @@ public class AntOrchard extends ModelTask {
                     }
                     JSONObject progressInfo = yebProgress.getJSONObject("yebScenePlantInfo").getJSONObject("plantProgressInfo");
                     int currentProgress = progressInfo.getInt("spreadProgress");
+                    spreadUsedTimes = currentProgress;
 
                     // 与主场景同一套对齐规则；余额宝同样适用 199+5 漏洞
                     boolean batchY = Boolean.TRUE.equals(useBatchSpread.getValue())

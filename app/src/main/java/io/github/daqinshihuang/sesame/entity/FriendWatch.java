@@ -1,12 +1,15 @@
 package io.github.daqinshihuang.sesame.entity;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import io.github.daqinshihuang.sesame.util.*;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 
@@ -18,20 +21,48 @@ public class FriendWatch extends IdAndName {
 
     private static final String TAG = FriendWatch.class.getSimpleName();
 
-    private static JSONObject joFriendWatch;
-
-    /** 本次加载是否解析失败：内存是空对象时不得落盘，否则历史统计被抹成 {} */
-    private static volatile boolean loadFailed;
-
     private String startTime;
 
     private int allGet;
 
     private int weekGet;
 
+    private int dayGet;
+
+    private int monthGet;
+
+    public String headImageUrl;
+
+    /* 标题行(头像右侧第一行): 用户名|真实姓名(登录名), 与"不收取能量"列表的fullName同格式; 无好友表数据时回退纯用户名 */
+    public String titleText;
+
+    public String bodyText;
+
+    public boolean delete;
+
     public FriendWatch(String id, String name) {
         this.id = id;
         this.name = name;
+    }
+
+    public String getStartTime() {
+        return startTime;
+    }
+
+    public int getAllGet() {
+        return allGet;
+    }
+
+    public int getWeekGet() {
+        return weekGet;
+    }
+
+    public int getDayGet() {
+        return dayGet;
+    }
+
+    public int getMonthGet() {
+        return monthGet;
     }
 
     @Override
@@ -46,180 +77,273 @@ public class FriendWatch extends IdAndName {
     }
 
     /**
-     * 记录一个好友本次被收取的能量。
-     * <p>调用方是最多 16 条并行收取线程，而 {@link #joFriendWatch} 是单个共享 JSONObject：
-     * 这里的「取-判-建-改」必须整体原子，否则并发首次写入会互相覆盖，或与
-     * {@link #updateDay()} 的遍历撞成 ConcurrentModificationException。
+     * 解析指定账号的统计文件; 仅按账号分目录读取, 不做旧全局文件迁移
+     * 文件损坏时自动用同目录的 friendWatch.json.bak 恢复, 避免被当成空统计覆盖清零
      */
-    public static synchronized void friendWatch(String id, int collectedEnergy) {
-        if (joFriendWatch == null) {
-            // 已 unload 或尚未 load：静默丢弃这一次统计，不在空表上继续累加
-            return;
+    private static JSONObject readJo(String userId) {
+        String body = FileUtil.readFromFile(FileUtil.getFriendWatchFile(userId));
+        if (StringUtil.isEmpty(body)) {
+            return new JSONObject();
         }
         try {
-            String maskName = UserIdMap.getMaskName(id);
-            // 通讯录好友表已就绪时，查不到名字说明是种树 PK 等渠道来的陌生关系：
-            // 它们没有可展示的资料，不该出现在好友统计里。
-            // 表还没载入时不做这个甄别，否则会把真实好友一起漏掉。
-            if (maskName == null && UserIdMap.isFriendListLoaded()) {
+            return new JSONObject(body);
+        } catch (JSONException e) {
+            Log.printStackTrace(e);
+            JSONObject restored = restoreFromBak(userId);
+            return restored != null ? restored : new JSONObject();
+        }
+    }
+
+    /* 统计文件备份路径: 与 friendWatch.json 同目录 */
+    private static File getBakFile(String userId) {
+        return new File(FileUtil.getFriendWatchFile(userId).getParentFile(), "friendWatch.json.bak");
+    }
+
+    /* 从备份恢复统计文件: 备份可用时回写主文件并返回, 否则返回 null */
+    private static JSONObject restoreFromBak(String userId) {
+        try {
+            String body = FileUtil.readFromFile(getBakFile(userId));
+            if (StringUtil.isEmpty(body)) {
+                return null;
+            }
+            JSONObject jo = new JSONObject(body);
+            Log.i(TAG, "统计文件损坏, 已用备份恢复: " + userId);
+            FileUtil.write2File(jo.toString(), FileUtil.getFriendWatchFile(userId));
+            return jo;
+        } catch (Throwable th) {
+            Log.printStackTrace(TAG, th);
+            return null;
+        }
+    }
+
+    /* 写主文件后同步写备份, 主文件损坏时可回退 */
+    private static void writeJo(String userId, JSONObject jo) {
+        String body = jo.toString();
+        FileUtil.write2File(body, FileUtil.getFriendWatchFile(userId));
+        FileUtil.write2File(body, getBakFile(userId));
+    }
+
+    /** 兼容旧调用方：未传 name 时回退好友表查询（等价于 friendWatch(id, collectedEnergy, null)） */
+    public static void friendWatch(String id, int collectedEnergy) {
+        friendWatch(id, collectedEnergy, null);
+    }
+
+    /**
+     * 累计好友统计; name由调用方按来源算好传入(好友=UserIdMap昵称, PK森友=displayName(PK森友)), 为空时回退好友表查询
+     */
+    public static void friendWatch(String id, int collectedEnergy, String name) {
+        try {
+            String userId = UserIdMap.getCurrentUid();
+            if (StringUtil.isEmpty(userId)) {
+                Log.i(TAG, "friendWatch skip: currentUid为空");
                 return;
+            }
+            JSONObject joFriendWatch = readJo(userId);
+            //调用方未传名字时回退好友表查询(好友表未加载或已删好友时getMaskName返回null, getShowName兜底返回ID)
+            if (StringUtil.isEmpty(name)) {
+                name = UserIdMap.getMaskName(id);
+                if (StringUtil.isEmpty(name)) {
+                    name = UserIdMap.getShowName(id);
+                }
             }
             JSONObject joSingle = joFriendWatch.optJSONObject(id);
             if (joSingle == null) {
                 joSingle = new JSONObject();
-                joSingle.put("name", maskName);
+                joSingle.put("name", name);
                 joSingle.put("allGet", 0);
                 joSingle.put("startTime", TimeUtil.getDateStr());
-                joFriendWatch.put(id, joSingle);
+            } else if (StringUtil.isEmpty(joSingle.optString("name"))) {
+                //条目已存在但名字缺失(历史null写入), 补名
+                joSingle.put("name", name);
             }
+            joSingle.put("dayGet", joSingle.optInt("dayGet", 0) + collectedEnergy);
             joSingle.put("weekGet", joSingle.optInt("weekGet", 0) + collectedEnergy);
+            joSingle.put("monthGet", joSingle.optInt("monthGet", 0) + collectedEnergy);
+            joSingle.put("allGet", joSingle.optInt("allGet", 0) + collectedEnergy);
+            joFriendWatch.put(id, joSingle);
+            writeJo(userId, joFriendWatch);
         } catch (Throwable th) {
-            Log.err(TAG, "friendWatch err:", th);
+            Log.error(TAG, "friendWatch err:");
+            Log.printStackTrace(TAG, th);
         }
     }
 
     /**
-     * 剔除没有名字的记录：老版本不区分好友关系，把 PK 好友也记进了统计，表现为 name 缺失或空白。
-     * 真正的通讯录好友记录时一定带着 {@code UserEntity#getMaskName()}（形如「昵称|*实名」），不会是空串。
-     *
-     * @return 是否发生了删除
+     * 累计被水/浇水次数; watered=true记录好友浇我(被水), false记录我浇好友(浇水)
      */
-    private static boolean pruneNonFriends(JSONObject jo) {
-        boolean changed = false;
-        List<String> toRemove = new ArrayList<>();
-        Iterator<String> ids = jo.keys();
-        while (ids.hasNext()) {
-            String id = ids.next();
-            JSONObject friend = jo.optJSONObject(id);
-            if (friend == null || friend.optString("name").trim().isEmpty()) {
-                toRemove.add(id);
+    public static void waterFriendWatch(String id, boolean watered) {
+        try {
+            String userId = UserIdMap.getCurrentUid();
+            if (StringUtil.isEmpty(userId)) {
+                Log.i(TAG, "waterFriendWatch skip: currentUid为空");
+                return;
             }
+            JSONObject joFriendWatch = readJo(userId);
+            JSONObject joSingle = joFriendWatch.optJSONObject(id);
+            if (joSingle == null) {
+                //未偷过该好友能量也可能有浇水往来, 新建条目
+                joSingle = new JSONObject();
+                joSingle.put("name", resolveName(id));
+                joSingle.put("allGet", 0);
+                joSingle.put("startTime", TimeUtil.getDateStr());
+            }
+            String field = watered ? "wateredCount" : "wateringCount";
+            joSingle.put(field, joSingle.optInt(field, 0) + 1);
+            joFriendWatch.put(id, joSingle);
+            writeJo(userId, joFriendWatch);
+        } catch (Throwable th) {
+            Log.error(TAG, "waterFriendWatch err:");
+            Log.printStackTrace(TAG, th);
         }
-        for (String id : toRemove) {
-            jo.remove(id);
-            changed = true;
-        }
-        return changed;
     }
 
     public static synchronized void save() {
-        if (loadFailed) {
-            // 内存是空对象：写盘会把历史统计抹成 {}
-            Log.debug(TAG + ", 好友统计加载失败，跳过保存");
-            return;
-        }
-        if (joFriendWatch == null) {
-            // unload 之后又触发保存：没有可写的内容，直接跳过而不是抛 NPE
-            return;
-        }
-        try {
-            FileUtil.write2File(joFriendWatch.toString(), FileUtil.getFriendWatchFile());
-        } catch (Exception e){
-            Log.err(TAG, "friendWatch save err:", e);
-        }
+        //数据在friendWatch中已实时落盘, 此处无需再写
     }
 
-    /**
-     * 跨周结算：把各好友的 weekGet 累加进 allGet 并清零。
-     * <p>与 {@link #friendWatch} 共用同一把锁——一边遍历 keys() 一边被收取线程 put 新好友，
-     * 会抛 ConcurrentModificationException 并让本次结算半途而废。
-     */
-    public static synchronized void updateDay() {
-        if (loadFailed || joFriendWatch == null) {
-            return;
-        }
-        if (!needUpdateAll(FileUtil.getFriendWatchFile().lastModified())) {
-            return;
-        }
-        JSONObject joSingle;
+    /* 从能量榜响应全量写入好友ta的总能量: 已有条目更新, 未统计的新建条目并尽量回填用户名, 返回写入条数 */
+    public static int updateEnergySummation(JSONObject friendsObject) {
+        int count = 0;
         try {
+            String userId = UserIdMap.getCurrentUid();
+            JSONObject joFriendWatch = readJo(userId);
+            boolean changed = false;
+            String[] rankingKeys = {"friendRanking", "totalDatas"};
+            for (String key : rankingKeys) {
+                JSONArray ranking = friendsObject.optJSONArray(key);
+                if (ranking == null) {
+                    continue;
+                }
+                for (int i = 0; i < ranking.length(); i++) {
+                    JSONObject item = ranking.optJSONObject(i);
+                    if (item == null || !item.has("energySummation")) {
+                        continue;
+                    }
+                    String fid = item.optString("userId", "");
+                    if (fid.isEmpty()) {
+                        continue;
+                    }
+                    JSONObject friend = joFriendWatch.optJSONObject(fid);
+                    if (friend == null) {
+                        //新条目: 能量各口径从0起步, 名字查好友表回填(查不到兜底ID)
+                        friend = new JSONObject();
+                        friend.put("name", resolveName(fid));
+                        friend.put("startTime", TimeUtil.getDateStr());
+                        friend.put("dayGet", 0);
+                        friend.put("weekGet", 0);
+                        friend.put("monthGet", 0);
+                        friend.put("allGet", 0);
+                        joFriendWatch.put(fid, friend);
+                    } else if (StringUtil.isEmpty(friend.optString("name"))) {
+                        //历史无名条目顺带补名
+                        friend.put("name", resolveName(fid));
+                    }
+                    friend.put("totalEnergy", item.optInt("energySummation"));
+                    changed = true;
+                    count++;
+                }
+            }
+            if (changed) {
+                writeJo(userId, joFriendWatch);
+            }
+        } catch (Throwable t) {
+            Log.error(TAG, "updateEnergySummation err:");
+            Log.printStackTrace(TAG, t);
+        }
+        return count;
+    }
+
+    private static String resolveName(String id) {
+        String name = UserIdMap.getMaskName(id);
+        if (StringUtil.isEmpty(name)) {
+            name = UserIdMap.getShowName(id);
+        }
+        return name;
+    }
+
+    public static void updateDay() {
+        String userId = UserIdMap.getCurrentUid();
+        if (StringUtil.isEmpty(userId)) {
+            return;
+        }
+        long last = FileUtil.getFriendWatchFile(userId).lastModified();
+        if (last == 0L) {
+            // 统计文件不存在, 不创建空文件, 避免把空对象当成有效统计
+            return;
+        }
+        Calendar cNow = Calendar.getInstance();
+        boolean newDay;
+        boolean newMonth;
+        Calendar cLast = Calendar.getInstance();
+        cLast.setTimeInMillis(last);
+        newDay = cLast.get(Calendar.DAY_OF_YEAR) != cNow.get(Calendar.DAY_OF_YEAR)
+                || cLast.get(Calendar.YEAR) != cNow.get(Calendar.YEAR);
+        newMonth = cLast.get(Calendar.MONTH) != cNow.get(Calendar.MONTH)
+                || cLast.get(Calendar.YEAR) != cNow.get(Calendar.YEAR);
+        if (!newDay) {
+            return;
+        }
+        //周口径沿用原触发规则: 仅周一清零; 总收在收取时已直接累加, 此处不再滚入
+        boolean newWeek = cNow.get(Calendar.DAY_OF_WEEK) == Calendar.MONDAY;
+        try {
+            JSONObject joFriendWatch = readJo(userId);
+            if (joFriendWatch == null || joFriendWatch.length() == 0) {
+                // 读取失败或文件为空: 绝不写回空对象, 避免好友统计被清零
+                Log.error(TAG, "updateDay skip: 统计文件为空或读取失败, 不写回空数据");
+                return;
+            }
             String dateStr = TimeUtil.getDateStr();
             Iterator<String> ids = joFriendWatch.keys();
             while (ids.hasNext()) {
                 String id = ids.next();
-                joSingle = joFriendWatch.getJSONObject(id);
-                joSingle.put("name", joSingle.optString("name"));
-                joSingle.put("allGet", joSingle.optInt("allGet", 0) + joSingle.optInt("weekGet", 0));
-                joSingle.put("weekGet", 0);
+                JSONObject joSingle = joFriendWatch.getJSONObject(id);
+                joSingle.put("dayGet", 0);
+                if (newWeek) {
+                    joSingle.put("weekGet", 0);
+                }
+                if (newMonth) {
+                    joSingle.put("monthGet", 0);
+                }
                 if (!joSingle.has("startTime")) {
                     joSingle.put("startTime", dateStr);
                 }
                 joFriendWatch.put(id, joSingle);
             }
-            FileUtil.write2File(joFriendWatch.toString(), FileUtil.getFriendWatchFile());
+            writeJo(userId, joFriendWatch);
         } catch (Throwable th) {
-            Log.err(TAG, "friendWatchNewWeek err:", th);
+            Log.error(TAG, "friendWatchNewWeek err:");
+            Log.printStackTrace(TAG, th);
         }
     }
 
     public static synchronized Boolean load() {
-        loadFailed = false;
-        try {
-            String strFriendWatch = FileUtil.readFromFile(FileUtil.getFriendWatchFile());
-            if (!strFriendWatch.isEmpty()) {
-                joFriendWatch = new JSONObject(strFriendWatch);
-            } else {
-                joFriendWatch = new JSONObject();
-            }
-            // 顺手清掉历史脏数据（PK 好友），否则它们会一直留在统计里
-            if (pruneNonFriends(joFriendWatch)) {
-                save();
-            }
-            return true;
-        } catch (JSONException e) {
-            Log.printStackTrace(e);
-            // 不写盘：空对象落盘就是历史统计全丢
-            loadFailed = true;
-            Log.record("好友统计解析失败，本次使用空统计（不写盘，原文件保留）");
-            joFriendWatch = new JSONObject();
-        }
-        return false;
+        //数据已改为按账号实时读写文件, 无需内存预载
+        return true;
     }
 
     public static synchronized void unload() {
-        joFriendWatch = new JSONObject();
+        //数据已改为按账号实时读写文件, 无内存态需清理
     }
 
-    public static boolean needUpdateAll(long last) {
-        if (last == 0L) {
-            return true;
-        }
-        Calendar cLast = Calendar.getInstance();
-        cLast.setTimeInMillis(last);
-        Calendar cNow = Calendar.getInstance();
-        if (cLast.get(Calendar.DAY_OF_YEAR) == cNow.get(Calendar.DAY_OF_YEAR)) {
-            return false;
-        }
-        return cNow.get(Calendar.DAY_OF_WEEK) == Calendar.MONDAY;
-    }
-
-    public String getStartTime() {
-        return startTime;
-    }
-
-    public int getWeekGet() {
-        return weekGet;
-    }
-
-    public int getAllGet() {
-        return allGet;
-    }
-
+    /**
+     * 读取指定账号的好友统计列表; userId为空返回空列表
+     */
+    /** 兼容旧调用方：取当前账号的好友统计，等价于 getList(UserIdMap.getCurrentUid()) */
     public static List<FriendWatch> getList() {
+        return getList(UserIdMap.getCurrentUid());
+    }
+
+    public static List<FriendWatch> getList(String userId) {
         ArrayList<FriendWatch> list = new ArrayList<>();
-        String strFriendWatch = FileUtil.readFromFile(FileUtil.getFriendWatchFile());
+        if (StringUtil.isEmpty(userId)) {
+            return list;
+        }
         try {
-            JSONObject joFriendWatch;
-            if (StringUtil.isEmpty(strFriendWatch)) {
-                joFriendWatch = new JSONObject();
-            } else {
-                joFriendWatch = new JSONObject(strFriendWatch);
-            }
-            // 打开统计页时也清一次：这一步在模块 App 进程里跑，不依赖注入进程是否已启动
-            if (pruneNonFriends(joFriendWatch)) {
-                FileUtil.write2File(joFriendWatch.toString(), FileUtil.getFriendWatchFile());
-            }
+            JSONObject joFriendWatch = readJo(userId);
+            //加载该账号好友表用于昵称回填(不影响其他账号, load为按userId读文件)
+            UserIdMap.load(userId);
             Iterator<String> ids = joFriendWatch.keys();
+            boolean needSave = false;
             while (ids.hasNext()) {
                 String id = ids.next();
                 JSONObject friend = joFriendWatch.optJSONObject(id);
@@ -227,15 +351,79 @@ public class FriendWatch extends IdAndName {
                     friend = new JSONObject();
                 }
                 String name = friend.optString("name");
+                if (StringUtil.isEmpty(name)) {
+                    //历史条目名字缺失, 查该账号好友表回填并落盘; 查不到(已删好友)兜底显示ID
+                    name = UserIdMap.getMaskName(id);
+                    if (StringUtil.isEmpty(name)) {
+                        name = UserIdMap.getShowName(id);
+                    }
+                    try {
+                        friend.put("name", name);
+                        needSave = true;
+                    } catch (Throwable ignored) {
+                    }
+                }
                 FriendWatch friendWatch = new FriendWatch(id, name);
                 friendWatch.startTime = friend.optString("startTime", "无");
+                friendWatch.dayGet = friend.optInt("dayGet", 0);
                 friendWatch.weekGet = friend.optInt("weekGet", 0);
-                friendWatch.allGet = friend.optInt("allGet", 0) + friendWatch.weekGet;
+                friendWatch.monthGet = friend.optInt("monthGet", 0);
+                friendWatch.allGet = friend.optInt("allGet", 0);
+                //name保持纯用户名(头像右侧第一行+搜索用), 统计内容放bodyText
+                String showText = "开始统计时间:" + friendWatch.startTime
+                        + "\n日收:" + friendWatch.dayGet + " 周收:" + friendWatch.weekGet
+                        + "\n月收:" + friendWatch.monthGet + " 总收:" + friendWatch.allGet;
+                //被水次数(wateredCount)/浇水次数(wateringCount), 与Statistics的WATEREDCOUNT/WATERINGCOUNT同口径
+                showText = showText + "\n被水次数:" + friend.optInt("wateredCount", 0)
+                        + " 浇水次数:" + friend.optInt("wateringCount", 0);
+                if (friend.has("totalEnergy")) {
+                    //ta的总能量: 每日一次从能量榜更新, 单独一行显示
+                    showText = showText + "\nta的总能量:" + friend.optInt("totalEnergy");
+                }
+                UserEntity userEntity = UserIdMap.get(id);
+                if (userEntity != null) {
+                    //标题行与"不收取能量"列表一致: 用户名|真实姓名(登录名)
+                    friendWatch.titleText = userEntity.getFullName();
+                    //更改时间(extVersion)/成为好友时间(version)为毫秒时间戳, 单删(isDelete)为true时标记
+                    java.text.SimpleDateFormat sdf = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault());
+                    if (userEntity.getRegisterTime() != null && userEntity.getRegisterTime() > 0) {
+                        showText = showText + "\n更改时间:" + sdf.format(new java.util.Date(userEntity.getRegisterTime()));
+                    }
+                    if (userEntity.getFriendTime() != null && userEntity.getFriendTime() > 0) {
+                        showText = showText + " 成为好友:" + sdf.format(new java.util.Date(userEntity.getFriendTime()));
+                    }
+                    if (Boolean.TRUE.equals(userEntity.getIsDelete())) {
+                        friendWatch.delete = true;
+                    }
+                    friendWatch.headImageUrl = userEntity.getHeadImageUrl();
+                    //新UI列表图标取好友头像
+                    friendWatch.icon = userEntity.getHeadImageUrl();
+                }
+                //条目正文上下各空一行, 分割线两侧留空
+                friendWatch.bodyText = "\n" + showText + "\n";
+                joFriendWatch.put(id, friend);
                 list.add(friendWatch);
             }
+            if (needSave) {
+                //补名后的数据回写文件, 下次直接读取
+                writeJo(userId, joFriendWatch);
+            }
+            //按总收>月收>周收>日收降序排列
+            Collections.sort(list, (o1, o2) -> {
+                if (o1.allGet != o2.allGet) {
+                    return o2.allGet - o1.allGet;
+                }
+                if (o1.monthGet != o2.monthGet) {
+                    return o2.monthGet - o1.monthGet;
+                }
+                if (o1.weekGet != o2.weekGet) {
+                    return o2.weekGet - o1.weekGet;
+                }
+                return o2.dayGet - o1.dayGet;
+            });
         } catch (Throwable t) {
-            // 只跳过本次读取：覆写成 {} 会把历史统计抹掉
-            Log.err(TAG, "FriendWatch getList: ", t);
+            Log.error(TAG, "FriendWatch getList: ");
+            Log.printStackTrace(TAG, t);
         }
         return list;
     }

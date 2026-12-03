@@ -66,8 +66,10 @@ public class ProtectEcology extends ModelTask {
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
         modelFields.addField(cooperateWater = new BooleanModelField("cooperateWater", "合种 | 浇水", false));
-        modelFields.addField(cooperateWaterList = new SelectAndCountModelField("cooperateWaterList", "合种 | 日浇水量列表", new LinkedHashMap<>(), CooperateUser::getList, "请填写浇水克数(每日)", 0, 1000).setDependsOn("cooperateWater"));
-        modelFields.addField(cooperateWaterTotalLimitList = new SelectAndCountModelField("cooperateWaterTotalLimitList", "合种 | 总浇水量列表", new LinkedHashMap<>(), CooperateUser::getList, "请填写浇水克数(上限总量)", 0, 1000).setDependsOn("cooperateWater"));
+        // 下限取 10：小于 10g 的浇水量会被服务端判为无效（可浇量不足 10g 直接跳过），
+        // 默认 0 会让用户新勾选的合种项永远浇不上水
+        modelFields.addField(cooperateWaterList = new SelectAndCountModelField("cooperateWaterList", "合种 | 日浇水量列表", new LinkedHashMap<>(), CooperateUser::getList, "请填写浇水克数(每日)；条目需在列表页点「刷新合种列表」后才有", 10, 1000).setDependsOn("cooperateWater"));
+        modelFields.addField(cooperateWaterTotalLimitList = new SelectAndCountModelField("cooperateWaterTotalLimitList", "合种 | 总浇水量列表", new LinkedHashMap<>(), CooperateUser::getList, "请填写浇水克数(上限总量)；条目需在列表页点「刷新合种列表」后才有", 10, 1000).setDependsOn("cooperateWater"));
         modelFields.addField(protectMarathonType = new ChoiceModelField("protectMarathonType", "碳中和 | 马拉松", ProtectType.NONE, ProtectType.nickNames));
         modelFields.addField(protectMarathonList = new SelectAndCountModelField("protectMarathonList", "碳中和 | 马拉松列表", new LinkedHashMap<>(), AlipayMarathon::getList, "请填写助力能量克数(上限总量)").setDependsOn("protectMarathonType"));
         modelFields.addField(protectNewAncientTreeType = new ChoiceModelField("protectNewAncientTreeType", "碳中和 | " + "古树医生", ProtectType.NONE, ProtectType.nickNames));
@@ -98,8 +100,13 @@ public class ProtectEcology extends ModelTask {
     
     @Override
     public void run() {
+        // 合种条目列表要独立刷新：列表是「合种 | 日浇水量列表」勾选项的唯一来源，
+        // 若只在开关打开时才刷新，用户首次开启时列表必为空（先有鸡还是先有蛋的问题），
+        // 且开关关闭期间新增的合种也永远进不了列表。故无论开关如何都刷新一次列表。
+        String uid = UserIdMap.getCurrentUid();
+        refreshCooperateList(uid);
         if (cooperateWater.getValue()) {
-            cooperateWater();
+            cooperateWater(uid);
         }
         if (protectMarathonType.getValue() != ProtectType.NONE || protectNewAncientTreeType.getValue() != ProtectType.NONE) {
             protectCarbon();
@@ -185,13 +192,98 @@ public class ProtectEcology extends ModelTask {
         }
     }
     
-    private static void cooperateWater() {
+    /**
+     * 刷新合种条目列表（只查列表，不浇水）。
+     * <p>列表项来源：{@code queryUserCooperatePlantList} 返回的 cooperatePlants，
+     * 逐个查 {@code queryCooperatePlant} 拿名称写入 {@link CooperationIdMap}。
+     * <p>与「是否浇水」解耦，保证用户还没开开关、还没勾选时也能看到合种条目。
+     * <p>按账号隔离：{@link CooperationIdMap} 是按 uid 分文件的，宿主进程不 load 它，
+     * 跨账号执行时内存里是上一个账号的条目，直接 save 会写串到别的账号。故每次刷新前先按 uid 重载。
+     *
+     * @param userId 目标账号 uid；为空表示当前没有可用账号，直接跳过
+     * @return 刷新到条目返回 true
+     */
+    public static boolean refreshCooperateList(String userId) {
+        if (userId == null || userId.isEmpty()) {
+            return false;
+        }
+        try {
+            // 按账号重载：清掉内存里上一个账号的条目，避免跨账号写串
+            CooperationIdMap.load(userId);
+            JSONObject jo = new JSONObject(CooperateRpcCall.queryUserCooperatePlantList());
+            if (!MessageUtil.checkResultCode(TAG, jo)) {
+                return false;
+            }
+            JSONArray cooperatePlants = jo.optJSONArray("cooperatePlants");
+            if (cooperatePlants == null) {
+                return false;
+            }
+            int count = 0;
+            for (int i = 0; i < cooperatePlants.length(); i++) {
+                JSONObject plant = cooperatePlants.optJSONObject(i);
+                if (plant == null) {
+                    continue;
+                }
+                String cooperationId = plant.optString("cooperationId", "");
+                if (cooperationId.isEmpty()) {
+                    continue;
+                }
+                if (queryCooperateName(cooperationId)) {
+                    count++;
+                }
+            }
+            Log.record("合种列表刷新#" + count + "个合种");
+            return count > 0;
+        }
+        catch (Throwable t) {
+            Log.err(TAG, "refreshCooperateList err:", t);
+            return false;
+        }
+        finally {
+            // 落盘放在 finally：中途抛异常时已收集到的条目仍要写进列表文件，
+            // 否则这轮查到的合种下次打开设置页又不见了
+            try {
+                CooperationIdMap.save(userId);
+            }
+            catch (Throwable t) {
+                Log.err(TAG, "refreshCooperateList save err:", t);
+            }
+        }
+    }
+
+    /** 查合种名称并写入列表缓存；查不到不影响后续流程 */
+    private static boolean queryCooperateName(String cooperationId) {
+        try {
+            JSONObject jo = new JSONObject(CooperateRpcCall.queryCooperatePlant(cooperationId));
+            if (!MessageUtil.checkResultCode(TAG, jo)) {
+                return false;
+            }
+            JSONObject plant = jo.optJSONObject("cooperatePlant");
+            if (plant == null) {
+                return false;
+            }
+            String name = plant.optString("name", "");
+            if (name.isEmpty()) {
+                return false;
+            }
+            CooperationIdMap.add(cooperationId, name);
+            return true;
+        }
+        catch (Throwable t) {
+            Log.err(TAG, "queryCooperateName err:", t);
+            return false;
+        }
+    }
+
+    private static void cooperateWater(String userId) {
+        if (userId == null || userId.isEmpty()) {
+            return;
+        }
         try {
             JSONObject jo = new JSONObject(CooperateRpcCall.queryUserCooperatePlantList());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return;
             }
-            String userId = UserIdMap.getCurrentUid();
             JSONArray cooperatePlants = jo.getJSONArray("cooperatePlants");
             for (int i = 0; i < cooperatePlants.length(); i++) {
                 jo = cooperatePlants.getJSONObject(i);

@@ -787,6 +787,15 @@ public class FileUtil {
         File friendWatchFile = getFile(MAIN_DIRECTORY_FILE, "friendWatch.json");
         return friendWatchFile;
     }
+
+    /** 按账号隔离的好友统计文件：sesame/<userId>/friendWatch.json */
+    public static File getFriendWatchFile(String userId) {
+        File file = new File(CONFIG_DIRECTORY_FILE + "/" + userId, "friendWatch.json");
+        if (file.exists() && file.isDirectory()) {
+            file.delete();
+        }
+        return file;
+    }
     
     public static File getWuaFile() {
         if (wuaFile == null) {

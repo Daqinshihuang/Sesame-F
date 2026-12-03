@@ -339,6 +339,7 @@ public class HanziToPinyin {
             return token;
         } catch (Throwable th) {
             Log.record("字符'" + character + "'转换失败");
+            Log.error("字符'" + character + "'转换失败");
             throw th;
         }
     }
@@ -406,6 +407,7 @@ public class HanziToPinyin {
 
         } catch (Throwable th) {
             Log.record("字符串\"" + input + "\"转换失败");
+            Log.error("字符串\"" + input + "\"转换失败");
             throw th;
         }
     }

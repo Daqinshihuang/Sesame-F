@@ -238,6 +238,55 @@ public class AntOrchardRpcCall {
         return ApplicationHook.requestString("com.alipay.antiepdrawprod.drawSyncantorchard", args);
     }
 
+    /* ============ 助农刮刮乐（好农货抽抽乐 ORCHARD_GOODS_DRAW） ============ */
+
+    /** 助农活动接口版本：与农场首页（20250812.01）不同，勿混用 */
+    public static final String SUPPORT_AGRI_VERSION = "20261022.01";
+
+    /**
+     * 助农刮刮乐-查询活动信息与可刮次数。
+     * periodId 为活动期标识，会随活动更换（当前 ZHAOTONG_APPLE 昭通苹果），换活动后需同步更新。
+     */
+    public static String querySupportAgriActivity(String periodId) {
+        String args = "[{\"periodId\":\"" + periodId + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_commonapp\",\"version\":\"" + SUPPORT_AGRI_VERSION + "\"}]";
+        return ApplicationHook.requestString("com.alipay.antorchard.querySupportAgriActivity", args);
+    }
+
+    /**
+     * 助农刮刮乐-领取助农成就奖励（按阶段领，一个阶段一次）。
+     * <p>阶段奖励在查询响应里以 {@code personal.stages[].claimable=true} 标记可领，
+     * 领完服务端把该标记置回 false，故按阶段逐个调用天然幂等。
+     */
+    public static String claimSupportAgriReward(String periodId, String stageId) {
+        String args = "[{\"periodId\":\"" + periodId + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_commonapp\",\"stageId\":\"" + stageId + "\",\"version\":\"" + SUPPORT_AGRI_VERSION + "\"}]";
+        return ApplicationHook.requestString("com.alipay.antorchard.claimSupportAgriReward", args);
+    }
+
+    /**
+     * 助农刮刮乐-进入活动（返回本轮可刮次数 drawAsset.blance）。
+     * <p>与农场抽抽乐（ANTORCHARD_DRAW_TIMES）是两个活动，sceneCode 必须用 ORCHARD_GOODS_DRAW。
+     */
+    public static String enterDrawActivityGoodsDraw(String activityId) {
+        String args = "[{\"activityId\":\"" + activityId + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD_GOODS_DRAW\",\"source\":\"antorchard\",\"version\":\"" + SUPPORT_AGRI_VERSION + "\"}]";
+        return ApplicationHook.requestString("com.alipay.antiepdrawprod.enterDrawActivityantorchard", args);
+    }
+
+    /**
+     * 助农刮刮乐-单次刮刮乐（余额不足 5 次时用于清零）。
+     */
+    public static String drawGoodsDraw(String activityId) {
+        String args = "[{\"activityId\":\"" + activityId + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD_GOODS_DRAW\",\"source\":\"antorchard\",\"version\":\"" + SUPPORT_AGRI_VERSION + "\"}]";
+        return ApplicationHook.requestString("com.alipay.antiepdrawprod.drawantorchard", args);
+    }
+
+    /**
+     * 助农刮刮乐-批量刮刮乐（一次刮 times 次，奖励直接到账）。
+     */
+    public static String batchDrawantorchard(String activityId, int times) {
+        String args = "[{\"activityId\":\"" + activityId + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD_GOODS_DRAW\",\"source\":\"antorchard\",\"times\":" + times + ",\"version\":\"" + SUPPORT_AGRI_VERSION + "\"}]";
+        return ApplicationHook.requestString("com.alipay.antiepdrawprod.batchDrawantorchard", args);
+    }
+
     /**
      * 农场抽抽乐-完成任务（小游戏/广告等 TODO 任务，尝试自动完成，失败由调用方拉黑）
      * 与 listTaskantorchard 同 facade(antieptask)，参数格式参照庄园 finishTaskopengreen

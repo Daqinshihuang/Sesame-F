@@ -89,7 +89,7 @@ public class NewRpcBridge implements RpcBridge {
                     , bridgeCallbackClazz
             );
         } catch (Exception e) {
-            Log.i(TAG, "get newRpcCallMethod err:");
+            Log.error(TAG, "get newRpcCallMethod err:");
             throw e;
         }
     }

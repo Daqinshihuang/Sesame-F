@@ -359,6 +359,7 @@ public final class MiniProgramCaptureHook {
             hookedKeys.remove("CLS:" + name);
             if (isDebugOn()) {
                 Log.debug("增强抓包hook安装失败[" + name + "]: " + t.getMessage());
+                Log.error("增强抓包hook安装失败[" + name + "]: " + t.getMessage());
             }
         }
     }

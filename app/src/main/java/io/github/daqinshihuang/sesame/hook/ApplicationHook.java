@@ -61,6 +61,7 @@ import io.github.daqinshihuang.sesame.model.base.TaskCommon;
 import io.github.daqinshihuang.sesame.model.extensions.TestRpc;
 import io.github.daqinshihuang.sesame.model.normal.base.BaseModel;
 import io.github.daqinshihuang.sesame.model.task.antMember.AntMemberRpcCall;
+import io.github.daqinshihuang.sesame.model.task.protectEcology.ProtectEcology;
 import io.github.daqinshihuang.sesame.rpc.bridge.NewRpcBridge;
 import io.github.daqinshihuang.sesame.rpc.bridge.OldRpcBridge;
 import io.github.daqinshihuang.sesame.data.AppConfig;
@@ -148,7 +149,7 @@ public class ApplicationHook {
      */
     private static final java.util.Set<String> CONTROL_OPS = new java.util.HashSet<>(java.util.Arrays.asList(
             "restart", "reloadConfig", "execute", "status", "openProfile", "forestQuery", "walkPath",
-            "syncAccounts", "refreshNotice", "switchExecute"));
+            "syncAccounts", "refreshNotice", "switchExecute", "refreshCooperateList"));
     /** 森林查询允许的 method，与扩展页按钮一一对应 */
     private static final java.util.Set<String> FOREST_QUERY_METHODS = new java.util.HashSet<>(java.util.Arrays.asList(
             "getWateredItems", "getWateringItems", "getTreeItems", "getNewTreeItems",
@@ -1814,6 +1815,15 @@ public class ApplicationHook {
             case "openProfile":
                 openFriendProfile(context, userId);
                 return null;
+            case "refreshCooperateList":
+                /*
+                 * 设置页点「刷新合种列表」：让宿主进程查一次合种并写回列表文件。
+                 * <p>合种条目是「合种 | 日浇水量列表」勾选项的唯一来源，而查询需要宿主进程
+                 * 的支付宝上下文（App 进程里发不了这类 RPC），所以由宿主跑。
+                 * <p>反射/网络请求较重，必须丢到后台线程，不能在广播接收的主线程上跑。
+                 */
+                requestCooperateListRefresh(userId);
+                return null;
             case "forestQuery":
                 // group 承载 method：只接受上面那张表里的值，越界一律拒绝
                 if (group == null || !FOREST_QUERY_METHODS.contains(group)) {
@@ -2241,6 +2251,33 @@ public class ApplicationHook {
      * 在宿主（支付宝）进程内打开指定好友的个人主页。
      * <p>必须由本进程发起：模块 App 发的 {@code alipays://} 调用方不是支付宝自身，
      * 会被 {@code appSchemeCheck} 判为不可信而拦掉。
+     * @param userId 好友的支付宝 userId
+     */
+    /**
+     * 设置页点「刷新合种列表」：后台线程里查一次合种并写回列表文件。
+     * <p>查询需要宿主进程的支付宝上下文（App 进程发不了这类 RPC），故由宿主执行。
+     *
+     * @param userId 目标账号 uid；为空表示用宿主当前账号
+     */
+    private static void requestCooperateListRefresh(String userId) {
+        new Thread(() -> {
+            try {
+                String uid = StringUtil.isEmpty(userId) ? UserIdMap.getCurrentUid() : userId;
+                if (StringUtil.isEmpty(uid)) {
+                    Log.record("刷新合种列表失败#没有可用账号");
+                    return;
+                }
+                Log.record("开始刷新合种列表#" + uid);
+                ProtectEcology.refreshCooperateList(uid);
+            } catch (Throwable t) {
+                Log.err("ApplicationHook", "刷新合种列表异常:", t);
+            }
+        }).start();
+    }
+
+    /**
+     * 打开好友主页。
+     * <p>只允许站内已拉黑名单之外的好友：名单外的 userId 会被 {@code appSchemeCheck} 判为不可信而拦掉。
      * @param userId 好友的支付宝 userId
      */
     private static void openFriendProfile(Context context, String userId) {

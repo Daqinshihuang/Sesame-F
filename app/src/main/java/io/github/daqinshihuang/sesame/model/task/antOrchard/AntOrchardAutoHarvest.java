@@ -63,6 +63,7 @@ public class AntOrchardAutoHarvest {
 
             if (!ok) {
                 Log.record(LOG_TAG + "静默失败，跳转前台页面...");
+                Log.error(LOG_TAG + "静默失败，跳转前台页面...");
                 openUrl(FIXED_EXCHANGE_URL);
                 TimeUtil.sleep(getRandomDelay());
             }
@@ -75,7 +76,7 @@ public class AntOrchardAutoHarvest {
             }
             return true;
         } catch (Throwable t) {
-            Log.i(TAG, "harvest err:");
+            Log.error(TAG, "harvest err:");
             Log.printStackTrace(TAG, t);
             return false;
         }
@@ -111,10 +112,11 @@ public class AntOrchardAutoHarvest {
                 return true;
             } else {
                 Log.record(LOG_TAG + "种植" + seedName + "失败: " + jo.optString("resultDesc", "未知错误"));
+                Log.error(LOG_TAG + "种植" + seedName + "失败: " + jo.optString("resultDesc", "未知错误"));
                 return false;
             }
         } catch (Throwable t) {
-            Log.i(TAG, "autoPlant err:");
+            Log.error(TAG, "autoPlant err:");
             Log.printStackTrace(TAG, t);
             return false;
         }
@@ -168,7 +170,7 @@ public class AntOrchardAutoHarvest {
             }
             return first;
         } catch (Throwable t) {
-            Log.i(TAG, "selectFirstSeed err:");
+            Log.error(TAG, "selectFirstSeed err:");
             Log.printStackTrace(TAG, t);
             return null;
         }
@@ -186,11 +188,14 @@ public class AntOrchardAutoHarvest {
             if (data == null || !"OK".equals(data.optString("code"))) {
                 Log.record(LOG_TAG + "兑换列表获取失败: code=" + (data == null ? "null" : data.optString("code"))
                         + " desc=" + (data == null ? "" : data.optString("resultDesc")));
+                Log.error(LOG_TAG + "兑换列表获取失败: code=" + (data == null ? "null" : data.optString("code"))
+                        + " desc=" + (data == null ? "" : data.optString("resultDesc")));
                 return false;
             }
             JSONObject model = data.optJSONObject("model");
             if (model == null) {
                 Log.record(LOG_TAG + "兑换列表获取失败: 无 model");
+                Log.error(LOG_TAG + "兑换列表获取失败: 无 model");
                 return false;
             }
             JSONObject acc = model.optJSONObject("accumulateTimes");
@@ -217,9 +222,10 @@ public class AntOrchardAutoHarvest {
                 return true;
             }
             Log.record(LOG_TAG + "兑换列表获取失败: 无 grownUpRecords");
+            Log.error(LOG_TAG + "兑换列表获取失败: 无 grownUpRecords");
             return false;
         } catch (Throwable t) {
-            Log.i(TAG, "reportExchange err: " + t);
+            Log.error(TAG, "reportExchange err: " + t);
             return false;
         }
     }
@@ -232,7 +238,7 @@ public class AntOrchardAutoHarvest {
             String data = "{\"bizParam\":\"{}\",\"bizType\":\"plantTree.showFruitList\"}";
             return MtopCaller.call(ApplicationHook.getClassLoader(), "mtop.tmall.farm.commonapi.get", data);
         } catch (Throwable t) {
-            Log.i(TAG, "silentFetchExchange err: " + t);
+            Log.error(TAG, "silentFetchExchange err: " + t);
             return null;
         }
     }
@@ -249,7 +255,7 @@ public class AntOrchardAutoHarvest {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             ApplicationHook.getContext().startActivity(intent);
         } catch (Throwable t) {
-            Log.i(TAG, "openUrl err: " + t);
+            Log.error(TAG, "openUrl err: " + t);
         }
     }
 }
