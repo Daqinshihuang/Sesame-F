@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import io.github.daqinshihuang.sesame.ui.HostBridge
+import io.github.daqinshihuang.sesame.ui.glass.GlassSupport
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -1269,9 +1270,26 @@ fun SettingsTab(activity: MiuixMainActivity) {
                             selected = glassLevel == lv,
                             onClick = {
                                 LiquidGlass.setLevel(context, lv)
-                                showGlassLevelDialog = false
+                                // 选增强档时保留弹窗，便于接着调下方的玻璃强度；其他档关闭
+                                if (lv != GlassLevel.ENHANCED) showGlassLevelDialog = false
                             }
                         )
+                    }
+                    // 玻璃强度：仅真玻璃（增强档）出现；低版本提示原因并置灰不可选
+                    if (glassLevel == GlassLevel.ENHANCED) {
+                        Text(
+                            text = "玻璃强度",
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            color = MiuixTheme.colorScheme.onBackground
+                        )
+                        GlassRefraction.entries.forEach { r ->
+                            RadioButtonPreference(
+                                title = "${r.label}（${r.dp}dp）",
+                                summary = if (GlassSupport.canRefract) "边缘折射强度，越大边缘弯曲越明显" else "需要 Android 13 及以上",
+                                selected = LiquidGlass.refraction == r,
+                                onClick = { if (GlassSupport.canRefract) LiquidGlass.setRefraction(context, r) }
+                            )
+                        }
                     }
                 }
             }

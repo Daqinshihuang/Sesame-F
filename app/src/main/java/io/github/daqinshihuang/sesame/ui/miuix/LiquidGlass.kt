@@ -27,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,7 +46,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import io.github.daqinshihuang.sesame.ui.glass.GlassSupport
+import io.github.daqinshihuang.sesame.ui.glass.DropletDragState
+import io.github.daqinshihuang.sesame.ui.glass.dropletGlass
+import io.github.daqinshihuang.sesame.ui.glass.liquidGlass
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -81,6 +88,17 @@ enum class GlassLevel(val code: Int, val label: String, val summary: String) {
     }
 }
 
+/** 玻璃折射强度：仅真玻璃（API 33+ 增强档）生效，对应 refractionHeight/refractionAmount 的 dp 值 */
+enum class GlassRefraction(val code: Int, val dp: Int, val label: String) {
+    WEAK(0, 16, "弱"),
+    MEDIUM(1, 24, "中"),
+    STRONG(2, 32, "强");
+
+    companion object {
+        fun fromCode(code: Int): GlassRefraction = entries.firstOrNull { it.code == code } ?: MEDIUM
+    }
+}
+
 /** 某一档位的视觉参数；卡片与底栏共用同一套来源，避免不同页面观感漂移 */
 internal data class GlassSpec(
     val surfaceTop: Float,
@@ -98,6 +116,7 @@ object LiquidGlass {
 
     private const val PREFS_NAME = "sesame_f_ui_state"
     private const val KEY_LEVEL = "liquid_glass_level"
+    private const val KEY_REFRACTION = "liquid_glass_refraction"
     /** 旧版布尔开关，仅用于迁移，不再写入 */
     private const val KEY_ENABLED = "liquid_glass_enabled"
     private const val KEY_MONET = "monet_enabled"
@@ -107,6 +126,10 @@ object LiquidGlass {
 
     /** 液态玻璃档位；默认增强，读取本地偏好后覆盖 */
     var level by mutableStateOf(GlassLevel.ENHANCED)
+        private set
+
+    /** 玻璃折射强度；默认中档，读取本地偏好后覆盖 */
+    var refraction by mutableStateOf(GlassRefraction.MEDIUM)
         private set
 
     /** 实际生效档位：设备不支持 RenderEffect 时，增强档自动降为标准档 */
@@ -150,6 +173,7 @@ object LiquidGlass {
             migrated
         }
         monetEnabled = sp.getBoolean(KEY_MONET, true)
+        refraction = GlassRefraction.fromCode(sp.getInt(KEY_REFRACTION, GlassRefraction.MEDIUM.code))
         floatingNavEnabled = sp.getBoolean(KEY_FLOATING_NAV, true)
         loaded = true
     }
@@ -158,6 +182,12 @@ object LiquidGlass {
         level = value
         loaded = true
         prefs(context).edit().putInt(KEY_LEVEL, value.code).apply()
+    }
+
+    fun setRefraction(context: Context, value: GlassRefraction) {
+        refraction = value
+        loaded = true
+        prefs(context).edit().putInt(KEY_REFRACTION, value.code).apply()
     }
 
     fun setMonetEnabled(context: Context, value: Boolean) {
@@ -318,8 +348,15 @@ fun FloatingGlassNavBar(
     }
     val shape = remember { RoundedCornerShape(percent = 50) }
 
+    // 真·边缘折射：仅增强档且 API 33+；低版本回退到下方的磨砂模糊 blur
+    val density = LocalDensity.current
+    val canRefract = level == GlassLevel.ENHANCED && GlassSupport.canRefract
+    val refractionHeightPx = with(density) { LiquidGlass.refraction.dp.dp.toPx() }
+    val glassBlurPx = with(density) { 4.dp.toPx() }
+
     // 底栏相对父容器（被录制的那个 Box）的偏移，用于把内容快照对齐到底栏位置
     var offsetInParent by remember { mutableStateOf(IntOffset.Zero) }
+    var navPositionInRoot by remember { mutableStateOf(Offset.Zero) }
 
     Box(
         modifier = modifier
@@ -328,6 +365,7 @@ fun FloatingGlassNavBar(
             .onGloballyPositioned { coords ->
                 val pos = coords.positionInParent()
                 offsetInParent = IntOffset(pos.x.toInt(), pos.y.toInt())
+                navPositionInRoot = coords.positionInRoot()
             }
             .clip(shape)
             .background(
@@ -362,12 +400,24 @@ fun FloatingGlassNavBar(
                 shape = shape
             )
     ) {
-        // 1) 身后内容的模糊快照（仅增强档，真实 backdrop blur）
-        if (blur != null && backdrop != null) {
+        // 1) 身后内容快照：API 33+ 走真边缘折射（饱和度→模糊→折射），31/32 降级为磨砂模糊
+        if (backdrop != null && (canRefract || blur != null)) {
             Box(
                 Modifier
                     .matchParentSize()
-                    .graphicsLayer { renderEffect = blur }
+                    .then(
+                        when {
+                            canRefract -> Modifier.liquidGlass(
+                                enabled = true,
+                                cornerRadiusPx = 0f, // 0 = 全圆角胶囊，随尺寸自适应
+                                refractionHeightPx = refractionHeightPx,
+                                refractionAmountPx = -refractionHeightPx,
+                                blurRadiusPx = glassBlurPx,
+                            )
+                            blur != null -> Modifier.graphicsLayer { renderEffect = blur }
+                            else -> Modifier
+                        }
+                    )
                     .drawBehind {
                         translate(-offsetInParent.x.toFloat(), -offsetInParent.y.toFloat()) {
                             drawLayer(backdrop)
@@ -398,24 +448,52 @@ fun FloatingGlassNavBar(
         // 拖拽中的临时高亮项：拖动手指经过时实时预览，松手才真正切换
         var dragIndex by remember { mutableStateOf<Int?>(null) }
         val activeIndex = dragIndex ?: selectedIndex
+        val dropletScope = rememberCoroutineScope()
+        val dropletStates = remember(items.size) { List(items.size) { DropletDragState() } }
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(items.size) {
+                .pointerInput(items.size, glass) {
+                    var dropletIndex: Int? = null
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
-                            dragIndex = (offset.x / size.width * items.size)
+                            val index = (offset.x / size.width * items.size)
                                 .toInt().coerceIn(0, items.size - 1)
+                            dragIndex = index
+                            if (glass) {
+                                dropletIndex = index
+                                dropletStates[index].onDragStart(dropletScope)
+                            }
                         },
-                        onHorizontalDrag = { change, _ ->
-                            dragIndex = (change.position.x / size.width * items.size)
+                        onHorizontalDrag = { change, dragAmount ->
+                            val index = (change.position.x / size.width * items.size)
                                 .toInt().coerceIn(0, items.size - 1)
+                            dragIndex = index
+                            if (glass) {
+                                if (dropletIndex != index) {
+                                    dropletIndex?.let { dropletStates[it].onDragEnd(dropletScope) }
+                                    dropletStates[index].onDragStart(dropletScope)
+                                    dropletIndex = index
+                                }
+                                val itemWidth = size.width.toFloat() / items.size
+                                dropletStates[index].onMove(dropletScope, dragAmount / itemWidth)
+                            }
                         },
                         onDragEnd = {
                             dragIndex?.let(onSelect)
                             dragIndex = null
+                            if (glass) {
+                                dropletIndex?.let { dropletStates[it].onDragEnd(dropletScope) }
+                            }
+                            dropletIndex = null
                         },
-                        onDragCancel = { dragIndex = null }
+                        onDragCancel = {
+                            dragIndex = null
+                            if (glass) {
+                                dropletIndex?.let { dropletStates[it].onDragEnd(dropletScope) }
+                            }
+                            dropletIndex = null
+                        }
                     )
                 }
                 .padding(horizontal = 10.dp),
@@ -424,34 +502,64 @@ fun FloatingGlassNavBar(
         ) {
             items.forEachIndexed { index, item ->
                 val selected = index == activeIndex
-                Column(
+                var tabPositionInRoot by remember { mutableStateOf(Offset.Zero) }
+                Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        // 上下留白，让选中项呈现独立的液态胶囊（c001apk 的 primaryContainer 选中底）
+                        // 上下留白，让选中项呈现独立的液态胶囊
                         .padding(vertical = 7.dp)
-                        .clip(RoundedCornerShape(percent = 50))
-                        .background(
-                            if (selected) scheme.primary.copy(alpha = if (level == GlassLevel.ENHANCED) 0.18f else 0.14f)
-                            else Color.Transparent
-                        )
-                        .clickable { onSelect(index) },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
                 ) {
-                    Icon(
-                        imageVector = item.icon,
-                        contentDescription = item.label,
-                        tint = if (selected) scheme.primary else scheme.onSurfaceVariantSummary,
-                        modifier = Modifier.size(23.dp)
+                    // 液滴只折射当前按压 tab 的背景快照；静止与低版本均不运行 shader。
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .onGloballyPositioned { coords ->
+                                tabPositionInRoot = coords.positionInRoot()
+                            }
+                            .dropletGlass(
+                                shape = shape,
+                                onTap = { onSelect(index) },
+                                enabled = glass,
+                                refractionEnabled = canRefract,
+                                dragState = dropletStates[index],
+                                tint = if (selected) {
+                                    scheme.primary.copy(
+                                        alpha = if (level == GlassLevel.ENHANCED) 0.18f else 0.14f
+                                    )
+                                } else {
+                                    Color.Transparent
+                                },
+                                backdrop = backdrop,
+                                backdropOffset = {
+                                    IntOffset(
+                                        x = offsetInParent.x +
+                                            (tabPositionInRoot.x - navPositionInRoot.x).toInt(),
+                                        y = offsetInParent.y +
+                                            (tabPositionInRoot.y - navPositionInRoot.y).toInt()
+                                    )
+                                }
+                            )
                     )
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        text = item.label,
-                        fontSize = 11.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (selected) scheme.primary else scheme.onSurfaceVariantSummary
-                    )
+                    Column(
+                        modifier = Modifier.matchParentSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = item.label,
+                            tint = if (selected) scheme.primary else scheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(23.dp)
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = item.label,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) scheme.primary else scheme.onSurfaceVariantSummary
+                        )
+                    }
                 }
             }
         }
