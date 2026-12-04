@@ -436,6 +436,9 @@ fun MainScreen(activity: MiuixMainActivity) {
             Box(
                 Modifier
                     .fillMaxSize()
+                    // 快照必须包含不透明底色；否则透明像素会把底栏黑影透进来，
+                    // 折射时也会采到透明黑，整片玻璃因此发暗。
+                    .background(MiuixTheme.colorScheme.surface)
                     .drawWithContent {
                         if (useGlassBackdrop) {
                             backdropLayer.record(

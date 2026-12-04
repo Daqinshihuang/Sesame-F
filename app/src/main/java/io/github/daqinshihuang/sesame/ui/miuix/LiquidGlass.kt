@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -220,13 +221,12 @@ object LiquidGlass {
     }
 
     /**
-     * 底栏参数：比卡片透得多，才谈得上「完全悬浮的通透玻璃」。
-     * 之前 0.72/0.55 的 surface 覆盖会把身后内容压成一块暗板（暗色主题下尤其明显）。
+     * 底栏表面色会画在页面快照「之上」：既保留透视，又提供足够的亮度和白色反射。
      */
     internal fun navSpec(level: GlassLevel): GlassSpec = when (level) {
         GlassLevel.OFF -> GlassSpec(0.96f, 0.96f, 0f, 0f, 0f, null)
-        GlassLevel.STANDARD -> GlassSpec(0.34f, 0.20f, 0.70f, 0.24f, 0.30f, 30f)
-        GlassLevel.ENHANCED -> GlassSpec(0.22f, 0.10f, 0.88f, 0.26f, 0.36f, 30f)
+        GlassLevel.STANDARD -> GlassSpec(0.44f, 0.26f, 0.75f, 0.28f, 0.42f, 30f)
+        GlassLevel.ENHANCED -> GlassSpec(0.34f, 0.18f, 0.95f, 0.38f, 0.58f, 30f)
     }
 
     /** 仅在支持时返回模糊效果；调用方需判空 */
@@ -383,13 +383,26 @@ fun FloatingGlassNavBar(
                 val pos = coords.positionInParent()
                 offsetInParent = IntOffset(pos.x.toInt(), pos.y.toInt())
             }
-            // c001apk：按压时整条底栏随液滴一起轻微膨胀、松手流畅回落。
-            // 注意：不能在这里加黑色投影——半透明玻璃会把背后的黑影透出来，正是「整体发暗」的根因。
+            // 胶囊与整栏共用同一条缩放曲线，按压和松手不再分成两个动画。
             .graphicsLayer {
-                val s = 1f + 0.02f * dropletState.progress
+                val s = 1f + (dropletState.scaleX - 1f) * 0.28f
                 scaleX = s
                 scaleY = s
             }
+            // 页面快照现已包含不透明底色，黑影只会落在外部，不会透过玻璃形成灰黑内芯。
+            .then(
+                if (glass && backdrop != null) {
+                    Modifier.shadow(
+                        elevation = 22.dp,
+                        shape = shape,
+                        clip = false,
+                        ambientColor = Color(0x14000000),
+                        spotColor = Color(0x24000000)
+                    )
+                } else {
+                    Modifier
+                }
+            )
             .clip(shape)
             .background(
                 if (glass) {
@@ -448,7 +461,7 @@ fun FloatingGlassNavBar(
                     }
             )
         }
-        // 2) 玻璃高光：顶部一道亮边 + 选中项内发光
+        // 2) 表面提亮必须位于快照之上；画在快照下面会被不透明页面完全盖住。
         if (glass) {
             Box(
                 Modifier
@@ -456,12 +469,21 @@ fun FloatingGlassNavBar(
                     .drawBehind {
                         drawRect(
                             Brush.verticalGradient(
+                                listOf(
+                                    scheme.surface.copy(alpha = spec.surfaceTop),
+                                    scheme.surface.copy(alpha = spec.surfaceBottom)
+                                )
+                            )
+                        )
+                        drawRect(Color.White.copy(alpha = if (level == GlassLevel.ENHANCED) 0.07f else 0.04f))
+                        drawRect(
+                            Brush.verticalGradient(
                                 colors = listOf(
                                     Color.White.copy(alpha = spec.highlight),
                                     Color.Transparent
                                 ),
                                 startY = 0f,
-                                endY = size.height * 0.6f
+                                endY = size.height * 0.68f
                             )
                         )
                     }
@@ -476,17 +498,20 @@ fun FloatingGlassNavBar(
         LaunchedEffect(Unit) { dropletState.snapToIndex(dropletScope, selectedIndex) }
         LaunchedEffect(selectedIndex) { dropletState.animateToIndex(dropletScope, selectedIndex) }
 
-        // 液滴透镜画在 tab 行「之下」：真实图标始终 crisp 地浮在透镜上方，
-        // 透镜只负责「身后页面 + 玻璃膜 + 边缘折射」，不再复制图标（避免重影/跑偏）。
-        if (glass && rowSize.width > 0) {
+        // 同一颗胶囊负责静止、按压和滑动：没有静止胶囊 / 活动液滴两套绘制互相接管。
+        // 图标始终在上方 crisp 绘制，胶囊只负责页面透镜与玻璃高光。
+        if (rowSize.width > 0) {
             DropletOverlay(
                 state = dropletState,
                 tabCount = items.size,
                 rowSize = rowSize,
                 rowPosInBar = rowPosInBar,
                 shape = shape,
+                glass = glass,
+                capsuleAlpha = if (level == GlassLevel.ENHANCED) 1f else 0.7f,
+                accent = scheme.primary,
                 surfaceTint = scheme.surface,
-                backdrop = backdrop,
+                backdrop = if (glass) backdrop else null,
                 navOffsetInBackdrop = offsetInParent,
                 canRefract = canRefract,
             )
@@ -552,17 +577,17 @@ fun FloatingGlassNavBar(
                                                     .coerceIn(0, items.size - 1)
                                                 dropletState.onDrag(
                                                     dropletScope, value,
-                                                    vel / items.size.coerceAtLeast(1)
+                                                    vel
                                                 )
                                             }
                                         } else {
                                             // Release / Cancel：结束本次手势
                                             if (dragging) {
-                                                val settle = (dragIndex
+                                                val nearest = (dragIndex
                                                     ?: dropletState.position.roundToInt())
                                                     .coerceIn(0, items.size - 1)
+                                                val settle = dropletState.onReleaseToIndex(dropletScope, nearest)
                                                 dragIndex = null
-                                                dropletState.onReleaseToIndex(dropletScope, settle)
                                                 if (settle != selectedIndex) {
                                                     dropletState.markGestureSelection(settle)
                                                 }
@@ -594,38 +619,8 @@ fun FloatingGlassNavBar(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        // 上下留白，让选中项呈现独立的液态胶囊
                         .padding(vertical = 7.dp)
                 ) {
-                    // 静止选中胶囊：白色玻璃高光为主、主色只作极淡底色，
-                    // 这样读起来是「一片透明玻璃」而不是「一块着色药丸」。
-                    if (selected) {
-                        val capAlpha = if (level == GlassLevel.ENHANCED) 1f else 0.7f
-                        Box(
-                            Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = GlassSpringSpec.CAPSULE_H_INSET_DP.dp)
-                                .clip(shape)
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color.White.copy(alpha = 0.20f * capAlpha),
-                                            scheme.primary.copy(alpha = 0.10f * capAlpha)
-                                        )
-                                    )
-                                )
-                                .border(
-                                    width = 0.6.dp,
-                                    brush = Brush.verticalGradient(
-                                        listOf(
-                                            Color.White.copy(alpha = 0.55f * capAlpha),
-                                            Color.White.copy(alpha = 0.06f * capAlpha)
-                                        )
-                                    ),
-                                    shape = shape
-                                )
-                        )
-                    }
                     Column(
                         modifier = Modifier.matchParentSize(),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -652,9 +647,9 @@ fun FloatingGlassNavBar(
 }
 
 /**
- * 单一滑动液滴叠加层，位于真实图标之下。
+ * 唯一选中胶囊：静止、按压与拖拽始终由这里绘制。
  *
- * 只折射身后页面，不复制图标、不画黑色阴影；静止时不占位也不持有 shader。
+ * 静止时画清晰的页面透镜与玻璃膜，不附加 shader；按压后才启用低模糊折射。
  */
 @Composable
 private fun DropletOverlay(
@@ -663,6 +658,9 @@ private fun DropletOverlay(
     rowSize: IntSize,
     rowPosInBar: Offset,
     shape: RoundedCornerShape,
+    glass: Boolean,
+    capsuleAlpha: Float,
+    accent: Color,
     surfaceTint: Color,
     backdrop: GraphicsLayer?,
     navOffsetInBackdrop: IntOffset,
@@ -693,9 +691,6 @@ private fun DropletOverlay(
         }
     }
 
-    val active = state.progress > 0.001f || abs(state.scaleX - 1f) > 0.001f
-    if (!active) return
-
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
@@ -725,43 +720,52 @@ private fun DropletOverlay(
                 )
                 .drawBehind {
                     val p = state.progress
-                    if (p <= 0f) return@drawBehind
                     val centerX = rowPosInBar.x + tabWidth * (state.position + 0.5f)
                     val centerY = rowPosInBar.y + rowSize.height / 2f
                     val left = centerX - dropletW / 2f
                     val top = centerY - dropletH / 2f
 
-                    // 清晰页面快照经低模糊、高折射产生可见的边缘弯曲。
+                    // 静止也是同一颗清晰透镜；按下后仅由 graphicsLayer 增加折射，不切换组件。
                     if (backdrop != null) {
                         translate(
                             -(navOffsetInBackdrop.x + left),
                             -(navOffsetInBackdrop.y + top)
                         ) { drawLayer(backdrop) }
                     } else {
-                        drawRect(surfaceTint.copy(alpha = 0.16f * p))
+                        drawRect(surfaceTint.copy(alpha = if (glass) 0.16f else 0.12f * capsuleAlpha))
                     }
 
-                    // 极淡玻璃膜与顶部柔光，只用亮色，不再叠任何黑色阴影。
-                    drawRect(surfaceTint.copy(alpha = 0.08f * p))
-                    drawRect(Color.White.copy(alpha = 0.08f * p))
+                    // 静止玻璃膜持续存在，避免按压开始 / 结束时闪变或出现第二颗胶囊。
                     drawRect(
                         Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.20f * p),
-                                Color.Transparent
-                            ),
-                            startY = 0f,
-                            endY = size.height * 0.55f
+                            listOf(
+                                Color.White.copy(alpha = 0.20f * capsuleAlpha),
+                                accent.copy(alpha = 0.10f * capsuleAlpha)
+                            )
                         )
                     )
+                    if (glass && p > 0f) {
+                        drawRect(surfaceTint.copy(alpha = 0.06f * p))
+                        drawRect(Color.White.copy(alpha = 0.08f * p))
+                        drawRect(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.24f * p),
+                                    Color.Transparent
+                                ),
+                                startY = 0f,
+                                endY = size.height * 0.55f
+                            )
+                        )
+                    }
 
                     val strokeW = with(density) { 1.dp.toPx() }
                     val radius = (minOf(size.width, size.height) - strokeW) * 0.5f
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             listOf(
-                                Color.White.copy(alpha = 0.58f * p),
-                                Color.White.copy(alpha = 0.05f * p)
+                                Color.White.copy(alpha = (0.55f + 0.10f * p) * capsuleAlpha),
+                                Color.White.copy(alpha = (0.06f + 0.06f * p) * capsuleAlpha)
                             )
                         ),
                         topLeft = Offset(strokeW / 2f, strokeW / 2f),
