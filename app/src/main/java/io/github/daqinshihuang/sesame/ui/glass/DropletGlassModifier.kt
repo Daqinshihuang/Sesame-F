@@ -117,7 +117,7 @@ fun Modifier.dropletGlass(
             clip = true
             val currentEffects = effects
             if (state.progress > 0f && currentEffects != null) {
-                currentEffects.update(state.progress)
+                currentEffects.update(state.progress, abs(state.stretch))
                 renderEffect = currentEffects.renderEffect
             } else {
                 // 性能红线：静止时不持有任何 shader 效果，只走下方纯色绘制。
@@ -143,7 +143,8 @@ fun Modifier.dropletGlass(
                 drawRect(currentTint)
             }
             if (currentProgress > 0f && currentEffects != null) {
-                currentEffects.update(currentProgress)
+                // graphicsLayer 已按当前速度更新过 uniform，这里只补一次以拿内阴影
+                currentEffects.update(currentProgress, abs(state.stretch))
                 drawRect(currentEffects.innerShadowBrush)
             }
         }
@@ -160,7 +161,8 @@ internal data class GlassCornerRadii(
 internal class DropletEffectHolder(
     val renderEffect: ComposeRenderEffect,
     val innerShadowBrush: ShaderBrush,
-    val update: (Float) -> Unit,
+    /** progress 0..1；speed 0..1（拖拽速度），用于让色散随速度增强。 */
+    val update: (progress: Float, speed: Float) -> Unit,
 )
 
 internal object DropletApi33 {
@@ -217,11 +219,16 @@ internal object DropletApi33 {
         return DropletEffectHolder(
             renderEffect = effect,
             innerShadowBrush = innerShadowBrush,
-            update = { progress ->
+            update = { progress, speed ->
                 // 折射带按实际高度钳制，且 amount 取负（参考：KernelSU 传负值）。
                 val band = minOf(refractionHeightPx, heightPx * REFRACTION_FRACTION)
                 dropletShader.setFloatUniform("refractionHeight", band * progress)
                 dropletShader.setFloatUniform("refractionAmount", -band * AMOUNT_RATIO * progress)
+                // 色散随拖拽速度增强：静止按压时克制，快速拖动时出现彩色边缘
+                dropletShader.setFloatUniform(
+                    "chromaticAberration",
+                    (0.35f + 1.1f * speed) * progress
+                )
                 innerShadowShader.setFloatUniform("alpha", 0.18f * progress)
             }
         )

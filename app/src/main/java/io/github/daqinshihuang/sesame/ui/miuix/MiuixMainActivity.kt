@@ -400,9 +400,9 @@ fun MainScreen(activity: MiuixMainActivity) {
     val backdropLayer = rememberGraphicsLayer()
     LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
     val floatingNav = LiquidGlass.floatingNavEnabled
-    // 只有「悬浮底栏 + 液态玻璃 + 设备支持」三者同时成立时才需要录制内容做 backdrop blur，
-    // 否则跳过离屏录制，避免每帧白做一次开销
-    val useGlassBackdrop = floatingNav && LiquidGlass.effectiveLevel == GlassLevel.ENHANCED
+    // 悬浮底栏 + 液态玻璃（标准或增强）时录制内容做 backdrop；
+    // 标准档在 API 31/32 也能用 RenderEffect 磨砂，不再只有增强档才通透
+    val useGlassBackdrop = floatingNav && LiquidGlass.effectiveLevel != GlassLevel.OFF
 
     Scaffold(
         bottomBar = {

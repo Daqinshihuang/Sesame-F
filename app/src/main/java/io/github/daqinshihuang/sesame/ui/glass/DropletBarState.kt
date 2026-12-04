@@ -79,13 +79,18 @@ class DropletBarState(private val tabCount: Int) {
         }
     }
 
-    /** DOWN：吸附到按下的项并鼓起。 */
+    /** DOWN：液滴滑到按下的项并鼓起（用弹簧滑行而非瞬移，避免「闪一下就换位」的生硬感）。 */
     fun onPress(scope: CoroutineScope, index: Int) {
         releaseJob?.cancel()
-        dragging = false
-        scope.launch {
-            val target = clampIndex(index.toFloat())
-            posAnim.snapTo(target); position = target
+        val target = clampIndex(index.toFloat())
+        if (dragging || abs(posAnim.value - target) > 0.01f) {
+            dragging = false
+            scope.launch {
+                // snapTo 会取消上一条动画；这里用 value 弹簧滑过去，按下即有液态流动感。
+                posAnim.animateTo(target, GlassSpringSpec.value) { position = value }
+            }
+        } else {
+            dragging = false
         }
         pressIn(scope)
     }

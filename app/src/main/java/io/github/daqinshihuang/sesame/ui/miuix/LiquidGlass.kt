@@ -32,13 +32,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.RenderEffect as ComposeRenderEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -221,11 +223,14 @@ object LiquidGlass {
         GlassLevel.ENHANCED -> GlassSpec(0.88f, 0.70f, 0.60f, 0.10f, 0.34f, 30f)
     }
 
-    /** 底栏参数：比卡片更透一点，让身后内容透出来 */
+    /**
+     * 底栏参数：比卡片透得多，才谈得上「完全悬浮的通透玻璃」。
+     * 之前 0.72/0.55 的 surface 覆盖会把身后内容压成一块暗板（暗色主题下尤其明显）。
+     */
     internal fun navSpec(level: GlassLevel): GlassSpec = when (level) {
         GlassLevel.OFF -> GlassSpec(0.96f, 0.96f, 0f, 0f, 0f, null)
-        GlassLevel.STANDARD -> GlassSpec(0.84f, 0.70f, 0.60f, 0.16f, 0.26f, null)
-        GlassLevel.ENHANCED -> GlassSpec(0.72f, 0.55f, 0.75f, 0.15f, 0.30f, 30f)
+        GlassLevel.STANDARD -> GlassSpec(0.34f, 0.20f, 0.70f, 0.24f, 0.30f, 30f)
+        GlassLevel.ENHANCED -> GlassSpec(0.22f, 0.10f, 0.88f, 0.26f, 0.36f, 30f)
     }
 
     /** 仅在支持时返回模糊效果；调用方需判空 */
@@ -353,7 +358,8 @@ fun FloatingGlassNavBar(
     val glass = level != GlassLevel.OFF
     val spec = LiquidGlass.navSpec(level)
     val blur = remember(level) {
-        if (level == GlassLevel.ENHANCED) spec.blurRadius?.let { LiquidGlass.blurEffect(it) } else null
+        // API 31+ 的磨砂模糊在「标准」档也启用：只要不是关闭档，就让身后内容透出来
+        if (level != GlassLevel.OFF) spec.blurRadius?.let { LiquidGlass.blurEffect(it) } else null
     }
     val shape = remember { RoundedCornerShape(percent = 50) }
 
@@ -361,7 +367,9 @@ fun FloatingGlassNavBar(
     val density = LocalDensity.current
     val canRefract = level == GlassLevel.ENHANCED && GlassSupport.canRefract
     val refractionHeightPx = with(density) { LiquidGlass.refraction.dp.dp.toPx() }
-    val glassBlurPx = with(density) { 4.dp.toPx() }
+    // 折射量取高度的 1.4 倍（KernelSU 比例），边缘弯曲更明显，才有「液态」而不是「磨砂」
+    val refractionAmountPx = -refractionHeightPx * 1.4f
+    val glassBlurPx = with(density) { 6.dp.toPx() }
 
     // 底栏相对父容器（被录制的那个 Box）的偏移，用于把内容快照对齐到底栏位置
     var offsetInParent by remember { mutableStateOf(IntOffset.Zero) }
@@ -370,6 +378,8 @@ fun FloatingGlassNavBar(
         modifier = modifier
             .fillMaxWidth()
             .height(64.dp)
+            // 悬浮感：投影让胶囊从页面「浮起来」，而不是贴在内容上一块色板
+            .shadow(elevation = 16.dp, shape = shape, clip = false)
             .onGloballyPositioned { coords ->
                 val pos = coords.positionInParent()
                 offsetInParent = IntOffset(pos.x.toInt(), pos.y.toInt())
@@ -418,7 +428,7 @@ fun FloatingGlassNavBar(
                                 enabled = true,
                                 cornerRadiusPx = 0f, // 0 = 全圆角胶囊，随尺寸自适应
                                 refractionHeightPx = refractionHeightPx,
-                                refractionAmountPx = -refractionHeightPx,
+                                refractionAmountPx = refractionAmountPx,
                                 blurRadiusPx = glassBlurPx,
                             )
                             blur != null -> Modifier.graphicsLayer { renderEffect = blur }
@@ -465,37 +475,24 @@ fun FloatingGlassNavBar(
         LaunchedEffect(Unit) { dropletState.snapToIndex(dropletScope, selectedIndex) }
         LaunchedEffect(selectedIndex) { dropletState.animateToIndex(dropletScope, selectedIndex) }
 
-        // 3) 单一液滴叠加层（画在 tab 行之前 → 真实图标始终 crisp 地浮在透镜之上，
-        //    按压时透镜在图标后/周围膨胀，不再盖住图标变成染色虚影）。
-        //    仅按压/拖动时显现，折射「页面 + 放大主色 tab 副本」。
-        if (glass && rowSize.width > 0) {
-            DropletOverlay(
-                state = dropletState,
-                tabCount = items.size,
-                rowSize = rowSize,
-                rowPosInBar = rowPosInBar,
-                shape = shape,
-                accent = scheme.primary,
-                backdrop = backdrop,
-                navOffsetInBackdrop = offsetInParent,
-                tabRowLayer = tabRowLayer,
-                canRefract = canRefract,
-            )
-        }
-
-        // 4) tab 行：真实图标保持原尺寸 crisp 绘制在透镜之上
+        // tab 行：真实图标保持 crisp 绘制；仅在液滴活动时录到图层供透镜放大采样
         Row(
             modifier = Modifier
                 .fillMaxSize()
                 .onGloballyPositioned { rowPosInBar = it.positionInParent() }
                 .onSizeChanged { rowSize = it }
                 .drawWithContent {
-                    tabRowLayer.record(
-                        density = this@drawWithContent,
-                        layoutDirection = layoutDirection,
-                        size = IntSize(size.width.toInt(), size.height.toInt())
-                    ) { this@drawWithContent.drawContent() }
-                    drawLayer(tabRowLayer)
+                    // 只在液滴活动时录制整行，静止时不重复录制（性能红线）
+                    if (dropletState.progress > 0.001f || dropletState.isDragging) {
+                        tabRowLayer.record(
+                            density = this@drawWithContent,
+                            layoutDirection = layoutDirection,
+                            size = IntSize(size.width.toInt(), size.height.toInt())
+                        ) { this@drawWithContent.drawContent() }
+                        drawLayer(tabRowLayer)
+                    } else {
+                        drawContent()
+                    }
                 }
                 .then(
                     // 单一手势源：tap 与 horizontal drag 统一处理，彻底消除两套手势抢事件的顿挫
@@ -591,9 +588,8 @@ fun FloatingGlassNavBar(
                         // 上下留白，让选中项呈现独立的液态胶囊
                         .padding(vertical = 7.dp)
                 ) {
-                    // 静止选中胶囊（无 shader）：垂直渐变（顶部高光）+ 主色描边，
-                    // 透出底部已模糊的页面内容，静止态即呈现明确的玻璃胶囊质感；
-                    // 按下时由后方液滴叠加层做放大 + 色散。
+                    // 静止选中胶囊：白色玻璃高光为主、主色只作极淡底色，
+                    // 这样读起来是「一片透明玻璃」而不是「一块着色药丸」。
                     if (selected) {
                         val capAlpha = if (level == GlassLevel.ENHANCED) 1f else 0.7f
                         Box(
@@ -603,12 +599,21 @@ fun FloatingGlassNavBar(
                                 .background(
                                     Brush.verticalGradient(
                                         colors = listOf(
-                                            scheme.primary.copy(alpha = 0.26f * capAlpha),
-                                            scheme.primary.copy(alpha = 0.12f * capAlpha)
+                                            Color.White.copy(alpha = 0.20f * capAlpha),
+                                            scheme.primary.copy(alpha = 0.10f * capAlpha)
                                         )
                                     )
                                 )
-                                .border(0.5.dp, scheme.primary.copy(alpha = 0.32f * capAlpha), shape)
+                                .border(
+                                    width = 0.6.dp,
+                                    brush = Brush.verticalGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.55f * capAlpha),
+                                            Color.White.copy(alpha = 0.06f * capAlpha)
+                                        )
+                                    ),
+                                    shape = shape
+                                )
                         )
                     }
                     Column(
@@ -633,6 +638,24 @@ fun FloatingGlassNavBar(
                 }
             }
         }
+
+        // 液滴透镜画在 tab 行之上：按下时像一滴玻璃抬起，放大并弯折其下的图标（iOS 26 行为）。
+        // 静止时 DropletOverlay 直接 return，不占位、不跑 shader。
+        if (glass && rowSize.width > 0) {
+            DropletOverlay(
+                state = dropletState,
+                tabCount = items.size,
+                rowSize = rowSize,
+                rowPosInBar = rowPosInBar,
+                shape = shape,
+                accent = scheme.primary,
+                surfaceTint = scheme.surface,
+                backdrop = backdrop,
+                navOffsetInBackdrop = offsetInParent,
+                tabRowLayer = tabRowLayer,
+                canRefract = canRefract,
+            )
+        }
     }
 }
 
@@ -640,8 +663,8 @@ fun FloatingGlassNavBar(
  * 单一滑动液滴叠加层（对照 WeChat-LiquidGlass 的 DropletPanel）。
  *
  * 静止时完全不绘制、不持有 shader（性能红线）；按压/拖动时由 [DropletOverlay] 的
- * drawBehind 合成 CombinedBackdrop：页面背景 + 一份 1.2× 放大、主色染色的 tab 副本，
- * 再经「模糊→饱和→边缘折射+七通道色散」的 RenderEffect 链弯折，形成液态鼓起观感。
+ * drawBehind 合成：页面快照 + 放大的图标副本 + 极淡玻璃底色，再经
+ * 「模糊→饱和→边缘折射+七通道色散」的 RenderEffect 链弯折，形成液态鼓起观感。
  */
 @Composable
 private fun DropletOverlay(
@@ -651,6 +674,7 @@ private fun DropletOverlay(
     rowPosInBar: Offset,
     shape: RoundedCornerShape,
     accent: Color,
+    surfaceTint: Color,
     backdrop: GraphicsLayer?,
     navOffsetInBackdrop: IntOffset,
     tabRowLayer: GraphicsLayer,
@@ -660,7 +684,7 @@ private fun DropletOverlay(
     val tabWidth = if (tabCount > 0) rowSize.width.toFloat() / tabCount else 0f
     val dropletW = tabWidth * GlassSpringSpec.DROPLET_WIDTH_RATIO
     val dropletH = rowSize.height.toFloat() * GlassSpringSpec.DROPLET_HEIGHT_RATIO
-    val accentTint = remember(accent) { ColorFilter.tint(accent, BlendMode.SrcIn) }
+    val lensShape = shape
     val effects = remember(dropletW, dropletH, canRefract) {
         if (!canRefract || dropletW <= 0f || dropletH <= 0f) {
             null
@@ -671,8 +695,8 @@ private fun DropletOverlay(
                     widthPx = dropletW,
                     heightPx = dropletH,
                     cornerRadii = GlassCornerRadii(r, r, r, r),
-                    refractionHeightPx = with(density) { 10.dp.toPx() },
-                    blurRadiusPx = with(density) { 4.dp.toPx() },
+                    refractionHeightPx = with(density) { 12.dp.toPx() },
+                    blurRadiusPx = with(density) { 3.dp.toPx() },
                     innerShadowBlurPx = with(density) { 6.dp.toPx() },
                 )
             }.getOrNull()
@@ -693,9 +717,17 @@ private fun DropletOverlay(
                     translationY = centerY - dropletH / 2f
                     scaleX = state.scaleX * (1f + state.stretch)
                     scaleY = state.scaleY * (1f - abs(state.stretch) * 0.5f)
+                    // this.shape 是图层形状（用于投影），不要与函数参数 shape 混淆
+                    this.shape = lensShape
+                    clip = false
+                    // 抬起高度随按压进度增长：液滴像真的离开底栏浮起
+                    shadowElevation = 12.dp.toPx() * state.progress
                     val eff = effects
                     if (state.progress > 0f && eff != null) {
-                        eff.update(state.progress)
+                        eff.update(
+                            state.progress,
+                            abs(state.stretch) / GlassSpringSpec.STRETCH_LIMIT
+                        )
                         renderEffect = eff.renderEffect
                     } else {
                         renderEffect = null
@@ -705,7 +737,7 @@ private fun DropletOverlay(
                     with(density) { dropletW.toDp() },
                     with(density) { dropletH.toDp() }
                 )
-                .clip(shape)
+                .clip(lensShape)
                 .drawBehind {
                     val p = state.progress
                     if (p <= 0f) return@drawBehind
@@ -714,37 +746,48 @@ private fun DropletOverlay(
                     val left = centerX - dropletW / 2f
                     val top = centerY - dropletH / 2f
                     val eff = effects
-                    // 1) 页面背景快照
+                    // 1) 身后页面快照：透镜主体，保证「能看见身后的内容」
                     if (backdrop != null) {
                         translate(
                             -(navOffsetInBackdrop.x + left),
                             -(navOffsetInBackdrop.y + top)
                         ) { drawLayer(backdrop) }
+                    } else {
+                        drawRect(surfaceTint.copy(alpha = 0.24f * p))
                     }
-                    // 2) 放大 + 主色染色的 tab 副本（CombinedBackdrop 的核心）。
-                    //    该 Compose 发行版 drawLayer 无 dstColorFilter 参数，临时给共享图层
-                    //    挂染色滤镜再还原（绘制同步单线程，try/finally 保证不留脏状态）。
+                    // 2) 放大的图标副本：不经主色染色，避免变成一团彩色光斑
                     if (eff != null) {
                         val zoom = 1f + GlassSpringSpec.TAB_ZOOM * p
-                        tabRowLayer.colorFilter = accentTint
-                        try {
-                            translate(rowPosInBar.x - left, rowPosInBar.y - top) {
-                                scale(
-                                    zoom, zoom,
-                                    pivot = Offset(centerX - rowPosInBar.x, centerY - rowPosInBar.y)
-                                ) {
-                                    drawLayer(tabRowLayer)
-                                }
+                        translate(rowPosInBar.x - left, rowPosInBar.y - top) {
+                            scale(
+                                zoom, zoom,
+                                pivot = Offset(centerX - rowPosInBar.x, centerY - rowPosInBar.y)
+                            ) {
+                                drawLayer(tabRowLayer)
                             }
-                        } finally {
-                            tabRowLayer.colorFilter = null
                         }
                     }
-                    // 3) 表面着色
-                    drawRect(accent.copy(alpha = 0.18f * p))
-                    // 4) 内阴影
+                    // 3) 与底栏表面一致的玻璃底色 + 极淡白膜，保持通透而不是着色
+                    drawRect(surfaceTint.copy(alpha = 0.18f * p))
+                    drawRect(Color.White.copy(alpha = 0.10f * p))
+                    drawRect(accent.copy(alpha = 0.06f * p))
+                    // 4) 边缘高光（上亮下暗），让玻璃显出厚度
+                    val strokeW = with(density) { 1.dp.toPx() }
+                    val radius = (minOf(size.width, size.height) - strokeW) * 0.5f
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.55f * p),
+                                Color.White.copy(alpha = 0.04f * p)
+                            )
+                        ),
+                        topLeft = Offset(strokeW / 2f, strokeW / 2f),
+                        size = Size(size.width - strokeW, size.height - strokeW),
+                        cornerRadius = CornerRadius(radius),
+                        style = Stroke(strokeW)
+                    )
+                    // 5) 内阴影
                     if (eff != null) {
-                        eff.update(p)
                         drawRect(eff.innerShadowBrush)
                     }
                 }
