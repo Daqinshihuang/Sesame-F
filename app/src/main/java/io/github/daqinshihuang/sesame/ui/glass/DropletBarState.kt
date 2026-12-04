@@ -47,27 +47,33 @@ class DropletBarState(private val tabCount: Int) {
 
     private var releaseJob: Job? = null
     private var dragging = false
-    private var lastExternalIndex = -1
+    private var gestureIndex = -1
 
     private fun clampIndex(v: Float) = v.coerceIn(0f, (tabCount - 1).coerceAtLeast(0).toFloat())
 
-    /** 外部选中变化驱动液滴位置；拖动中忽略，避免被页面切换拽走。 */
+    /**
+     * 外部选中变化驱动液滴位置；拖动中忽略，避免被页面切换拽走。
+     * 手势自身造成的选中变化由 [markGestureSelection] 标记后在这里跳过，
+     * 否则松手后这里会再 pressIn 一次 → 「松手又鼓一下」的抖动。
+     */
     fun animateToIndex(scope: CoroutineScope, index: Int) {
+        if (index == gestureIndex) { gestureIndex = -1; return }
         if (dragging) return
         val target = clampIndex(index.toFloat())
         if (abs(posAnim.value - target) < 0.01f) return
         releaseJob?.cancel()
         releaseJob = scope.launch {
-            pressIn(scope)
+            // 仅滑动位置，不再叠加 pressIn/releaseScale，避免和手势动画打架
             posAnim.animateTo(target, GlassSpringSpec.value) { position = value }
-            waitSettled(target)
-            releaseScale(scope)
         }
     }
 
+    /** 手势在回调 onSelect 前调用，标记本次选中来自手势，随后的 animateToIndex 直接跳过。 */
+    fun markGestureSelection(index: Int) { gestureIndex = index }
+
     /** 首帧/重置：直接吸附到指定项，不带动画。 */
     fun snapToIndex(scope: CoroutineScope, index: Int) {
-        lastExternalIndex = index
+        gestureIndex = -1
         scope.launch {
             val target = clampIndex(index.toFloat())
             posAnim.snapTo(target)

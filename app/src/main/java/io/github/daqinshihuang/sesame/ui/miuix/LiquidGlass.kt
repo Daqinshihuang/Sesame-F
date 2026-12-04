@@ -31,8 +31,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -41,12 +39,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RenderEffect as ComposeRenderEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -367,22 +363,32 @@ fun FloatingGlassNavBar(
     val density = LocalDensity.current
     val canRefract = level == GlassLevel.ENHANCED && GlassSupport.canRefract
     val refractionHeightPx = with(density) { LiquidGlass.refraction.dp.dp.toPx() }
-    // 折射量取高度的 1.4 倍（KernelSU 比例），边缘弯曲更明显，才有「液态」而不是「磨砂」
-    val refractionAmountPx = -refractionHeightPx * 1.4f
-    val glassBlurPx = with(density) { 6.dp.toPx() }
+    // 折射量取高度的 2 倍：让边缘弯曲真正「看得出来」。
+    // 关键：模糊必须很小——先重度模糊再折射，弯的是一团模糊，等于没弯（参考图是清晰内容被弯折）。
+    val refractionAmountPx = -refractionHeightPx * 2.0f
+    val glassBlurPx = with(density) { 2.5.dp.toPx() }
 
     // 底栏相对父容器（被录制的那个 Box）的偏移，用于把内容快照对齐到底栏位置
     var offsetInParent by remember { mutableStateOf(IntOffset.Zero) }
+
+    // 单一液滴状态提升到外层，便于「整条底栏随按压一起膨胀」
+    val dropletState = remember(items.size) { DropletBarState(items.size) }
+    val dropletScope = rememberCoroutineScope()
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(64.dp)
-            // 悬浮感：投影让胶囊从页面「浮起来」，而不是贴在内容上一块色板
-            .shadow(elevation = 16.dp, shape = shape, clip = false)
             .onGloballyPositioned { coords ->
                 val pos = coords.positionInParent()
                 offsetInParent = IntOffset(pos.x.toInt(), pos.y.toInt())
+            }
+            // c001apk：按压时整条底栏随液滴一起轻微膨胀、松手流畅回落。
+            // 注意：不能在这里加黑色投影——半透明玻璃会把背后的黑影透出来，正是「整体发暗」的根因。
+            .graphicsLayer {
+                val s = 1f + 0.02f * dropletState.progress
+                scaleX = s
+                scaleY = s
             }
             .clip(shape)
             .background(
@@ -461,39 +467,37 @@ fun FloatingGlassNavBar(
                     }
             )
         }
-        // tab 行共享状态：把整行录制到 tabRowLayer，供液滴采样「放大 + 主色」副本；
-        // 同时记录行尺寸/位置，供叠加层对齐。真实图标始终原尺寸 crisp 绘制，避免双重缩放。
-        val tabRowLayer = rememberGraphicsLayer()
         var rowSize by remember { mutableStateOf(IntSize.Zero) }
         var rowPosInBar by remember { mutableStateOf(Offset.Zero) }
         var dragIndex by remember { mutableStateOf<Int?>(null) }
         val activeIndex = dragIndex ?: selectedIndex
-        val dropletState = remember(items.size) { DropletBarState(items.size) }
-        val dropletScope = rememberCoroutineScope()
 
         // 外部选中变化驱动液滴：首帧吸附，之后动画；拖动中忽略，避免被页面切换拽走
         LaunchedEffect(Unit) { dropletState.snapToIndex(dropletScope, selectedIndex) }
         LaunchedEffect(selectedIndex) { dropletState.animateToIndex(dropletScope, selectedIndex) }
 
-        // tab 行：真实图标保持 crisp 绘制；仅在液滴活动时录到图层供透镜放大采样
+        // 液滴透镜画在 tab 行「之下」：真实图标始终 crisp 地浮在透镜上方，
+        // 透镜只负责「身后页面 + 玻璃膜 + 边缘折射」，不再复制图标（避免重影/跑偏）。
+        if (glass && rowSize.width > 0) {
+            DropletOverlay(
+                state = dropletState,
+                tabCount = items.size,
+                rowSize = rowSize,
+                rowPosInBar = rowPosInBar,
+                shape = shape,
+                surfaceTint = scheme.surface,
+                backdrop = backdrop,
+                navOffsetInBackdrop = offsetInParent,
+                canRefract = canRefract,
+            )
+        }
+
+        // tab 行：真实图标 crisp 绘制，不做离屏录制
         Row(
             modifier = Modifier
                 .fillMaxSize()
                 .onGloballyPositioned { rowPosInBar = it.positionInParent() }
                 .onSizeChanged { rowSize = it }
-                .drawWithContent {
-                    // 只在液滴活动时录制整行，静止时不重复录制（性能红线）
-                    if (dropletState.progress > 0.001f || dropletState.isDragging) {
-                        tabRowLayer.record(
-                            density = this@drawWithContent,
-                            layoutDirection = layoutDirection,
-                            size = IntSize(size.width.toInt(), size.height.toInt())
-                        ) { this@drawWithContent.drawContent() }
-                        drawLayer(tabRowLayer)
-                    } else {
-                        drawContent()
-                    }
-                }
                 .then(
                     // 单一手势源：tap 与 horizontal drag 统一处理，彻底消除两套手势抢事件的顿挫
                     if (rowSize.width > 0) {
@@ -559,10 +563,16 @@ fun FloatingGlassNavBar(
                                                     .coerceIn(0, items.size - 1)
                                                 dragIndex = null
                                                 dropletState.onReleaseToIndex(dropletScope, settle)
+                                                if (settle != selectedIndex) {
+                                                    dropletState.markGestureSelection(settle)
+                                                }
                                                 onSelect(settle)
                                             } else {
                                                 dragIndex = null
                                                 dropletState.onReleaseTap(dropletScope)
+                                                if (downIndex != selectedIndex) {
+                                                    dropletState.markGestureSelection(downIndex)
+                                                }
                                                 onSelect(downIndex)
                                             }
                                             return@awaitPointerEventScope
@@ -574,8 +584,7 @@ fun FloatingGlassNavBar(
                     } else {
                         Modifier
                     }
-                )
-                .padding(horizontal = 10.dp),
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
@@ -594,7 +603,8 @@ fun FloatingGlassNavBar(
                         val capAlpha = if (level == GlassLevel.ENHANCED) 1f else 0.7f
                         Box(
                             Modifier
-                                .matchParentSize()
+                                .fillMaxSize()
+                                .padding(horizontal = GlassSpringSpec.CAPSULE_H_INSET_DP.dp)
                                 .clip(shape)
                                 .background(
                                     Brush.verticalGradient(
@@ -638,33 +648,13 @@ fun FloatingGlassNavBar(
                 }
             }
         }
-
-        // 液滴透镜画在 tab 行之上：按下时像一滴玻璃抬起，放大并弯折其下的图标（iOS 26 行为）。
-        // 静止时 DropletOverlay 直接 return，不占位、不跑 shader。
-        if (glass && rowSize.width > 0) {
-            DropletOverlay(
-                state = dropletState,
-                tabCount = items.size,
-                rowSize = rowSize,
-                rowPosInBar = rowPosInBar,
-                shape = shape,
-                accent = scheme.primary,
-                surfaceTint = scheme.surface,
-                backdrop = backdrop,
-                navOffsetInBackdrop = offsetInParent,
-                tabRowLayer = tabRowLayer,
-                canRefract = canRefract,
-            )
-        }
     }
 }
 
 /**
- * 单一滑动液滴叠加层（对照 WeChat-LiquidGlass 的 DropletPanel）。
+ * 单一滑动液滴叠加层，位于真实图标之下。
  *
- * 静止时完全不绘制、不持有 shader（性能红线）；按压/拖动时由 [DropletOverlay] 的
- * drawBehind 合成：页面快照 + 放大的图标副本 + 极淡玻璃底色，再经
- * 「模糊→饱和→边缘折射+七通道色散」的 RenderEffect 链弯折，形成液态鼓起观感。
+ * 只折射身后页面，不复制图标、不画黑色阴影；静止时不占位也不持有 shader。
  */
 @Composable
 private fun DropletOverlay(
@@ -673,17 +663,17 @@ private fun DropletOverlay(
     rowSize: IntSize,
     rowPosInBar: Offset,
     shape: RoundedCornerShape,
-    accent: Color,
     surfaceTint: Color,
     backdrop: GraphicsLayer?,
     navOffsetInBackdrop: IntOffset,
-    tabRowLayer: GraphicsLayer,
     canRefract: Boolean,
 ) {
     val density = LocalDensity.current
     val tabWidth = if (tabCount > 0) rowSize.width.toFloat() / tabCount else 0f
-    val dropletW = tabWidth * GlassSpringSpec.DROPLET_WIDTH_RATIO
-    val dropletH = rowSize.height.toFloat() * GlassSpringSpec.DROPLET_HEIGHT_RATIO
+    val hInset = with(density) { GlassSpringSpec.CAPSULE_H_INSET_DP.dp.toPx() }
+    val vInset = with(density) { GlassSpringSpec.CAPSULE_V_INSET_DP.dp.toPx() }
+    val dropletW = tabWidth - hInset * 2f
+    val dropletH = rowSize.height.toFloat() - vInset * 2f
     val lensShape = shape
     val effects = remember(dropletW, dropletH, canRefract) {
         if (!canRefract || dropletW <= 0f || dropletH <= 0f) {
@@ -696,14 +686,13 @@ private fun DropletOverlay(
                     heightPx = dropletH,
                     cornerRadii = GlassCornerRadii(r, r, r, r),
                     refractionHeightPx = with(density) { 12.dp.toPx() },
-                    blurRadiusPx = with(density) { 3.dp.toPx() },
-                    innerShadowBlurPx = with(density) { 6.dp.toPx() },
+                    blurRadiusPx = with(density) { 2.dp.toPx() },
+                    innerShadowBlurPx = 0f,
                 )
             }.getOrNull()
         }
     }
 
-    // 静止：完全不占位、不跑 shader
     val active = state.progress > 0.001f || abs(state.scaleX - 1f) > 0.001f
     if (!active) return
 
@@ -717,11 +706,8 @@ private fun DropletOverlay(
                     translationY = centerY - dropletH / 2f
                     scaleX = state.scaleX * (1f + state.stretch)
                     scaleY = state.scaleY * (1f - abs(state.stretch) * 0.5f)
-                    // this.shape 是图层形状（用于投影），不要与函数参数 shape 混淆
                     this.shape = lensShape
-                    clip = false
-                    // 抬起高度随按压进度增长：液滴像真的离开底栏浮起
-                    shadowElevation = 12.dp.toPx() * state.progress
+                    clip = true
                     val eff = effects
                     if (state.progress > 0f && eff != null) {
                         eff.update(
@@ -737,7 +723,6 @@ private fun DropletOverlay(
                     with(density) { dropletW.toDp() },
                     with(density) { dropletH.toDp() }
                 )
-                .clip(lensShape)
                 .drawBehind {
                     val p = state.progress
                     if (p <= 0f) return@drawBehind
@@ -745,40 +730,38 @@ private fun DropletOverlay(
                     val centerY = rowPosInBar.y + rowSize.height / 2f
                     val left = centerX - dropletW / 2f
                     val top = centerY - dropletH / 2f
-                    val eff = effects
-                    // 1) 身后页面快照：透镜主体，保证「能看见身后的内容」
+
+                    // 清晰页面快照经低模糊、高折射产生可见的边缘弯曲。
                     if (backdrop != null) {
                         translate(
                             -(navOffsetInBackdrop.x + left),
                             -(navOffsetInBackdrop.y + top)
                         ) { drawLayer(backdrop) }
                     } else {
-                        drawRect(surfaceTint.copy(alpha = 0.24f * p))
+                        drawRect(surfaceTint.copy(alpha = 0.16f * p))
                     }
-                    // 2) 放大的图标副本：不经主色染色，避免变成一团彩色光斑
-                    if (eff != null) {
-                        val zoom = 1f + GlassSpringSpec.TAB_ZOOM * p
-                        translate(rowPosInBar.x - left, rowPosInBar.y - top) {
-                            scale(
-                                zoom, zoom,
-                                pivot = Offset(centerX - rowPosInBar.x, centerY - rowPosInBar.y)
-                            ) {
-                                drawLayer(tabRowLayer)
-                            }
-                        }
-                    }
-                    // 3) 与底栏表面一致的玻璃底色 + 极淡白膜，保持通透而不是着色
-                    drawRect(surfaceTint.copy(alpha = 0.18f * p))
-                    drawRect(Color.White.copy(alpha = 0.10f * p))
-                    drawRect(accent.copy(alpha = 0.06f * p))
-                    // 4) 边缘高光（上亮下暗），让玻璃显出厚度
+
+                    // 极淡玻璃膜与顶部柔光，只用亮色，不再叠任何黑色阴影。
+                    drawRect(surfaceTint.copy(alpha = 0.08f * p))
+                    drawRect(Color.White.copy(alpha = 0.08f * p))
+                    drawRect(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.20f * p),
+                                Color.Transparent
+                            ),
+                            startY = 0f,
+                            endY = size.height * 0.55f
+                        )
+                    )
+
                     val strokeW = with(density) { 1.dp.toPx() }
                     val radius = (minOf(size.width, size.height) - strokeW) * 0.5f
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             listOf(
-                                Color.White.copy(alpha = 0.55f * p),
-                                Color.White.copy(alpha = 0.04f * p)
+                                Color.White.copy(alpha = 0.58f * p),
+                                Color.White.copy(alpha = 0.05f * p)
                             )
                         ),
                         topLeft = Offset(strokeW / 2f, strokeW / 2f),
@@ -786,10 +769,6 @@ private fun DropletOverlay(
                         cornerRadius = CornerRadius(radius),
                         style = Stroke(strokeW)
                     )
-                    // 5) 内阴影
-                    if (eff != null) {
-                        drawRect(eff.innerShadowBrush)
-                    }
                 }
         )
     }

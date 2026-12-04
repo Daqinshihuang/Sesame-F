@@ -170,8 +170,8 @@ internal object DropletApi33 {
     /** 参考：折射带不超过短边的 18%，避免矮胶囊上吞掉图标顶部。 */
     private const val REFRACTION_FRACTION = 0.18f
 
-    /** KernelSU：refractionAmount / refractionHeight = 14dp / 10dp。 */
-    private const val AMOUNT_RATIO = 1.4f
+    /** 折射量取折射带的 2 倍，让清晰内容的边缘弯曲足够可见。 */
+    private const val AMOUNT_RATIO = 2.0f
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     fun buildEffect(
