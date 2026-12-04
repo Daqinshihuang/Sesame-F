@@ -41,7 +41,9 @@ public class AntMemberRpcCall {
         RpcEntity rpcEntity = ApplicationHook.requestObject("alipay.antmember.biz.rpc.member.h5.queryPointCert",
                 "[{\"page\":" + 1 + ",\"pageSize\":" + 8 + "}]", 1, 0);
         if (rpcEntity == null) {
-            // 桥接层直接失败（离线态、进程被杀等），不当作网络问题，按需重新登录处理
+            // 桥接层直接失败（离线态、WiFi 还没重连上、进程被杀等）：拿不到响应就判断不了登录态，
+            // 交给上层先确认网络再定性，不能直接当成登录失效去拉登录页
+            Log.record("探活失败：未拿到响应#桥接层直接失败，无法判断登录态");
             return CheckResult.NEEDS_LOGIN;
         }
         if (!rpcEntity.getHasError()) {

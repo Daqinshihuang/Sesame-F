@@ -710,29 +710,7 @@ public class ApplicationHook extends XposedModule {
                                     long checkStartTimestamp = System.currentTimeMillis();
                                     lastExecTime = checkStartTimestamp;
                                     try {
-                                        FutureTask<AntMemberRpcCall.CheckResult> checkTask =
-                                                new FutureTask<>(AntMemberRpcCall::check);
-                                        Thread checkThread = new Thread(checkTask);
-                                        checkThread.start();
-                                        AntMemberRpcCall.CheckResult checkResult;
-                                        try {
-                                            checkResult = checkTask.get(CHECK_TIMEOUT_MS, TimeUnit.MILLISECONDS);
-                                        } catch (TimeoutException timeout) {
-                                            /*
-                                             * 超时后必须 cancel：否则这条线程仍在发 RPC，
-                                             * 下一轮 check 又起一条 —— 每轮泄漏一条，
-                                             * 长时间运行会把宿主的连接数打满。
-                                             */
-                                            checkTask.cancel(true);
-                                            checkThread.interrupt();
-                                            long waitTime = CHECK_TIMEOUT_MS - (System.currentTimeMillis() - checkStartTimestamp);
-                                            if (waitTime > 0) {
-                                                Thread.sleep(waitTime);
-                                            }
-                                            Log.record("执行失败：检查超时");
-                                            reLogin();
-                                            return;
-                                        }
+                                        AntMemberRpcCall.CheckResult checkResult = probeLoginState(checkStartTimestamp);
                                         if (checkResult == AntMemberRpcCall.CheckResult.NETWORK_UNAVAILABLE) {
                                             /*
                                              * 网络不可用：这是临时故障，不是登录态失效。
@@ -747,11 +725,13 @@ public class ApplicationHook extends XposedModule {
                                             return;
                                         }
                                         if (checkResult == AntMemberRpcCall.CheckResult.NEEDS_LOGIN) {
-                                            Log.record("执行失败：检查未通过#登录态失效");
+                                            Log.record("执行失败：检查未通过#登录态失效（网络已确认可用，二次探活仍失败）");
                                             reLogin();
                                             return;
                                         }
                                         reLoginCount.set(0);
+                                        // 探活重试时可能申请过 WiFi 锁：任务起跑后延时释放，覆盖整轮执行窗口
+                                        releaseWifiLockLater(WAKEUP_WIFI_LOCK_HOLD_MS);
                                     } catch (InterruptedException | ExecutionException e) {
                                         // 切号/重载会中断本线程（stopTask 里 old.interrupt()），
                                         // 这属于正常收尾，不能当成"检查失败"去拉起登录页：
@@ -1448,6 +1428,68 @@ public class ApplicationHook extends XposedModule {
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);
         }
+    }
+
+    /**
+     * 跑一次探活，超时返回 null。
+     * <p>超时后必须 cancel：否则这条线程仍在发 RPC，下一轮 check 又起一条 ——
+     * 每轮泄漏一条，长时间运行会把宿主的连接数打满。
+     *
+     * @param checkStartTimestamp 本轮探活起点，用于把耗时补齐到 CHECK_TIMEOUT_MS
+     * @return 探活结果；null=超时（网络或宿主无响应，无法判断登录态）
+     */
+    private static AntMemberRpcCall.CheckResult runCheckOnce(long checkStartTimestamp)
+            throws InterruptedException, ExecutionException {
+        FutureTask<AntMemberRpcCall.CheckResult> checkTask = new FutureTask<>(AntMemberRpcCall::check);
+        Thread checkThread = new Thread(checkTask);
+        checkThread.start();
+        try {
+            return checkTask.get(CHECK_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException timeout) {
+            checkTask.cancel(true);
+            checkThread.interrupt();
+            long elapsed = System.currentTimeMillis() - checkStartTimestamp;
+            long waitTime = CHECK_TIMEOUT_MS - elapsed;
+            if (waitTime > 0) {
+                Thread.sleep(waitTime);
+            }
+            Log.record("执行失败：检查超时#网络或宿主无响应，耗时" + elapsed + "ms");
+            return null;
+        }
+    }
+
+    /**
+     * 探活；首次结果不明确（超时 / 拿不到响应）时，先拉住 WiFi 等网络就绪，再探一次。
+     * <p><b>为什么必须二次确认</b>：拉登录页是破坏性动作 —— 网络不通时登录页自己发请求同样失败，
+     * 宿主弹「连接失败，请确认网络设置」，登录页 onResume 又会重新起跑 → 死循环。
+     * 而探活失败有三种形态都可能只是网络问题：桥接层没拿到响应（响应为空）、
+     * 请求挂在 WiFi 重连的空档上（超时）、框架层直接拒收（code:13）。
+     * 只有网络确认可用、探活仍失败，才说明登录态真的失效。
+     *
+     * @return OK=登录态正常；NETWORK_UNAVAILABLE=网络不通，别动登录态；NEEDS_LOGIN=网络已就绪仍失败
+     */
+    private static AntMemberRpcCall.CheckResult probeLoginState(long checkStartTimestamp)
+            throws InterruptedException, ExecutionException {
+        AntMemberRpcCall.CheckResult result = runCheckOnce(checkStartTimestamp);
+        if (result == AntMemberRpcCall.CheckResult.OK
+                || result == AntMemberRpcCall.CheckResult.NETWORK_UNAVAILABLE) {
+            return result;
+        }
+        // 超时（null）与 NEEDS_LOGIN 都排除不了「只是网络暂时不通」，先确认网络再定性
+        Log.record("首次探活未通过#" + (result == null ? "超时" : result) + "，先确认网络再重试");
+        acquireWifiLock();
+        if (!awaitNetworkBeforeExec(WAKEUP_NETWORK_WAIT_MS)) {
+            Log.record("探活失败且网络未就绪#不重登，等网络恢复后重试");
+            return AntMemberRpcCall.CheckResult.NETWORK_UNAVAILABLE;
+        }
+        AntMemberRpcCall.CheckResult retry = runCheckOnce(System.currentTimeMillis());
+        if (retry == null) {
+            // 网络已确认可用仍拿不到响应：按登录态失效处理，交给 reLogin 兜底
+            Log.record("网络已就绪但探活仍超时#按登录态失效处理");
+            return AntMemberRpcCall.CheckResult.NEEDS_LOGIN;
+        }
+        Log.record("探活重试结果#" + retry);
+        return retry;
     }
 
     /**
