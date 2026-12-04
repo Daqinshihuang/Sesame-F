@@ -149,7 +149,7 @@ fun Modifier.dropletGlass(
         }
 }
 
-private data class GlassCornerRadii(
+internal data class GlassCornerRadii(
     val topLeft: Float,
     val topRight: Float,
     val bottomRight: Float,
@@ -157,13 +157,13 @@ private data class GlassCornerRadii(
 )
 
 /** 不在公开签名中暴露 RuntimeShader，避免低版本类加载。 */
-private class DropletEffectHolder(
+internal class DropletEffectHolder(
     val renderEffect: ComposeRenderEffect,
     val innerShadowBrush: ShaderBrush,
     val update: (Float) -> Unit,
 )
 
-private object DropletApi33 {
+internal object DropletApi33 {
 
     /** 参考：折射带不超过短边的 18%，避免矮胶囊上吞掉图标顶部。 */
     private const val REFRACTION_FRACTION = 0.18f

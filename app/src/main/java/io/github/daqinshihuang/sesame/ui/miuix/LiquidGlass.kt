@@ -7,8 +7,6 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,30 +31,41 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.RenderEffect as ComposeRenderEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import io.github.daqinshihuang.sesame.ui.glass.GlassSupport
-import io.github.daqinshihuang.sesame.ui.glass.DropletDragState
-import io.github.daqinshihuang.sesame.ui.glass.dropletGlass
-import io.github.daqinshihuang.sesame.ui.glass.liquidGlass
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.daqinshihuang.sesame.ui.glass.DropletApi33
+import io.github.daqinshihuang.sesame.ui.glass.DropletBarState
+import io.github.daqinshihuang.sesame.ui.glass.GlassCornerRadii
+import io.github.daqinshihuang.sesame.ui.glass.GlassSpringSpec
+import io.github.daqinshihuang.sesame.ui.glass.GlassSupport
+import io.github.daqinshihuang.sesame.ui.glass.liquidGlass
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -356,7 +365,6 @@ fun FloatingGlassNavBar(
 
     // 底栏相对父容器（被录制的那个 Box）的偏移，用于把内容快照对齐到底栏位置
     var offsetInParent by remember { mutableStateOf(IntOffset.Zero) }
-    var navPositionInRoot by remember { mutableStateOf(Offset.Zero) }
 
     Box(
         modifier = modifier
@@ -365,7 +373,6 @@ fun FloatingGlassNavBar(
             .onGloballyPositioned { coords ->
                 val pos = coords.positionInParent()
                 offsetInParent = IntOffset(pos.x.toInt(), pos.y.toInt())
-                navPositionInRoot = coords.positionInRoot()
             }
             .clip(shape)
             .background(
@@ -444,65 +451,139 @@ fun FloatingGlassNavBar(
                     }
             )
         }
-        // 3) 条目（参照 c001apk LiquidNavigationBar：选中项胶囊底 + 拖拽滑动切换）
-        // 拖拽中的临时高亮项：拖动手指经过时实时预览，松手才真正切换
+        // tab 行共享状态：把整行录制到 tabRowLayer，供液滴采样「放大 + 主色」副本；
+        // 同时记录行尺寸/位置，供叠加层对齐。真实图标始终原尺寸 crisp 绘制，避免双重缩放。
+        val tabRowLayer = rememberGraphicsLayer()
+        var rowSize by remember { mutableStateOf(IntSize.Zero) }
+        var rowPosInBar by remember { mutableStateOf(Offset.Zero) }
         var dragIndex by remember { mutableStateOf<Int?>(null) }
         val activeIndex = dragIndex ?: selectedIndex
+        val dropletState = remember(items.size) { DropletBarState(items.size) }
         val dropletScope = rememberCoroutineScope()
-        val dropletStates = remember(items.size) { List(items.size) { DropletDragState() } }
+
+        // 外部选中变化驱动液滴：首帧吸附，之后动画；拖动中忽略，避免被页面切换拽走
+        LaunchedEffect(Unit) { dropletState.snapToIndex(dropletScope, selectedIndex) }
+        LaunchedEffect(selectedIndex) { dropletState.animateToIndex(dropletScope, selectedIndex) }
+
+        // 3) 单一液滴叠加层（画在 tab 行之前 → 真实图标始终 crisp 地浮在透镜之上，
+        //    按压时透镜在图标后/周围膨胀，不再盖住图标变成染色虚影）。
+        //    仅按压/拖动时显现，折射「页面 + 放大主色 tab 副本」。
+        if (glass && rowSize.width > 0) {
+            DropletOverlay(
+                state = dropletState,
+                tabCount = items.size,
+                rowSize = rowSize,
+                rowPosInBar = rowPosInBar,
+                shape = shape,
+                accent = scheme.primary,
+                backdrop = backdrop,
+                navOffsetInBackdrop = offsetInParent,
+                tabRowLayer = tabRowLayer,
+                canRefract = canRefract,
+            )
+        }
+
+        // 4) tab 行：真实图标保持原尺寸 crisp 绘制在透镜之上
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(items.size, glass) {
-                    var dropletIndex: Int? = null
-                    detectHorizontalDragGestures(
-                        onDragStart = { offset ->
-                            val index = (offset.x / size.width * items.size)
-                                .toInt().coerceIn(0, items.size - 1)
-                            dragIndex = index
-                            if (glass) {
-                                dropletIndex = index
-                                dropletStates[index].onDragStart(dropletScope)
-                            }
-                        },
-                        onHorizontalDrag = { change, dragAmount ->
-                            val index = (change.position.x / size.width * items.size)
-                                .toInt().coerceIn(0, items.size - 1)
-                            dragIndex = index
-                            if (glass) {
-                                if (dropletIndex != index) {
-                                    dropletIndex?.let { dropletStates[it].onDragEnd(dropletScope) }
-                                    dropletStates[index].onDragStart(dropletScope)
-                                    dropletIndex = index
-                                }
-                                val itemWidth = size.width.toFloat() / items.size
-                                dropletStates[index].onMove(dropletScope, dragAmount / itemWidth)
-                            }
-                        },
-                        onDragEnd = {
-                            dragIndex?.let(onSelect)
-                            dragIndex = null
-                            if (glass) {
-                                dropletIndex?.let { dropletStates[it].onDragEnd(dropletScope) }
-                            }
-                            dropletIndex = null
-                        },
-                        onDragCancel = {
-                            dragIndex = null
-                            if (glass) {
-                                dropletIndex?.let { dropletStates[it].onDragEnd(dropletScope) }
-                            }
-                            dropletIndex = null
-                        }
-                    )
+                .onGloballyPositioned { rowPosInBar = it.positionInParent() }
+                .onSizeChanged { rowSize = it }
+                .drawWithContent {
+                    tabRowLayer.record(
+                        density = this@drawWithContent,
+                        layoutDirection = layoutDirection,
+                        size = IntSize(size.width.toInt(), size.height.toInt())
+                    ) { this@drawWithContent.drawContent() }
+                    drawLayer(tabRowLayer)
                 }
+                .then(
+                    // 单一手势源：tap 与 horizontal drag 统一处理，彻底消除两套手势抢事件的顿挫
+                    if (rowSize.width > 0) {
+                        Modifier.pointerInput(items.size, rowSize.width) {
+                            // 该 Compose 发行版未公开 awaitEachGesture / awaitFirstDown，
+                            // 用「每手势一个新 AwaitPointerEventScope」等价实现，单一手势源
+                            // 统一处理 tap 与 horizontal drag，根除两套手势抢事件的顿挫。
+                            while (true) {
+                                awaitPointerEventScope {
+                                    val tabWidth = rowSize.width.toFloat() / items.size
+                                    val touchSlop = viewConfiguration.touchSlop
+                                    // scope 内首个事件即按下指针
+                                    val down = awaitPointerEvent().changes.firstOrNull()
+                                        ?: return@awaitPointerEventScope
+                                    if (!down.pressed) return@awaitPointerEventScope
+                                    val downX = down.position.x
+                                    val downY = down.position.y
+                                    val downIndex = (downX / tabWidth)
+                                        .toInt().coerceIn(0, items.size - 1)
+                                    dropletState.onPress(dropletScope, downIndex)
+                                    var dragging = false
+                                    var lastX = downX
+                                    var lastT = down.uptimeMillis
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull() ?: break
+                                        if (event.type == PointerEventType.Move) {
+                                            val x = change.position.x
+                                            val dx = x - downX
+                                            val dy = change.position.y - downY
+                                            if (!dragging) {
+                                                when {
+                                                    abs(dx) > touchSlop && abs(dx) > abs(dy) -> {
+                                                        dragging = true
+                                                    }
+                                                    abs(dy) > touchSlop -> {
+                                                        // 纵向交给页面滚动，不抢占、不切页
+                                                        dropletState.onReleaseTap(dropletScope)
+                                                        return@awaitPointerEventScope
+                                                    }
+                                                }
+                                            }
+                                            if (dragging) {
+                                                change.consume()
+                                                val value = downIndex + (x - downX) / tabWidth
+                                                val now = change.uptimeMillis
+                                                val dt = (now - lastT) / 1000f
+                                                val vel = if (dt > 0f) ((x - lastX) / tabWidth) / dt else 0f
+                                                lastX = x
+                                                lastT = now
+                                                dragIndex = value.roundToInt()
+                                                    .coerceIn(0, items.size - 1)
+                                                dropletState.onDrag(
+                                                    dropletScope, value,
+                                                    vel / items.size.coerceAtLeast(1)
+                                                )
+                                            }
+                                        } else {
+                                            // Release / Cancel：结束本次手势
+                                            if (dragging) {
+                                                val settle = (dragIndex
+                                                    ?: dropletState.position.roundToInt())
+                                                    .coerceIn(0, items.size - 1)
+                                                dragIndex = null
+                                                dropletState.onReleaseToIndex(dropletScope, settle)
+                                                onSelect(settle)
+                                            } else {
+                                                dragIndex = null
+                                                dropletState.onReleaseTap(dropletScope)
+                                                onSelect(downIndex)
+                                            }
+                                            return@awaitPointerEventScope
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
                 .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
             items.forEachIndexed { index, item ->
                 val selected = index == activeIndex
-                var tabPositionInRoot by remember { mutableStateOf(Offset.Zero) }
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -510,37 +591,26 @@ fun FloatingGlassNavBar(
                         // 上下留白，让选中项呈现独立的液态胶囊
                         .padding(vertical = 7.dp)
                 ) {
-                    // 液滴只折射当前按压 tab 的背景快照；静止与低版本均不运行 shader。
-                    Box(
-                        Modifier
-                            .matchParentSize()
-                            .onGloballyPositioned { coords ->
-                                tabPositionInRoot = coords.positionInRoot()
-                            }
-                            .dropletGlass(
-                                shape = shape,
-                                onTap = { onSelect(index) },
-                                enabled = glass,
-                                refractionEnabled = canRefract,
-                                dragState = dropletStates[index],
-                                tint = if (selected) {
-                                    scheme.primary.copy(
-                                        alpha = if (level == GlassLevel.ENHANCED) 0.18f else 0.14f
+                    // 静止选中胶囊（无 shader）：垂直渐变（顶部高光）+ 主色描边，
+                    // 透出底部已模糊的页面内容，静止态即呈现明确的玻璃胶囊质感；
+                    // 按下时由后方液滴叠加层做放大 + 色散。
+                    if (selected) {
+                        val capAlpha = if (level == GlassLevel.ENHANCED) 1f else 0.7f
+                        Box(
+                            Modifier
+                                .matchParentSize()
+                                .clip(shape)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            scheme.primary.copy(alpha = 0.26f * capAlpha),
+                                            scheme.primary.copy(alpha = 0.12f * capAlpha)
+                                        )
                                     )
-                                } else {
-                                    Color.Transparent
-                                },
-                                backdrop = backdrop,
-                                backdropOffset = {
-                                    IntOffset(
-                                        x = offsetInParent.x +
-                                            (tabPositionInRoot.x - navPositionInRoot.x).toInt(),
-                                        y = offsetInParent.y +
-                                            (tabPositionInRoot.y - navPositionInRoot.y).toInt()
-                                    )
-                                }
-                            )
-                    )
+                                )
+                                .border(0.5.dp, scheme.primary.copy(alpha = 0.32f * capAlpha), shape)
+                        )
+                    }
                     Column(
                         modifier = Modifier.matchParentSize(),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -563,6 +633,122 @@ fun FloatingGlassNavBar(
                 }
             }
         }
+    }
+}
+
+/**
+ * 单一滑动液滴叠加层（对照 WeChat-LiquidGlass 的 DropletPanel）。
+ *
+ * 静止时完全不绘制、不持有 shader（性能红线）；按压/拖动时由 [DropletOverlay] 的
+ * drawBehind 合成 CombinedBackdrop：页面背景 + 一份 1.2× 放大、主色染色的 tab 副本，
+ * 再经「模糊→饱和→边缘折射+七通道色散」的 RenderEffect 链弯折，形成液态鼓起观感。
+ */
+@Composable
+private fun DropletOverlay(
+    state: DropletBarState,
+    tabCount: Int,
+    rowSize: IntSize,
+    rowPosInBar: Offset,
+    shape: RoundedCornerShape,
+    accent: Color,
+    backdrop: GraphicsLayer?,
+    navOffsetInBackdrop: IntOffset,
+    tabRowLayer: GraphicsLayer,
+    canRefract: Boolean,
+) {
+    val density = LocalDensity.current
+    val tabWidth = if (tabCount > 0) rowSize.width.toFloat() / tabCount else 0f
+    val dropletW = tabWidth * GlassSpringSpec.DROPLET_WIDTH_RATIO
+    val dropletH = rowSize.height.toFloat() * GlassSpringSpec.DROPLET_HEIGHT_RATIO
+    val accentTint = remember(accent) { ColorFilter.tint(accent, BlendMode.SrcIn) }
+    val effects = remember(dropletW, dropletH, canRefract) {
+        if (!canRefract || dropletW <= 0f || dropletH <= 0f) {
+            null
+        } else {
+            runCatching {
+                val r = minOf(dropletW, dropletH) * 0.5f
+                DropletApi33.buildEffect(
+                    widthPx = dropletW,
+                    heightPx = dropletH,
+                    cornerRadii = GlassCornerRadii(r, r, r, r),
+                    refractionHeightPx = with(density) { 10.dp.toPx() },
+                    blurRadiusPx = with(density) { 4.dp.toPx() },
+                    innerShadowBlurPx = with(density) { 6.dp.toPx() },
+                )
+            }.getOrNull()
+        }
+    }
+
+    // 静止：完全不占位、不跑 shader
+    val active = state.progress > 0.001f || abs(state.scaleX - 1f) > 0.001f
+    if (!active) return
+
+    Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .graphicsLayer {
+                    val centerX = rowPosInBar.x + tabWidth * (state.position + 0.5f)
+                    val centerY = rowPosInBar.y + rowSize.height / 2f
+                    translationX = centerX - dropletW / 2f
+                    translationY = centerY - dropletH / 2f
+                    scaleX = state.scaleX * (1f + state.stretch)
+                    scaleY = state.scaleY * (1f - abs(state.stretch) * 0.5f)
+                    val eff = effects
+                    if (state.progress > 0f && eff != null) {
+                        eff.update(state.progress)
+                        renderEffect = eff.renderEffect
+                    } else {
+                        renderEffect = null
+                    }
+                }
+                .size(
+                    with(density) { dropletW.toDp() },
+                    with(density) { dropletH.toDp() }
+                )
+                .clip(shape)
+                .drawBehind {
+                    val p = state.progress
+                    if (p <= 0f) return@drawBehind
+                    val centerX = rowPosInBar.x + tabWidth * (state.position + 0.5f)
+                    val centerY = rowPosInBar.y + rowSize.height / 2f
+                    val left = centerX - dropletW / 2f
+                    val top = centerY - dropletH / 2f
+                    val eff = effects
+                    // 1) 页面背景快照
+                    if (backdrop != null) {
+                        translate(
+                            -(navOffsetInBackdrop.x + left),
+                            -(navOffsetInBackdrop.y + top)
+                        ) { drawLayer(backdrop) }
+                    }
+                    // 2) 放大 + 主色染色的 tab 副本（CombinedBackdrop 的核心）。
+                    //    该 Compose 发行版 drawLayer 无 dstColorFilter 参数，临时给共享图层
+                    //    挂染色滤镜再还原（绘制同步单线程，try/finally 保证不留脏状态）。
+                    if (eff != null) {
+                        val zoom = 1f + GlassSpringSpec.TAB_ZOOM * p
+                        tabRowLayer.colorFilter = accentTint
+                        try {
+                            translate(rowPosInBar.x - left, rowPosInBar.y - top) {
+                                scale(
+                                    zoom, zoom,
+                                    pivot = Offset(centerX - rowPosInBar.x, centerY - rowPosInBar.y)
+                                ) {
+                                    drawLayer(tabRowLayer)
+                                }
+                            }
+                        } finally {
+                            tabRowLayer.colorFilter = null
+                        }
+                    }
+                    // 3) 表面着色
+                    drawRect(accent.copy(alpha = 0.18f * p))
+                    // 4) 内阴影
+                    if (eff != null) {
+                        eff.update(p)
+                        drawRect(eff.innerShadowBrush)
+                    }
+                }
+        )
     }
 }
 

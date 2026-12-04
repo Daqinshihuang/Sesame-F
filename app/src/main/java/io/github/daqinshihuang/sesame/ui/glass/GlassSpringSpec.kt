@@ -14,4 +14,12 @@ object GlassSpringSpec {
     const val STRETCH_LIMIT = 0.2f
     const val FOCUS_SCALE = 1.1f
     const val REST_ALPHA = 0.10f
+
+    /** 按压时液滴内 tab 副本放大倍率增量：lerp(1f, 1f + TAB_ZOOM, progress)。 */
+    const val TAB_ZOOM = 0.2f
+    /** 松手后缩放回落前，位置需进入目标的此比例区间（参考 KernelSU）。 */
+    const val SETTLE_FRACTION = 0.025f
+    /** 液滴胶囊相对 tab 槽的宽高占比，留出悬浮感。 */
+    const val DROPLET_WIDTH_RATIO = 0.86f
+    const val DROPLET_HEIGHT_RATIO = 0.82f
 }
