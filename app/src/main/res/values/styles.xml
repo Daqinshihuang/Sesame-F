@@ -7,8 +7,10 @@
         <!--ToolBar上的Title颜色-->
         <item name="titleTextColor">@color/textColorPrimary</item>
         <item name="subtitleTextColor">#333333</item>
-        <item name="android:navigationBarColor">@color/colorPrimary</item>
-        <item name="android:statusBarColor">@color/colorPrimary</item>
+        <!-- 启动页即使用透明系统栏，避免进入 Compose 前闪现蓝色或灰色底条 -->
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
         <item name="windowNoTitle">true</item>
     </style>
 
