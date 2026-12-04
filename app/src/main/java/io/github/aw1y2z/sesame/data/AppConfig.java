@@ -99,6 +99,14 @@ public class AppConfig {
         toastOffsetY = value;
     }
 
+    public Boolean getKeepWifiOnWake() {
+        return keepWifiOnWake;
+    }
+
+    public void setKeepWifiOnWake(Boolean value) {
+        keepWifiOnWake = value;
+    }
+
     public Boolean getEnableOnGoing() {
         return enableOnGoing;
     }
