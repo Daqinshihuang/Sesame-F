@@ -1143,6 +1143,12 @@ fun SettingsTab(activity: MiuixMainActivity) {
                 )
             }
         }
+        var keepWifiOnWake by remember { mutableStateOf(AppConfig.INSTANCE.keepWifiOnWake ?: true) }
+        BooleanSwitch("定时唤醒时保持 WiFi 连接", keepWifiOnWake) {
+            AppConfig.INSTANCE.keepWifiOnWake = it
+            AppConfig.save()
+            keepWifiOnWake = it
+        }
     }
     Spacer(Modifier.height(16.dp))
 

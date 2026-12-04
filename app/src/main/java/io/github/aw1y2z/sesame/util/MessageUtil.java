@@ -405,6 +405,65 @@ public class MessageUtil {
     }
 
     /**
+     * 是否为「网络不可用」类错误。
+     * <p>支付宝在网络不可用时由框架层直接拒收请求（不是 socket 超时），
+     * 响应形如：{@code {"code":13,"errorMessage":"当前网络不可用，请稍后重试","errorNo":3,"errorTip":"16"}}。
+     * <p>这类错误是<b>临时故障</b>，与「登录态失效」必须区分：
+     * 当成登录失效去拉起登录页，登录页自己发请求又失败，
+     * 用户就会看到「连接失败，请确认网络设置」的弹窗，且反复重试形成死循环。
+     */
+    public static boolean isNetworkUnavailable(JSONObject jo) {
+        if (jo == null) {
+            return false;
+        }
+        // 框架层拒收码：code=13 / errorNo=3（实测 2026-12-03 半夜唤醒日志）
+        if ("13".equals(jo.optString("code", "").trim())
+                || jo.optInt("errorNo", 0) == 3) {
+            return true;
+        }
+        // 文案兜底：各版本字段名不统一（errorMessage / errorMsg / desc / memo / resultDesc）
+        for (String field : FAIL_TEXT_FIELDS) {
+            String text = jo.optString(field, "");
+            if (text != null && text.contains("当前网络不可用")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 提取网络类错误的可读描述，用于日志定位。
+     */
+    public static String describeNetworkError(JSONObject jo) {
+        if (jo == null) {
+            return "无响应";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String field : FAIL_TEXT_FIELDS) {
+            String text = jo.optString(field, "");
+            if (text != null && !text.isEmpty()) {
+                if (sb.length() > 0) {
+                    sb.append("/");
+                }
+                sb.append(field).append("=").append(text);
+            }
+        }
+        String code = jo.optString("code", "").trim();
+        if (!code.isEmpty()) {
+            sb.append(" code=").append(code);
+        }
+        int errorNo = jo.optInt("errorNo", 0);
+        if (errorNo != 0) {
+            sb.append(" errorNo=").append(errorNo);
+        }
+        String errorTip = jo.optString("errorTip", "").trim();
+        if (!errorTip.isEmpty()) {
+            sb.append(" errorTip=").append(errorTip);
+        }
+        return sb.length() == 0 ? jo.toString() : sb.toString();
+    }
+
+    /**
      * 拉黑判定要扫的文案字段：各接口字段不统一（desc / resultDesc / resultView / memo / errorMsg …），
      * 原先只扫 desc，会把文案放在其它字段的失败漏掉（表现为"该拉黑却没拉黑、每天白试一次"）。
      */

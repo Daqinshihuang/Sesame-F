@@ -6,6 +6,8 @@ import org.json.JSONObject;
 import io.github.aw1y2z.sesame.entity.RpcEntity;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.model.base.TaskAlternative;
+import io.github.aw1y2z.sesame.util.Log;
+import io.github.aw1y2z.sesame.util.MessageUtil;
 import io.github.aw1y2z.sesame.util.RandomUtil;
 import io.github.aw1y2z.sesame.util.StringUtil;
 
@@ -15,9 +17,49 @@ public class AntMemberRpcCall {
         return String.valueOf(System.currentTimeMillis()) + RandomUtil.nextLong();
     }
 
-    public static Boolean check() {
-        RpcEntity rpcEntity = ApplicationHook.requestObject("alipay.antmember.biz.rpc.member.h5.queryPointCert", "[{\"page\":" + 1 + ",\"pageSize\":" + 8 + "}]", 1, 0);
-        return rpcEntity != null && !rpcEntity.getHasError();
+    /**
+     * 探活结果。
+     * <p>区分「网络不可用」与「登录态失效」是必须的：
+     * 支付宝在网络不可用时由框架层拒收请求（code=13 / 当前网络不可用），
+     * 这属于临时故障；当成登录失效去拉登录页，登录页自己发请求又失败，
+     * 用户会看到「连接失败，请确认网络设置」弹窗，且反复重试形成死循环。
+     */
+    public enum CheckResult {
+        /** 探活成功，登录态正常 */
+        OK,
+        /** 网络不可用（临时故障，不该动登录态） */
+        NETWORK_UNAVAILABLE,
+        /** 登录态失效或未知错误（需要重新登录） */
+        NEEDS_LOGIN
+    }
+
+    /**
+     * 探活：判断登录态是否正常。
+     * <p>用 {@code queryPointCert}（会员积分券列表）当探针：任何账号都能查到，响应轻。
+     */
+    public static CheckResult check() {
+        RpcEntity rpcEntity = ApplicationHook.requestObject("alipay.antmember.biz.rpc.member.h5.queryPointCert",
+                "[{\"page\":" + 1 + ",\"pageSize\":" + 8 + "}]", 1, 0);
+        if (rpcEntity == null) {
+            // 桥接层直接失败（离线态、进程被杀等），不当作网络问题，按需重新登录处理
+            return CheckResult.NEEDS_LOGIN;
+        }
+        if (!rpcEntity.getHasError()) {
+            return CheckResult.OK;
+        }
+        String response = rpcEntity.getResponseString();
+        try {
+            JSONObject jo = new JSONObject(response == null ? "{}" : response);
+            if (MessageUtil.isNetworkUnavailable(jo)) {
+                // 记一条明细：code/errorNo/文案都带上，便于区分「网络不可用」与真正的登录失效
+                Log.record("探活失败：网络不可用#" + MessageUtil.describeNetworkError(jo));
+                return CheckResult.NETWORK_UNAVAILABLE;
+            }
+        } catch (Throwable ignored) {
+            // 响应不是合法 JSON：按需重新登录处理
+        }
+        Log.record("探活失败：登录态失效或未知错误#" + response);
+        return CheckResult.NEEDS_LOGIN;
     }
 
     /* ant member point */
