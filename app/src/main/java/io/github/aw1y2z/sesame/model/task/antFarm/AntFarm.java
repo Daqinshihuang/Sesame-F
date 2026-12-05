@@ -335,6 +335,7 @@ public class AntFarm extends ModelTask {
                     JSONObject joRecallAnimal = new JSONObject(AntFarmRpcCall.orchardRecallAnimal(ownerAnimal.animalId, ownerAnimal.currentFarmMasterUserId));
                     int manureCount = joRecallAnimal.getInt("manureCount");
                     Log.farm("召回小鸡📣收获[" + manureCount + "g肥料]");
+                    FarmFertilizerStats.add(manureCount);
                 } else {
                     syncAnimalStatusAtOtherFarm(ownerAnimal.currentFarmId);
                     boolean guest = false;
@@ -2521,6 +2522,7 @@ public class AntFarm extends ModelTask {
                         if (joManurePot.optBoolean("success")) {
                             int collectManurePotNum = joManurePot.getInt("collectManurePotNum");
                             Log.farm("打扫鸡屎🧹获得[" + collectManurePotNum + "g肥料]");
+                            FarmFertilizerStats.add(collectManurePotNum);
                         }
                     }
                 }
@@ -2615,6 +2617,7 @@ public class AntFarm extends ModelTask {
                 jo = new JSONObject(AntFarmRpcCall.collectKitchenGarbage());
                 if (MessageUtil.checkMemo(TAG, jo)) {
                     Log.farm("小鸡厨房👨🏻‍🍳收集厨余#获得[" + jo.getInt("recievedKitchenGarbageAmount") + "g肥料]");
+                    FarmFertilizerStats.add(jo.getInt("recievedKitchenGarbageAmount"));
                 }
             }
         } catch (Throwable t) {
