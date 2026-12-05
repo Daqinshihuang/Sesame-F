@@ -63,8 +63,9 @@ android {
     defaultConfig {
         applicationId "io.github.daqinshihuang.sesame"
         minSdk 26
-        //noinspection ExpiredTargetSdkVersion
-        targetSdk 34
+        // targetSdk 35 起 Android 15+ 强制 edge-to-edge：系统栏由系统统一绘制为透明，
+        // 三键导航栏不再由 ROM 自行铺底色，底部按键才能真正悬浮在内容之上。
+        targetSdk 35
         versionCode gitCommitCount
         versionName version
 
