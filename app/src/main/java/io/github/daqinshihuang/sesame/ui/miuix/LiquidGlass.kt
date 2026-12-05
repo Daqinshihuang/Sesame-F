@@ -225,8 +225,10 @@ object LiquidGlass {
      */
     internal fun navSpec(level: GlassLevel): GlassSpec = when (level) {
         GlassLevel.OFF -> GlassSpec(0.96f, 0.96f, 0f, 0f, 0f, null)
-        GlassLevel.STANDARD -> GlassSpec(0.44f, 0.26f, 0.75f, 0.28f, 0.42f, 30f)
-        GlassLevel.ENHANCED -> GlassSpec(0.34f, 0.18f, 0.95f, 0.38f, 0.58f, 30f)
+        // 表面色罩只画一遍（见 FloatingGlassNavBar），因此这里大幅降低 surfaceTop/Bottom，
+        // 让身后滚动内容清晰透出；白色描边与顶部高光负责维持玻璃质感。
+        GlassLevel.STANDARD -> GlassSpec(0.26f, 0.14f, 0.75f, 0.28f, 0.42f, 30f)
+        GlassLevel.ENHANCED -> GlassSpec(0.18f, 0.08f, 0.95f, 0.38f, 0.58f, 30f)
     }
 
     /** 仅在支持时返回模糊效果；调用方需判空 */
@@ -383,12 +385,8 @@ fun FloatingGlassNavBar(
             .onGloballyPositioned { coords ->
                 offsetInParent = coords.positionInParent()
             }
-            // 胶囊与整栏共用同一条缩放曲线，按压和松手不再分成两个动画。
-            .graphicsLayer {
-                val s = 1f + (dropletState.scaleX - 1f) * 0.28f
-                scaleX = s
-                scaleY = s
-            }
+            // 按压/滑动的膨胀只作用在选中胶囊（见 DropletOverlay），整栏不再跟随呼吸，
+            // 液滴聚焦不被稀释，贴合 c001apk 的观感。
             // 页面快照现已包含不透明底色，黑影只会落在外部，不会透过玻璃形成灰黑内芯。
             .then(
                 if (glass && backdrop != null) {
@@ -467,14 +465,8 @@ fun FloatingGlassNavBar(
                 Modifier
                     .matchParentSize()
                     .drawBehind {
-                        drawRect(
-                            Brush.verticalGradient(
-                                listOf(
-                                    scheme.surface.copy(alpha = spec.surfaceTop),
-                                    scheme.surface.copy(alpha = spec.surfaceBottom)
-                                )
-                            )
-                        )
+                        // 表面色罩只在 .background() 画一遍；这里仅补白色 veil 与顶部高光，
+                        // 避免重复叠加把身后内容压暗、拉低通透度。
                         val veilAlpha = when {
                             darkGlass && level == GlassLevel.ENHANCED -> 0.025f
                             darkGlass -> 0.015f

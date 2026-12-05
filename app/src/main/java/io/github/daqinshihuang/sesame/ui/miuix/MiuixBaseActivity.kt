@@ -8,11 +8,19 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.node.DelegatableNode
+import androidx.compose.ui.node.DrawModifierNode
 import androidx.core.view.WindowCompat
 import io.github.daqinshihuang.sesame.data.AppConfig
 import io.github.daqinshihuang.sesame.data.ViewAppInfo
@@ -78,7 +86,11 @@ open class MiuixBaseActivity : AppCompatActivity() {
                             isAppearanceLightNavigationBars = !darkTheme
                         }
                     }
-                    content()
+                    // 全局移除点按波纹/指示气泡：Miuix 组件读取 LocalIndication.current，
+                    // 在内层主题内提供 NoIndication，让底栏与界面的点按反馈更纯净，贴近 c001apk。
+                    CompositionLocalProvider(LocalIndication provides NoIndication) {
+                        content()
+                    }
                 }
             }
         }
@@ -115,6 +127,27 @@ open class MiuixBaseActivity : AppCompatActivity() {
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = !isDark
             isAppearanceLightNavigationBars = !isDark
+        }
+    }
+}
+
+/**
+ * 空实现 IndicationNodeFactory：返回的 DrawModifierNode 只绘制内容本身，
+ * 不绘制任何点按波纹 / 气泡。该 Compose 版本 LocalIndication 为非空类型、
+ * 且旧 IndicationInstance 已被标为 ERROR 级弃用，故走 Modifier.Node API。
+ */
+private object NoIndication : IndicationNodeFactory {
+    // create 每个使用点都会调用，必须返回新的 Modifier.Node（节点不可复用）
+    override fun create(interactionSource: InteractionSource): DelegatableNode = NoIndicationNode()
+
+    // IndicationNodeFactory 将 equals/hashCode 声明为 abstract，单例按身份实现
+    override fun equals(other: Any?): Boolean = other === this
+    override fun hashCode(): Int = System.identityHashCode(this)
+
+    private class NoIndicationNode : Modifier.Node(), DrawModifierNode {
+        override fun ContentDrawScope.draw() {
+            // 仅绘制原内容，不叠加波纹 / 气泡
+            drawContent()
         }
     }
 }

@@ -513,10 +513,17 @@ fun HomeTab(activity: MiuixMainActivity) {
     )
     Spacer(Modifier.height(16.dp))
 
+    // 状态卡改用主题取色：激活态用 primary 淡染，关闭态用中性灰，
+    // 深色模式与 Monet 下都能自然沉浸，不再出现突兀的亮绿块。
+    val scheme = MiuixTheme.colorScheme
+    val accent = scheme.primary
+    val statusTint = if (activated) accent else scheme.onSurface.copy(alpha = 0.55f)
+    val cardBg = if (activated) accent.copy(alpha = 0.12f) else scheme.onSurface.copy(alpha = 0.06f)
+
     Box(
         Modifier
             .fillMaxWidth()
-            .background(Color(0xFFE8F5E9), RoundedCornerShape(16.dp))
+            .background(cardBg, RoundedCornerShape(16.dp))
             .padding(16.dp)
     ) {
         Row(
@@ -529,18 +536,18 @@ fun HomeTab(activity: MiuixMainActivity) {
                     text = if (activated) "已激活" else "已关闭",
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF2E7D32)
+                    color = statusTint
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = "$version (${io.github.daqinshihuang.sesame.BuildConfig.VERSION_CODE})",
                     style = MiuixTheme.textStyles.body2,
-                    color = Color(0xFF2E7D32)
+                    color = statusTint
                 )
                 Text(
                     text = "API 102",
                     style = MiuixTheme.textStyles.body2,
-                    color = Color(0xFF2E7D32)
+                    color = statusTint
                 )
             }
             if (activated) {
@@ -549,7 +556,7 @@ fun HomeTab(activity: MiuixMainActivity) {
                     contentDescription = null,
                     modifier = Modifier.size(48.dp),
                     alignment = Alignment.Center,
-                    colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Color(0xFF2E7D32))
+                    colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(accent)
                 )
             }
         }
