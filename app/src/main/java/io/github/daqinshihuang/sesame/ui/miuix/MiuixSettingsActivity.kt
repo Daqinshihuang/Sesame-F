@@ -228,10 +228,9 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                     .padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextField(
+                LiquidGlassSearchField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    label = "",
                     modifier = Modifier.weight(1f),
                     leadingIcon = {
                         Icon(

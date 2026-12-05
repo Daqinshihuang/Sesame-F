@@ -67,6 +67,8 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.basic.TextFieldDefaults
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -225,10 +227,10 @@ object LiquidGlass {
      */
     internal fun navSpec(level: GlassLevel): GlassSpec = when (level) {
         GlassLevel.OFF -> GlassSpec(0.96f, 0.96f, 0f, 0f, 0f, null)
-        // 表面色罩只画一遍（见 FloatingGlassNavBar），因此这里大幅降低 surfaceTop/Bottom，
-        // 让身后滚动内容清晰透出；白色描边与顶部高光负责维持玻璃质感。
-        GlassLevel.STANDARD -> GlassSpec(0.20f, 0.10f, 0.75f, 0.28f, 0.42f, 30f)
-        GlassLevel.ENHANCED -> GlassSpec(0.14f, 0.06f, 0.95f, 0.38f, 0.58f, 30f)
+        // 表面色罩只画一遍（见 FloatingGlassNavBar），因此这里把 surfaceTop/Bottom 压到最低，
+        // 让身后滚动内容几乎原样透出；玻璃质感完全交给磨砂、白色描边与顶部镜面高光。
+        GlassLevel.STANDARD -> GlassSpec(0.16f, 0.08f, 0.85f, 0.30f, 0.55f, 30f)
+        GlassLevel.ENHANCED -> GlassSpec(0.10f, 0.05f, 1.00f, 0.42f, 0.72f, 30f)
     }
 
     /** 仅在支持时返回模糊效果；调用方需判空 */
@@ -360,7 +362,7 @@ fun FloatingGlassNavBar(
         // 统一用足够强的磨砂：折射 shader 在真机上几乎看不出弯折，反而只剩清晰内容透出，
         // 所以两种模式都以「重度磨砂」呈现玻璃，亮色再略强一些以压住白底上的深色文字。
         if (level != GlassLevel.OFF) {
-            spec.blurRadius?.let { LiquidGlass.blurEffect(if (darkGlass) 55f else 70f) }
+            spec.blurRadius?.let { LiquidGlass.blurEffect(if (darkGlass) 42f else 56f) }
         } else {
             null
         }
@@ -437,10 +439,11 @@ fun FloatingGlassNavBar(
                                 Color.White.copy(alpha = spec.borderWeak)
                             )
                         } else {
-                            // 亮色下白色描边在白底上会完全消失，改用中性细描边勾出玻璃轮廓
+                            // 亮色下纯白描边会融进白底，改为「上白下中性」：
+                            // 上缘保留玻璃反光，下缘用中性细线勾出轮廓。
                             listOf(
-                                scheme.onSurface.copy(alpha = 0.10f),
-                                scheme.onSurface.copy(alpha = 0.04f)
+                                Color.White.copy(alpha = 0.70f),
+                                scheme.onSurface.copy(alpha = 0.08f)
                             )
                         }
                     } else {
@@ -487,20 +490,28 @@ fun FloatingGlassNavBar(
                         // 表面色罩只在 .background() 画一遍；这里仅补白色 veil 与顶部高光，
                         // 避免重复叠加把身后内容压暗、拉低通透度。
                         val veilAlpha = when {
-                            darkGlass && level == GlassLevel.ENHANCED -> 0.025f
-                            darkGlass -> 0.015f
-                            level == GlassLevel.ENHANCED -> 0.07f
-                            else -> 0.04f
+                            darkGlass && level == GlassLevel.ENHANCED -> 0.020f
+                            darkGlass -> 0.012f
+                            level == GlassLevel.ENHANCED -> 0.050f
+                            else -> 0.030f
                         }
                         drawRect(Color.White.copy(alpha = veilAlpha))
                         drawRect(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = spec.highlight * if (darkGlass) 0.4f else 1f),
+                                    Color.White.copy(alpha = spec.highlight * if (darkGlass) 0.5f else 1f),
                                     Color.Transparent
                                 ),
                                 startY = 0f,
                                 endY = size.height * 0.68f
+                            )
+                        )
+                        // 底部内阴影：给玻璃一点厚度，避免整块像一张半透明贴纸
+                        drawRect(
+                            Brush.verticalGradient(
+                                0.0f to Color.Transparent,
+                                0.70f to Color.Transparent,
+                                1.0f to scheme.onSurface.copy(alpha = if (darkGlass) 0.10f else 0.06f)
                             )
                         )
                     }
@@ -827,5 +838,86 @@ fun liquidGlassCardBrush(): Brush {
         } else {
             Brush.verticalGradient(listOf(scheme.surfaceContainer, scheme.surfaceContainer))
         }
+    }
+}
+
+/**
+ * 顶部搜索栏的液态玻璃外观。
+ *
+ * 与悬浮底栏同一套材质：半透明色罩 + 顶部镜面高光 + 玻璃描边 + 轻投影。
+ * Miuix TextField 自身背景置空，圆角与 TextField 默认 16dp 对齐；
+ * 聚焦时仍由 TextField 自己绘制主题色描边，保留输入反馈。
+ */
+@Composable
+fun LiquidGlassSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: @Composable (() -> Unit)? = null,
+    trailingIcon: @Composable (() -> Unit)? = null,
+) {
+    val scheme = MiuixTheme.colorScheme
+    val dark = scheme.surface.luminance() < 0.35f
+    val shape = remember { RoundedCornerShape(16.dp) }
+    Box(
+        modifier = modifier
+            .shadow(
+                elevation = 10.dp,
+                shape = shape,
+                clip = false,
+                ambientColor = if (dark) Color(0x12000000) else Color(0x16000000),
+                spotColor = if (dark) Color(0x20000000) else Color(0x22000000)
+            )
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        scheme.onSurface.copy(alpha = if (dark) 0.10f else 0.05f),
+                        scheme.onSurface.copy(alpha = if (dark) 0.06f else 0.03f)
+                    )
+                )
+            )
+            .drawBehind {
+                // 顶部镜面高光：让玻璃上缘有一道反光
+                drawRect(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = if (dark) 0.10f else 0.34f),
+                            Color.Transparent
+                        ),
+                        startY = 0f,
+                        endY = size.height * 0.62f
+                    )
+                )
+            }
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    if (dark) {
+                        listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.16f))
+                    } else {
+                        // 亮色下白色描边不可见，用中性细线勾出玻璃轮廓
+                        listOf(
+                            scheme.onSurface.copy(alpha = 0.10f),
+                            scheme.onSurface.copy(alpha = 0.05f)
+                        )
+                    }
+                ),
+                shape = shape
+            )
+    ) {
+        TextField(
+            value = value,
+            onValueChange = onValueChange,
+            label = "",
+            modifier = Modifier.fillMaxWidth(),
+            colors = TextFieldDefaults.textFieldColors(
+                backgroundColor = Color.Transparent,
+                labelColor = scheme.onSurfaceVariantSummary,
+                borderColor = scheme.primary
+            ),
+            leadingIcon = leadingIcon,
+            trailingIcon = trailingIcon
+        )
     }
 }

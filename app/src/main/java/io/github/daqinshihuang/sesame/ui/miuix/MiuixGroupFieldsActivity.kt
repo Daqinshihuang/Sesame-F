@@ -290,10 +290,9 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextField(
+                LiquidGlassSearchField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    label = "",
                     modifier = Modifier.weight(1f),
                     leadingIcon = {
                         Icon(
