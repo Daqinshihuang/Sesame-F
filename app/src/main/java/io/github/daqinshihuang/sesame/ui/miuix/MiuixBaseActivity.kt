@@ -3,6 +3,7 @@ package io.github.daqinshihuang.sesame.ui.miuix
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.setContent
@@ -10,6 +11,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.view.WindowCompat
 import io.github.daqinshihuang.sesame.data.AppConfig
 import io.github.daqinshihuang.sesame.data.ViewAppInfo
@@ -50,6 +52,17 @@ open class MiuixBaseActivity : AppCompatActivity() {
                 ThemeController(colorSchemeMode = colorSchemeMode)
             }
             MiuixTheme(controller) {
+                val systemBarColor = MiuixTheme.colorScheme.surface.toArgb()
+                LaunchedEffect(systemBarColor) {
+                    // 部分 ROM 的三键导航会忽略透明色并显示纯白/纯黑；显式跟随当前主题，
+                    // 同时同步窗口底色，覆盖浅色、深色、Monet 以及厂商导航栏差异。
+                    window.statusBarColor = systemBarColor
+                    window.navigationBarColor = systemBarColor
+                    window.setBackgroundDrawable(ColorDrawable(systemBarColor))
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        window.navigationBarDividerColor = systemBarColor
+                    }
+                }
                 content()
             }
         }
