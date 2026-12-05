@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -102,6 +104,21 @@ enum class LogType(val displayName: String) {
     }
 }
 
+/** 日志页顶部分类标签：金豆日志并入庄园日志一起展示 */
+enum class LogTab(val label: String, val types: List<LogType>) {
+    FOREST("森林", listOf(LogType.FOREST)),
+    FARM("庄园", listOf(LogType.FARM, LogType.GOLDENBEANS)),
+    OTHER("其他", listOf(LogType.OTHER)),
+    DEBUG("抓包", listOf(LogType.DEBUG)),
+    ERROR("异常", listOf(LogType.ERROR)),
+    RUNTIME("运行", listOf(LogType.RUNTIME));
+
+    companion object {
+        fun fromLogType(type: LogType): LogTab =
+            entries.firstOrNull { type in it.types } ?: RUNTIME
+    }
+}
+
 /** 单条日志条目(可能含多行正文) */
 data class LogEntry(
     val lineNumber: Int,
@@ -109,6 +126,26 @@ data class LogEntry(
     val tag: String?,
     val body: String
 )
+
+/**
+ * 多文件日志合并（庄园 = 庄园记录 + 金豆记录）：
+ * 按时间升序交织；无时间戳的续行沿用上一条的时间，保证多行正文不被拆散。
+ * 合并后重新编号 lineNumber，避免 LazyColumn 的 key 冲突。
+ */
+private fun mergeLogParts(parts: List<List<LogEntry>>): List<LogEntry> {
+    if (parts.size <= 1) return parts.firstOrNull().orEmpty()
+    data class Keyed(val entry: LogEntry, val key: String, val seq: Int)
+    var seq = 0
+    val keyed = parts.flatMap { list ->
+        var lastTime = ""
+        list.map { entry ->
+            if (!entry.time.isNullOrEmpty()) lastTime = entry.time
+            Keyed(entry, lastTime, seq++)
+        }
+    }
+    return keyed.sortedWith(compareBy({ it.key }, { it.seq }))
+        .mapIndexed { index, item -> item.entry.copy(lineNumber = index + 1) }
+}
 
 /** 日志视图模式:按单条 / 按执行轮次(以"开始执行"为界) */
 enum class LogViewMode { BY_ENTRY, BY_RUN }
@@ -272,31 +309,33 @@ class MiuixLogViewerActivity : MiuixBaseActivity() {
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
+fun LogScreen(activity: MiuixLogViewerActivity, initialLogType: LogType) {
     val context = LocalContext.current
-    // 增量读取器:只在文件真有新增时解析新增部分,避免运行日志每秒整份重读重解析
-    val logReader = remember(logType) { LogTailReader() }
+    // 页内分类标签（金豆日志并入庄园一起展示）
+    var currentTab by remember { mutableStateOf(LogTab.fromLogType(initialLogType)) }
+    // 每个文件一个增量读取器:只在文件真有新增时解析新增部分,避免运行日志每秒整份重读重解析
+    val readers = remember(currentTab) { currentTab.types.associateWith { LogTailReader() } }
     // 首帧只留空列表:整份日志在组合之后的 IO 线程读取,解析压在组合阶段会卡住首帧
-    var entries by remember(logType) { mutableStateOf<List<LogEntry>>(emptyList()) }
-    var loaded by remember(logType) { mutableStateOf(false) }
-    var revision by remember(logType) { mutableStateOf(0) }
+    var entries by remember(currentTab) { mutableStateOf<List<LogEntry>>(emptyList()) }
+    var loaded by remember(currentTab) { mutableStateOf(false) }
+    var revision by remember(currentTab) { mutableStateOf(0) }
     // 搜索文本
     var searchQuery by remember { mutableStateOf("") }
     // Runtime 页面额外支持 tag 过滤
     var selectedTag by remember { mutableStateOf<String?>(null) }
     // 设置"日志查看方式切换"开启时,所有类目日志都按轮次聚合(每轮一格);
     // 轮次边界取自运行日志的"开始执行"时间(全局锚点),使森林/庄园/金豆/其他记录也按统一执行周期显示
-    var viewMode by remember(logType) {
+    var viewMode by remember(currentTab) {
         mutableStateOf(
             if (AppConfig.INSTANCE.logViewByRun ?: false) LogViewMode.BY_RUN else LogViewMode.BY_ENTRY
         )
     }
     // 按轮模式的一键收拢/展开:把所有轮次卡片折叠成标题行
-    var collapseAll by remember(logType) { mutableStateOf(false) }
+    var collapseAll by remember(currentTab) { mutableStateOf(false) }
     // 展开某一轮后需要定位的列表下标:展开时把该轮第一条顶到视口顶部
-    var revealIndex by remember(logType) { mutableStateOf<Int?>(null) }
+    var revealIndex by remember(currentTab) { mutableStateOf<Int?>(null) }
     // 点击展开前该卡片的收起高度:用于判断"展开后的高度是否已测量完成"
-    var revealBaseline by remember(logType) { mutableStateOf(-1) }
+    var revealBaseline by remember(currentTab) { mutableStateOf(-1) }
 
     // 全局轮次锚点:从运行日志全文提取"开始执行"(执行起点)与"模块初始化开始"(加载起点)
     // 行的时间戳(升序)。读取全文(不受单页 500 条/尾部字节上限约束),确保全天各轮次的
@@ -319,15 +358,21 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
 
     val listState = rememberLazyListState()
 
+    // 切换分类时回到最新（列表 reverseLayout，0 即最新一条）
+    LaunchedEffect(currentTab) {
+        listState.scrollToItem(0)
+    }
+
     // 定时刷新:只读新增的字节并增量解析;有新条目才更新列表与滚动标记
-    LaunchedEffect(logType) {
-        val file = logType.file
+    LaunchedEffect(currentTab) {
         // 首次读取:整份日志与轮次锚点都在 IO 线程解析,读完才置 loaded,
         // 中间的空列表显示「加载中」而不是「(空)」
-        val (first, anchors) = withContext(Dispatchers.IO) {
-            logReader.poll(file) to readRuntimeAnchors()
+        var lastParts: List<List<LogEntry>> = emptyList()
+        val (firstParts, anchors) = withContext(Dispatchers.IO) {
+            currentTab.types.map { readers.getValue(it).poll(it.file) } to readRuntimeAnchors()
         }
-        entries = first
+        lastParts = firstParts
+        entries = mergeLogParts(firstParts)
         runtimeAnchors = anchors
         loaded = true
         while (true) {
@@ -335,17 +380,21 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
             if (!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                 continue
             }
-            val updated = withContext(Dispatchers.IO) { logReader.poll(file) }
-            // 无新增时读取器返回原实例:据此跳过重组(否则每秒都要重建整份列表)
-            if (updated !== entries) {
-                // 手动滑动/翻看历史期间冻结列表:按轮卡片高度随新增日志变化,reverseLayout 下
-                // 任何内容变化都会把当前视图顶跑;用户回到底部后下一轮刷新自动补上
-                if (listState.isScrollInProgress || listState.canScrollBackward) {
-                    continue
-                }
-                entries = updated
-                revision++
+            val parts = withContext(Dispatchers.IO) {
+                currentTab.types.map { readers.getValue(it).poll(it.file) }
             }
+            // 无新增时各读取器返回原实例:据此跳过重组(否则每秒都要重建整份列表)
+            if (parts.indices.all { parts[it] === lastParts.getOrNull(it) }) {
+                continue
+            }
+            // 手动滑动/翻看历史期间冻结列表:按轮卡片高度随新增日志变化,reverseLayout 下
+            // 任何内容变化都会把当前视图顶跑;用户回到底部后下一轮刷新自动补上
+            if (listState.isScrollInProgress || listState.canScrollBackward) {
+                continue
+            }
+            lastParts = parts
+            entries = mergeLogParts(parts)
+            revision++
         }
     }
 
@@ -398,7 +447,7 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
     Scaffold(
         topBar = {
             LogTopBar(
-                title = logType.displayName,
+                title = "日志",
                 actions = {
                     // 按轮查看时提供一键收拢/展开:折叠后只剩各轮标题行,便于快速定位轮次
                     if (viewMode == LogViewMode.BY_RUN) {
@@ -415,24 +464,28 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
                 },
                 onBack = { activity.finish() },
                 onExport = {
-                    val exported = FileUtil.exportFile(logType.file)
-                    if (exported != null) {
-                        ToastUtil.show(context, "已导出: " + exported.path)
+                    val exported = currentTab.types.mapNotNull { FileUtil.exportFile(it.file) }
+                    if (exported.isNotEmpty() && exported.size == currentTab.types.size) {
+                        val tip = if (exported.size == 1) "已导出: " + exported.first().path
+                        else "已导出 " + exported.size + " 个文件"
+                        ToastUtil.show(context, tip)
                     } else {
                         ToastUtil.show(context, "导出失败")
                     }
                 },
                 onClear = {
-                    if (FileUtil.clearFile(logType.file)) {
-                        entries = logReader.reload(logType.file)
+                    var ok = true
+                    currentTab.types.forEach { if (!FileUtil.clearFile(it.file)) ok = false }
+                    if (ok) {
+                        entries = mergeLogParts(currentTab.types.map { readers.getValue(it).reload(it.file) })
                         searchQuery = ""
                         selectedTag = null
                         ToastUtil.show(context, "已清空")
                     }
                 },
-                onShare = if (logType == LogType.RUNTIME) {
+                onShare = if (currentTab == LogTab.RUNTIME) {
                     {
-                        val file = logType.file
+                        val file = currentTab.types.first().file
                         val uri = FileProvider.getUriForFile(
                             context,
                             "${context.packageName}.fileprovider",
@@ -452,6 +505,37 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
         containerColor = MiuixTheme.colorScheme.surface
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
+            // ── 分类标签条:横向滚动,选中项胶囊高亮 ─────────────────────────
+            LazyRow(
+                Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(LogTab.entries) { tab ->
+                    val selected = tab == currentTab
+                    Text(
+                        text = tab.label,
+                        fontSize = 14.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) MiuixTheme.colorScheme.primary
+                        else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (selected) MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                else Color.Transparent
+                            )
+                            .clickable {
+                                if (tab != currentTab) {
+                                    currentTab = tab
+                                    searchQuery = ""
+                                    selectedTag = null
+                                }
+                            }
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                }
+            }
             // ── 搜索框 ──────────────────────────────────────────────────
             Row(
                 Modifier
@@ -485,7 +569,7 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
                 )
             }
             // ── Runtime 过滤条:按条/按轮两种模式下都提供 tag 过滤 ──
-            if (logType == LogType.RUNTIME && tagCounts.isNotEmpty()) {
+            if (currentTab == LogTab.RUNTIME && tagCounts.isNotEmpty()) {
                 val tags = tagCounts.keys.sorted()
                 Row(
                     Modifier
