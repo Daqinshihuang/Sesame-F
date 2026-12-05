@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RenderEffect as ComposeRenderEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -229,8 +230,8 @@ object LiquidGlass {
         GlassLevel.OFF -> GlassSpec(0.96f, 0.96f, 0f, 0f, 0f, null)
         // 表面色罩只画一遍（见 FloatingGlassNavBar），因此这里把 surfaceTop/Bottom 压到最低，
         // 让身后滚动内容几乎原样透出；玻璃质感完全交给磨砂、白色描边与顶部镜面高光。
-        GlassLevel.STANDARD -> GlassSpec(0.16f, 0.08f, 0.85f, 0.30f, 0.55f, 30f)
-        GlassLevel.ENHANCED -> GlassSpec(0.10f, 0.05f, 1.00f, 0.42f, 0.72f, 30f)
+        GlassLevel.STANDARD -> GlassSpec(0.12f, 0.06f, 0.85f, 0.30f, 0.55f, 30f)
+        GlassLevel.ENHANCED -> GlassSpec(0.06f, 0.03f, 1.00f, 0.42f, 0.72f, 30f)
     }
 
     /** 仅在支持时返回模糊效果；调用方需判空 */
@@ -490,10 +491,10 @@ fun FloatingGlassNavBar(
                         // 表面色罩只在 .background() 画一遍；这里仅补白色 veil 与顶部高光，
                         // 避免重复叠加把身后内容压暗、拉低通透度。
                         val veilAlpha = when {
-                            darkGlass && level == GlassLevel.ENHANCED -> 0.020f
-                            darkGlass -> 0.012f
-                            level == GlassLevel.ENHANCED -> 0.050f
-                            else -> 0.030f
+                            darkGlass && level == GlassLevel.ENHANCED -> 0.012f
+                            darkGlass -> 0.010f
+                            level == GlassLevel.ENHANCED -> 0.035f
+                            else -> 0.025f
                         }
                         drawRect(Color.White.copy(alpha = veilAlpha))
                         drawRect(
@@ -844,9 +845,10 @@ fun liquidGlassCardBrush(): Brush {
 /**
  * 顶部搜索栏的液态玻璃外观。
  *
- * 与悬浮底栏同一套材质：半透明色罩 + 顶部镜面高光 + 玻璃描边 + 轻投影。
- * Miuix TextField 自身背景置空，圆角与 TextField 默认 16dp 对齐；
- * 聚焦时仍由 TextField 自己绘制主题色描边，保留输入反馈。
+ * Miuix TextField 会用 squircle 自绘背景：若背景传透明色，部分机型会出现一块
+ * 颜色不一的「内嵌色块」。因此这里把玻璃底色直接交给 TextField 自己填（与其
+ * squircle 完全同形），外层 Box 只负责投影，高光与描边则以覆盖层画在输入框之上，
+ * 既没有第二层色块，也不挡输入事件。
  */
 @Composable
 fun LiquidGlassSearchField(
@@ -859,6 +861,10 @@ fun LiquidGlassSearchField(
     val scheme = MiuixTheme.colorScheme
     val dark = scheme.surface.luminance() < 0.35f
     val shape = remember { RoundedCornerShape(16.dp) }
+    // 亮色只加极淡的中性色（3%），避免整条搜索栏发灰；暗色用 7% 白提亮。
+    val fill = scheme.onSurface
+        .copy(alpha = if (dark) 0.07f else 0.03f)
+        .compositeOver(scheme.surface)
     Box(
         modifier = modifier
             .shadow(
@@ -869,42 +875,6 @@ fun LiquidGlassSearchField(
                 spotColor = if (dark) Color(0x20000000) else Color(0x22000000)
             )
             .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        scheme.onSurface.copy(alpha = if (dark) 0.10f else 0.05f),
-                        scheme.onSurface.copy(alpha = if (dark) 0.06f else 0.03f)
-                    )
-                )
-            )
-            .drawBehind {
-                // 顶部镜面高光：让玻璃上缘有一道反光
-                drawRect(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(alpha = if (dark) 0.10f else 0.34f),
-                            Color.Transparent
-                        ),
-                        startY = 0f,
-                        endY = size.height * 0.62f
-                    )
-                )
-            }
-            .border(
-                width = 1.dp,
-                brush = Brush.verticalGradient(
-                    if (dark) {
-                        listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.16f))
-                    } else {
-                        // 亮色下白色描边不可见，用中性细线勾出玻璃轮廓
-                        listOf(
-                            scheme.onSurface.copy(alpha = 0.10f),
-                            scheme.onSurface.copy(alpha = 0.05f)
-                        )
-                    }
-                ),
-                shape = shape
-            )
     ) {
         TextField(
             value = value,
@@ -912,12 +882,44 @@ fun LiquidGlassSearchField(
             label = "",
             modifier = Modifier.fillMaxWidth(),
             colors = TextFieldDefaults.textFieldColors(
-                backgroundColor = Color.Transparent,
+                backgroundColor = fill,
                 labelColor = scheme.onSurfaceVariantSummary,
                 borderColor = scheme.primary
             ),
             leadingIcon = leadingIcon,
             trailingIcon = trailingIcon
+        )
+        // 覆盖层：顶部镜面高光 + 玻璃描边（画在 TextField 之上，不参与点击）
+        Box(
+            Modifier
+                .matchParentSize()
+                .drawBehind {
+                    drawRect(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = if (dark) 0.10f else 0.34f),
+                                Color.Transparent
+                            ),
+                            startY = 0f,
+                            endY = size.height * 0.55f
+                        )
+                    )
+                }
+                .border(
+                    width = 1.dp,
+                    brush = Brush.verticalGradient(
+                        if (dark) {
+                            listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.16f))
+                        } else {
+                            // 亮色下白色描边不可见，用中性细线勾出玻璃轮廓
+                            listOf(
+                                scheme.onSurface.copy(alpha = 0.10f),
+                                scheme.onSurface.copy(alpha = 0.05f)
+                            )
+                        }
+                    ),
+                    shape = shape
+                )
         )
     }
 }
