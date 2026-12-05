@@ -60,6 +60,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -161,12 +163,6 @@ class MiuixMainActivity : MiuixBaseActivity() {
             val apk = GitHubUpdateChecker.getLatestApkUrl()
             val release = GitHubUpdateChecker.getLatestReleaseUrl()
             openUrl(context, apk ?: release ?: "https://github.com/byff/Sesame-M/releases/latest")
-        }
-
-        /** 最近更新：打开最新 Release 页面查看更新日志 */
-        fun openLatestRelease(context: Context) {
-            openUrl(context, GitHubUpdateChecker.getLatestReleaseUrl()
-                ?: "https://github.com/byff/Sesame-M/releases/latest")
         }
 
         private fun openUrl(context: Context, url: String) {
@@ -779,6 +775,11 @@ fun LogsTab(activity: MiuixMainActivity) {
         // 保留天数：一级界面没有整数控件，用 ArrowPreference 展开输入框，输入即保存
         var keepDays by remember { mutableStateOf((AppConfig.INSTANCE.logKeepDays ?: 3).toString()) }
         var keepDaysExpanded by remember { mutableStateOf(false) }
+        val keepDaysFocus = remember { FocusRequester() }
+        LaunchedEffect(keepDaysExpanded) {
+            // 展开即聚焦并弹输入法，省去再点一次输入框
+            if (keepDaysExpanded) keepDaysFocus.requestFocus()
+        }
         ArrowPreference(
             title = "日志保留天数",
             summary = "超过 ${AppConfig.INSTANCE.logKeepDays ?: 3} 天的日志自动清理",
@@ -800,12 +801,17 @@ fun LogsTab(activity: MiuixMainActivity) {
                 label = "",
                 modifier = Modifier
                     .fillMaxWidth()
+                    .focusRequester(keepDaysFocus)
                     .padding(horizontal = 16.dp, vertical = 8.dp)
             )
         }
         // 日志窗口显示条数：同样的展开输入模式
         var maxEntries by remember { mutableStateOf((AppConfig.INSTANCE.logMaxEntries ?: 500).toString()) }
         var maxEntriesExpanded by remember { mutableStateOf(false) }
+        val maxEntriesFocus = remember { FocusRequester() }
+        LaunchedEffect(maxEntriesExpanded) {
+            if (maxEntriesExpanded) maxEntriesFocus.requestFocus()
+        }
         ArrowPreference(
             title = "日志窗口显示条数",
             summary = "当前 ${AppConfig.INSTANCE.logMaxEntries ?: 500} 条（改后重新打开日志生效）",
@@ -818,7 +824,7 @@ fun LogsTab(activity: MiuixMainActivity) {
                     val filtered = text.filter { it.isDigit() }
                     maxEntries = filtered
                     filtered.toIntOrNull()?.let { value ->
-                        val clamped = value.coerceIn(100, 5000)
+                        val clamped = value.coerceIn(50, 10000)
                         AppConfig.INSTANCE.logMaxEntries = clamped
                         AppConfig.save()
                         activity.broadcastReloadConfig()
@@ -827,6 +833,7 @@ fun LogsTab(activity: MiuixMainActivity) {
                 label = "",
                 modifier = Modifier
                     .fillMaxWidth()
+                    .focusRequester(maxEntriesFocus)
                     .padding(horizontal = 16.dp, vertical = 8.dp)
             )
         }
@@ -1252,11 +1259,6 @@ fun SettingsTab(activity: MiuixMainActivity) {
             title = "新版下载",
             summary = "打开最新通用版 APK 的下载地址",
             onClick = { MiuixMainActivity.openLatestApk(context) }
-        )
-        ArrowPreference(
-            title = "最近更新",
-            summary = "查看最新一版的更新日志",
-            onClick = { MiuixMainActivity.openLatestRelease(context) }
         )
         ArrowPreference(
             title = "关于应用",
