@@ -1,5 +1,6 @@
 package io.github.aw1y2z.sesame.util;
 
+import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
 import org.json.JSONObject;
 
 import java.util.LinkedHashMap;
@@ -21,15 +22,24 @@ public final class FarmFertilizerStats {
     private FarmFertilizerStats() {
     }
 
+    /**
+     * 收益归属的账号标签。
+     * <p>必须用全局当前账号而不是 {@code Log.currentAccountLabel()}：那是线程级标签，
+     * 收益记在任务线程、汇总在农场模块线程，两个线程的标签不一致时桶会记错账号、
+     * 汇总 remove 不到——表现为只有碰巧标签对上的账号有汇总，其余账号收益凭空消失。
+     * 任务串行执行、汇总也在同账号的模块里发生，全局当前账号两边取值一致。
+     */
+    private static String accountLabel() {
+        String label = UserIdMap.getCurrentMaskName();
+        return StringUtil.isEmpty(label) ? "当前账号" : label;
+    }
+
     /** 记一笔肥料收益（克）；非正数忽略 */
     public static synchronized void add(int grams) {
         if (grams <= 0) {
             return;
         }
-        String label = Log.currentAccountLabel();
-        if (StringUtil.isEmpty(label)) {
-            label = "当前账号";
-        }
+        String label = accountLabel();
         int[] gain = ROUND_GAINS.get(label);
         if (gain == null) {
             gain = new int[2];
@@ -68,10 +78,7 @@ public final class FarmFertilizerStats {
      * 没有收益时不输出。
      */
     public static synchronized void logAccountSummary() {
-        String label = Log.currentAccountLabel();
-        if (StringUtil.isEmpty(label)) {
-            label = "当前账号";
-        }
+        String label = accountLabel();
         int[] gain = ROUND_GAINS.remove(label);
         if (gain == null) {
             return;

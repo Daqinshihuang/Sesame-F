@@ -860,11 +860,36 @@ public class FileUtil {
             sdf = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault());
         }
         String today = sdf.format(new Date());
+        // 保留天数：注入进程与模块 App 共用同一份 appConfig.json，未加载时取默认 3 天
+        int keepDays = 3;
+        try {
+            Integer configured = io.github.aw1y2z.sesame.data.AppConfig.INSTANCE.getLogKeepDays();
+            if (configured != null && configured > 0) {
+                keepDays = configured;
+            }
+        } catch (Throwable ignored) {
+            // 配置未初始化或异常时按默认 3 天清理
+        }
+        long cutoffMillis = System.currentTimeMillis() - (long) keepDays * 24 * 60 * 60_000L;
         for (File file : files) {
             String name = file.getName();
             if (name.endsWith(today + ".log")) {
+                // 当天文件只清失控的超大文件（>100MB），正常情况保留
                 if (file.length() < 104_857_600) {
                     continue;
+                }
+            } else {
+                // 文件名里的日期早于保留窗口（keepDays 天前）才删；解析不出日期的旧文件一并删
+                int dot = name.indexOf('.');
+                if (dot > 0) {
+                    try {
+                        Date fileDate = sdf.parse(name.substring(0, dot));
+                        if (fileDate == null || fileDate.getTime() >= cutoffMillis) {
+                            continue;
+                        }
+                    } catch (Throwable ignored) {
+                        // 日期解析失败按过期处理，删除
+                    }
                 }
             }
             try {

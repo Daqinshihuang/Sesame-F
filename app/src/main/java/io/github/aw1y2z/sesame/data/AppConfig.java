@@ -49,6 +49,14 @@ public class AppConfig {
     private Boolean enableViewErrorLog = true;
     private Boolean enableViewRuntimeLog = true;
     private Boolean logViewByRun = false;
+    /**
+     * 日志保留天数：清理时删除超过这个天数的日志文件，默认 3。
+     * <p>注入进程每轮执行完会调 {@link io.github.aw1y2z.sesame.util.FileUtil#clearLog()}，
+     * 旧实现把「今天且小于 100MB」之外的全部删掉，等于只留当天；改为按天数保留。
+     */
+    private Integer logKeepDays = 3;
+    /** 日志窗口显示条数上限：查看器初始读多少条、超出丢弃最早多少条，默认 500 */
+    private Integer logMaxEntries = 500;
     private Boolean batteryPerm = true;
 
     /**
@@ -175,6 +183,12 @@ public class AppConfig {
 
     public Boolean getEnableViewRuntimeLog() { return enableViewRuntimeLog; }
     public void setEnableViewRuntimeLog(Boolean value) { enableViewRuntimeLog = value; }
+
+    public Integer getLogKeepDays() { return logKeepDays; }
+    public void setLogKeepDays(Integer value) { logKeepDays = value; }
+
+    public Integer getLogMaxEntries() { return logMaxEntries; }
+    public void setLogMaxEntries(Integer value) { logMaxEntries = value; }
 
     public Boolean getBatteryPerm() { return batteryPerm; }
     public void setBatteryPerm(Boolean value) { batteryPerm = value; }

@@ -22,6 +22,20 @@ public final class ViewAppInfo {
 
     private static Runnable runTypeListener = null;
 
+    /** GitHub 检测到新版更新（GitHubUpdateChecker 置位），界面版本号后据此提示「有新版」 */
+    private static boolean hasUpdate = false;
+
+    /** 版本号后缀：检测到新版时拼在版本号后面 */
+    public static final String UPDATE_SUFFIX = " 🔔有新版";
+
+    public static boolean isHasUpdate() {
+        return hasUpdate;
+    }
+
+    public static void setHasUpdate(boolean value) {
+        hasUpdate = value;
+    }
+
     public static void setRunTypeListener(Runnable listener) {
         runTypeListener = listener;
     }

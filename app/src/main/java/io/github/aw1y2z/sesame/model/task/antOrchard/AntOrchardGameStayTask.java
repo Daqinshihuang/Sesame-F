@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Random;
 
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
+import io.github.aw1y2z.sesame.util.FarmFertilizerStats;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.Status;
 import io.github.aw1y2z.sesame.util.TimeUtil;
@@ -204,6 +205,7 @@ public final class AntOrchardGameStayTask {
             JSONObject awardVo = finishJo.optJSONObject("finishAwardResultVO");
             int manure = awardVo != null ? awardVo.optInt("deltaAwardCount", 0) : 0;
             Log.farm(TAG + "完成[" + taskInfo.name + "]任务获得肥料" + manure + "g");
+            FarmFertilizerStats.add(manure);
             return manure;
         } catch (Throwable t) {
             Log.i(TAG, "[" + taskInfo.name + "]执行异常:");

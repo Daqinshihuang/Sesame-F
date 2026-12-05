@@ -816,8 +816,9 @@ fun LogTopBar(
 /** 日志查看时最多从文件尾部读取的字节数(避免大文件全量加载导致卡顿) */
 private const val MAX_TAIL_BYTES = 1024 * 1024L
 
-/** 日志查看时最多展示的条目数 */
-private const val MAX_LOG_ENTRIES = 500
+/** 日志查看时最多展示的条目数：由「日志设置 | 显示条数」配置，未配置时默认 500 */
+private val maxLogEntries: Int
+    get() = AppConfig.INSTANCE.logMaxEntries ?: 500
 
 /**
  * 从文件尾部读取文本,最多 maxBytes 字节。
@@ -982,7 +983,7 @@ private class LogTailReader {
                 entries.addLast(LogEntry(lineNumber, null, null, line))
             }
             // 超出上限时丢弃最早的条目,保证内存占用可控
-            while (entries.size > MAX_LOG_ENTRIES) {
+            while (entries.size > maxLogEntries) {
                 entries.removeFirst()
             }
         }

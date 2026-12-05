@@ -1793,7 +1793,13 @@ public class AntFarm extends ModelTask {
                         award.append(awardInfo.getString("awardName")).append("*").append(awardInfo.getInt("awardCount"));
                     }
                     if (jo.has("receiveFoodCount")) {
-                        award.append(";肥料*").append(jo.getString("receiveFoodCount"));
+                        String foodCount = jo.getString("receiveFoodCount");
+                        award.append(";肥料*").append(foodCount);
+                        try {
+                            FarmFertilizerStats.add(Integer.parseInt(foodCount.trim()));
+                        } catch (Throwable ignored) {
+                            // 非数字肥料数不计入汇总
+                        }
                     }
                     Log.farm("小鸡乐园🎮游玩[" + gameType.gameName() + "]#获得[" + award + "]");
                     if (jo.optInt("remainingGameCount", 0) > 0) {
