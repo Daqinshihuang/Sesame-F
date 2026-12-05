@@ -74,12 +74,13 @@ open class MiuixBaseActivity : AppCompatActivity() {
                 MiuixTheme(adaptedColors) {
                     val systemBarColor = MiuixTheme.colorScheme.surface.toArgb()
                     LaunchedEffect(systemBarColor, darkTheme) {
-                        // 显式同步系统栏与窗口底色，兼容 Monet、深浅色和厂商导航栏差异。
+                        // 状态栏保持与页面同色；三键导航栏改为透明悬浮，
+                        // 让页面底色/内容直接延伸到系统按键下方（按键浮在内容之上）。
                         window.statusBarColor = systemBarColor
-                        window.navigationBarColor = systemBarColor
+                        window.navigationBarColor = Color.TRANSPARENT
                         window.setBackgroundDrawable(ColorDrawable(systemBarColor))
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                            window.navigationBarDividerColor = systemBarColor
+                            window.navigationBarDividerColor = Color.TRANSPARENT
                         }
                         WindowCompat.getInsetsController(window, window.decorView).apply {
                             isAppearanceLightStatusBars = !darkTheme

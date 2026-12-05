@@ -34,6 +34,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -67,7 +73,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -403,6 +408,8 @@ fun MainScreen(activity: MiuixMainActivity) {
     val backdropLayer = rememberGraphicsLayer()
     LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
     val floatingNav = LiquidGlass.floatingNavEnabled
+    // 底栏沉浸后内容会延伸到系统导航栏下方，滚动区域末尾补上导航栏高度，避免最后一行被按键永久遮住
+    val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     // 悬浮底栏 + 液态玻璃（标准或增强）时录制内容做 backdrop；
     // 标准档在 API 31/32 也能用 RenderEffect 磨砂，不再只有增强档才通透
     val useGlassBackdrop = floatingNav && LiquidGlass.effectiveLevel != GlassLevel.OFF
@@ -432,7 +439,12 @@ fun MainScreen(activity: MiuixMainActivity) {
                 }
             }
         },
-        containerColor = MiuixTheme.colorScheme.surface
+        containerColor = MiuixTheme.colorScheme.surface,
+        // 底部不再预留系统导航栏的高度：内容与页面底色一直铺到屏幕底部，
+        // 三键导航栏透明悬浮在内容之上，滚动时内容从按键下方穿过。
+        contentWindowInsets = WindowInsets.safeDrawing.only(
+            WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+        )
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             // 录制层只包住内容，底栏作为兄弟节点叠在上方，避免把底栏自身录进快照
@@ -464,7 +476,7 @@ fun MainScreen(activity: MiuixMainActivity) {
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                         // 悬浮底栏时留出高度，最后一项不会被永久遮住；
                         // 滚动过程中内容从底栏下方穿过，形成玻璃透视区
-                        .padding(bottom = if (floatingNav) 88.dp else 12.dp)
+                        .padding(bottom = (if (floatingNav) 88.dp else 12.dp) + navBarInset)
                 ) {
                     when (selectedTab) {
                         0 -> HomeTab(activity)
@@ -492,7 +504,9 @@ fun MainScreen(activity: MiuixMainActivity) {
                     },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .padding(horizontal = 16.dp)
+                        // 内容已铺到屏幕底部，这里上移一个系统导航栏高度，避免和悬浮的三键按键重叠
+                        .padding(bottom = 12.dp + navBarInset)
                 )
             }
         }
@@ -516,34 +530,19 @@ fun HomeTab(activity: MiuixMainActivity) {
     )
     Spacer(Modifier.height(16.dp))
 
-    // 状态卡保留原本的绿色调，但改为半透明玻璃质感：亮色是淡绿玻璃，暗色是通透的深绿玻璃，
-    // 文字按模式取亮绿/深绿，既保留品牌色，又不再出现灰暗发闷的色块。
+    // 卡片底色与界面其他卡片保持一致（不再整块绿），只把状态文字/图标保留品牌绿，
+    // 这样明暗两种模式下都像普通玻璃卡片一样融入界面。
     val scheme = MiuixTheme.colorScheme
     val darkCard = scheme.surface.luminance() < 0.35f
     val statusText = if (darkCard) Color(0xFFA5D6A7) else Color(0xFF2E7D32)
     val statusIcon = if (darkCard) Color(0xFF81C784) else Color(0xFF2E7D32)
     val cardShape = RoundedCornerShape(16.dp)
-    val cardFill = if (darkCard) {
-        Brush.verticalGradient(
-            listOf(
-                Color(0xFF2E7D32).copy(alpha = 0.46f),
-                Color(0xFF1B5E20).copy(alpha = 0.24f)
-            )
-        )
-    } else {
-        Brush.verticalGradient(
-            listOf(
-                Color(0xFFE8F5E9).copy(alpha = 0.95f),
-                Color(0xFFE8F5E9).copy(alpha = 0.70f)
-            )
-        )
-    }
-    val cardBorder = if (darkCard) Color(0xFF81C784).copy(alpha = 0.30f) else Color.White.copy(alpha = 0.85f)
+    val cardBorder = scheme.onSurface.copy(alpha = if (darkCard) 0.10f else 0.06f)
 
     Box(
         Modifier
             .fillMaxWidth()
-            .background(cardFill, cardShape)
+            .background(liquidGlassCardBrush(), cardShape)
             .border(1.dp, cardBorder, cardShape)
             .padding(16.dp)
     ) {
