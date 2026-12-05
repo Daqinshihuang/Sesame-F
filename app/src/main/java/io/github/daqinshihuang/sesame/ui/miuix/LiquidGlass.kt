@@ -227,8 +227,8 @@ object LiquidGlass {
         GlassLevel.OFF -> GlassSpec(0.96f, 0.96f, 0f, 0f, 0f, null)
         // 表面色罩只画一遍（见 FloatingGlassNavBar），因此这里大幅降低 surfaceTop/Bottom，
         // 让身后滚动内容清晰透出；白色描边与顶部高光负责维持玻璃质感。
-        GlassLevel.STANDARD -> GlassSpec(0.32f, 0.18f, 0.75f, 0.28f, 0.42f, 30f)
-        GlassLevel.ENHANCED -> GlassSpec(0.24f, 0.12f, 0.95f, 0.38f, 0.58f, 30f)
+        GlassLevel.STANDARD -> GlassSpec(0.20f, 0.10f, 0.75f, 0.28f, 0.42f, 30f)
+        GlassLevel.ENHANCED -> GlassSpec(0.14f, 0.06f, 0.95f, 0.38f, 0.58f, 30f)
     }
 
     /** 仅在支持时返回模糊效果；调用方需判空 */
@@ -391,9 +391,13 @@ fun FloatingGlassNavBar(
             .onGloballyPositioned { coords ->
                 offsetInParent = coords.positionInParent()
             }
-            // 按压/滑动的膨胀只作用在选中胶囊（见 DropletOverlay），整栏不再跟随呼吸，
-            // 液滴聚焦不被稀释，贴合 c001apk 的观感。
-            // 页面快照现已包含不透明底色，黑影只会落在外部，不会透过玻璃形成灰黑内芯。
+            // 按压/滑动时整栏做轻微跟随膨胀（约 2%），选中胶囊再放大得更多，
+            // 两层反馈叠加，既有「整条底栏呼吸」的手感，液滴本体依然是焦点。
+            .graphicsLayer {
+                val s = 1f + (dropletState.scaleX - 1f) * 0.22f
+                scaleX = s
+                scaleY = s
+            }
             .then(
                 if (glass && backdrop != null) {
                     Modifier.shadow(
@@ -759,18 +763,18 @@ private fun DropletOverlay(
                     drawRect(
                         Brush.verticalGradient(
                             listOf(
-                                Color.White.copy(alpha = 0.20f * capsuleAlpha * highlightFactor),
-                                accent.copy(alpha = 0.10f * capsuleAlpha)
+                                Color.White.copy(alpha = 0.16f * capsuleAlpha * highlightFactor),
+                                accent.copy(alpha = 0.08f * capsuleAlpha)
                             )
                         )
                     )
                     if (glass && p > 0f) {
-                        drawRect(surfaceTint.copy(alpha = 0.06f * p))
-                        drawRect(Color.White.copy(alpha = 0.08f * p * highlightFactor))
+                        drawRect(surfaceTint.copy(alpha = 0.10f * p))
+                        drawRect(Color.White.copy(alpha = 0.16f * p * highlightFactor))
                         drawRect(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = 0.24f * p * highlightFactor),
+                                    Color.White.copy(alpha = 0.36f * p * highlightFactor),
                                     Color.Transparent
                                 ),
                                 startY = 0f,
@@ -784,8 +788,8 @@ private fun DropletOverlay(
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             listOf(
-                                Color.White.copy(alpha = (0.55f + 0.10f * p) * capsuleAlpha * borderFactor),
-                                Color.White.copy(alpha = (0.06f + 0.06f * p) * capsuleAlpha * borderFactor)
+                                Color.White.copy(alpha = (0.55f + 0.20f * p) * capsuleAlpha * borderFactor),
+                                Color.White.copy(alpha = (0.06f + 0.10f * p) * capsuleAlpha * borderFactor)
                             )
                         ),
                         topLeft = Offset(strokeW / 2f, strokeW / 2f),

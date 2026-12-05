@@ -20,7 +20,7 @@ object GlassSpringSpec {
     val scaleY = spring<Float>(dampingRatio = 0.85f, stiffness = 380f)
 
     /** 统一胶囊的按压倍率；整栏不再跟随缩放，胶囊的膨胀是唯一按压反馈，因此略放大。 */
-    const val PRESSED_SCALE = 1.15f
+    const val PRESSED_SCALE = 1.18f
     /** 拖拽拉伸上限 */
     const val STRETCH_LIMIT = 0.16f
     const val FOCUS_SCALE = 1.1f
