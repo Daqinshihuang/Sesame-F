@@ -20,6 +20,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -66,7 +67,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -513,17 +516,35 @@ fun HomeTab(activity: MiuixMainActivity) {
     )
     Spacer(Modifier.height(16.dp))
 
-    // 状态卡改用主题取色：激活态用 primary 淡染，关闭态用中性灰，
-    // 深色模式与 Monet 下都能自然沉浸，不再出现突兀的亮绿块。
+    // 状态卡保留原本的绿色调，但改为半透明玻璃质感：亮色是淡绿玻璃，暗色是通透的深绿玻璃，
+    // 文字按模式取亮绿/深绿，既保留品牌色，又不再出现灰暗发闷的色块。
     val scheme = MiuixTheme.colorScheme
-    val accent = scheme.primary
-    val statusTint = if (activated) accent else scheme.onSurface.copy(alpha = 0.55f)
-    val cardBg = if (activated) accent.copy(alpha = 0.12f) else scheme.onSurface.copy(alpha = 0.06f)
+    val darkCard = scheme.surface.luminance() < 0.35f
+    val statusText = if (darkCard) Color(0xFFA5D6A7) else Color(0xFF2E7D32)
+    val statusIcon = if (darkCard) Color(0xFF81C784) else Color(0xFF2E7D32)
+    val cardShape = RoundedCornerShape(16.dp)
+    val cardFill = if (darkCard) {
+        Brush.verticalGradient(
+            listOf(
+                Color(0xFF2E7D32).copy(alpha = 0.46f),
+                Color(0xFF1B5E20).copy(alpha = 0.24f)
+            )
+        )
+    } else {
+        Brush.verticalGradient(
+            listOf(
+                Color(0xFFE8F5E9).copy(alpha = 0.95f),
+                Color(0xFFE8F5E9).copy(alpha = 0.70f)
+            )
+        )
+    }
+    val cardBorder = if (darkCard) Color(0xFF81C784).copy(alpha = 0.30f) else Color.White.copy(alpha = 0.85f)
 
     Box(
         Modifier
             .fillMaxWidth()
-            .background(cardBg, RoundedCornerShape(16.dp))
+            .background(cardFill, cardShape)
+            .border(1.dp, cardBorder, cardShape)
             .padding(16.dp)
     ) {
         Row(
@@ -536,18 +557,18 @@ fun HomeTab(activity: MiuixMainActivity) {
                     text = if (activated) "已激活" else "已关闭",
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
-                    color = statusTint
+                    color = statusText
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = "$version (${io.github.daqinshihuang.sesame.BuildConfig.VERSION_CODE})",
                     style = MiuixTheme.textStyles.body2,
-                    color = statusTint
+                    color = statusText
                 )
                 Text(
                     text = "API 102",
                     style = MiuixTheme.textStyles.body2,
-                    color = statusTint
+                    color = statusText
                 )
             }
             if (activated) {
@@ -556,7 +577,7 @@ fun HomeTab(activity: MiuixMainActivity) {
                     contentDescription = null,
                     modifier = Modifier.size(48.dp),
                     alignment = Alignment.Center,
-                    colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(accent)
+                    colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(statusIcon)
                 )
             }
         }

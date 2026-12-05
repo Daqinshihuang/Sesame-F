@@ -356,15 +356,23 @@ fun FloatingGlassNavBar(
     val glass = level != GlassLevel.OFF
     val spec = LiquidGlass.navSpec(level)
     val darkGlass = scheme.surface.luminance() < 0.35f
-    val blur = remember(level) {
-        // API 31+ 的磨砂模糊在「标准」档也启用：只要不是关闭档，就让身后内容透出来
-        if (level != GlassLevel.OFF) spec.blurRadius?.let { LiquidGlass.blurEffect(it) } else null
+    val blur = remember(level, darkGlass) {
+        // 亮色模式下需要更重的磨砂：白底上的深色文字如果只做轻微模糊，会留下清晰的虚影，
+        // 看上去像「白色半透明块」而不是玻璃；加大半径后才是奶白磨砂。
+        if (level != GlassLevel.OFF) {
+            spec.blurRadius?.let { LiquidGlass.blurEffect(if (darkGlass) it else it * 1.6f) }
+        } else {
+            null
+        }
     }
     val shape = remember { RoundedCornerShape(percent = 50) }
 
     // 真·边缘折射：仅增强档且 API 33+；低版本回退到下方的磨砂模糊 blur
     val density = LocalDensity.current
     val canRefract = level == GlassLevel.ENHANCED && GlassSupport.canRefract
+    // 亮色模式下折射会把深色内容扭成重影、且白底上看不出弯折，改用更重的磨砂更通透，
+    // 暗色保留折射（在白字上更细腻），两种模式各自呈现最好的玻璃质感。
+    val useRefraction = canRefract && darkGlass
     val refractionHeightPx = with(density) { LiquidGlass.refraction.dp.dp.toPx() }
     // 折射量取高度的 2 倍：让边缘弯曲真正「看得出来」。
     // 关键：模糊必须很小——先重度模糊再折射，弯的是一团模糊，等于没弯（参考图是清晰内容被弯折）。
@@ -394,8 +402,9 @@ fun FloatingGlassNavBar(
                         elevation = 22.dp,
                         shape = shape,
                         clip = false,
-                        ambientColor = Color(0x14000000),
-                        spotColor = Color(0x24000000)
+                        // 亮色白底上阴影更弱，需要略加深才能在页面上「浮」起来
+                        ambientColor = if (darkGlass) Color(0x14000000) else Color(0x1F000000),
+                        spotColor = if (darkGlass) Color(0x24000000) else Color(0x33000000)
                     )
                 } else {
                     Modifier
@@ -420,10 +429,18 @@ fun FloatingGlassNavBar(
                 width = 1.dp,
                 brush = Brush.verticalGradient(
                     if (glass) {
-                        listOf(
-                            Color.White.copy(alpha = spec.borderStrong),
-                            Color.White.copy(alpha = spec.borderWeak)
-                        )
+                        if (darkGlass) {
+                            listOf(
+                                Color.White.copy(alpha = spec.borderStrong),
+                                Color.White.copy(alpha = spec.borderWeak)
+                            )
+                        } else {
+                            // 亮色下白色描边在白底上会完全消失，改用中性细描边勾出玻璃轮廓
+                            listOf(
+                                scheme.onSurface.copy(alpha = 0.10f),
+                                scheme.onSurface.copy(alpha = 0.04f)
+                            )
+                        }
                     } else {
                         listOf(
                             scheme.surfaceContainer.copy(alpha = 0.9f),
@@ -435,13 +452,13 @@ fun FloatingGlassNavBar(
             )
     ) {
         // 1) 身后内容快照：API 33+ 走真边缘折射（饱和度→模糊→折射），31/32 降级为磨砂模糊
-        if (backdrop != null && (canRefract || blur != null)) {
+        if (backdrop != null && (useRefraction || blur != null)) {
             Box(
                 Modifier
                     .matchParentSize()
                     .then(
                         when {
-                            canRefract -> Modifier.liquidGlass(
+                            useRefraction -> Modifier.liquidGlass(
                                 enabled = true,
                                 cornerRadiusPx = 0f, // 0 = 全圆角胶囊，随尺寸自适应
                                 refractionHeightPx = refractionHeightPx,
@@ -674,6 +691,11 @@ private fun DropletOverlay(
     val dropletW = tabWidth - hInset * 2f
     val dropletH = rowSize.height.toFloat() - vInset * 2f
     val lensShape = shape
+    // 亮色模式下胶囊也要与整条底栏保持同样的磨砂：否则胶囊会把清晰的内容快照再画一遍，
+    // 在磨砂底栏里出现一块「比其他地方更清楚」的异物。
+    val lensBlur = remember(darkGlass) {
+        if (!darkGlass) LiquidGlass.blurEffect(48f) else null
+    }
     val effects = remember(dropletW, dropletH, canRefract) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             !canRefract || dropletW <= 0f || dropletH <= 0f) {
@@ -706,7 +728,10 @@ private fun DropletOverlay(
                     this.shape = lensShape
                     clip = true
                     val eff = effects
-                    if (state.progress > 0f && eff != null) {
+                    if (!darkGlass) {
+                        // 亮色：与底栏一致的磨砂，避免胶囊内出现清晰虚影
+                        renderEffect = lensBlur
+                    } else if (state.progress > 0f && eff != null) {
                         eff.update(
                             state.progress,
                             abs(state.stretch) / GlassSpringSpec.STRETCH_LIMIT
