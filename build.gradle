@@ -10,7 +10,7 @@ buildscript {
         maven { url 'https://maven.aliyun.com/repository/gradle-plugin' }
     }
     ext {
-        kotlinVersion = '2.4.21'
+        kotlinVersion = '2.5.0'
         agpVersion = '9.5.3'
     }
     dependencies {

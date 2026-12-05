@@ -11,6 +11,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.view.WindowCompat
 import io.github.daqinshihuang.sesame.data.AppConfig
@@ -52,20 +53,50 @@ open class MiuixBaseActivity : AppCompatActivity() {
                 ThemeController(colorSchemeMode = colorSchemeMode)
             }
             MiuixTheme(controller) {
-                val systemBarColor = MiuixTheme.colorScheme.surface.toArgb()
-                LaunchedEffect(systemBarColor) {
-                    // 部分 ROM 的三键导航会忽略透明色并显示纯白/纯黑；显式跟随当前主题，
-                    // 同时同步窗口底色，覆盖浅色、深色、Monet 以及厂商导航栏差异。
-                    window.statusBarColor = systemBarColor
-                    window.navigationBarColor = systemBarColor
-                    window.setBackgroundDrawable(ColorDrawable(systemBarColor))
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                        window.navigationBarDividerColor = systemBarColor
-                    }
+                val darkTheme = isDarkTheme()
+                val colors = controller.currentColors()
+                val adaptedColors = if (darkTheme && isThreeButtonNavigation()) {
+                    // 部分 ROM 在暗色三键模式下强制近黑色导航栏，应用设置的颜色不会生效。
+                    // 页面背景同步为纯黑，卡片与强调色仍保留主题；浅色和手势导航不受影响。
+                    colors.copy(background = ComposeColor.Black, surface = ComposeColor.Black)
+                } else {
+                    colors
                 }
-                content()
+                // 外层保留 controller 提供的 ColorSchemeMode，避免 Monet 等组件失去主题模式。
+                MiuixTheme(adaptedColors) {
+                    val systemBarColor = MiuixTheme.colorScheme.surface.toArgb()
+                    LaunchedEffect(systemBarColor, darkTheme) {
+                        // 显式同步系统栏与窗口底色，兼容 Monet、深浅色和厂商导航栏差异。
+                        window.statusBarColor = systemBarColor
+                        window.navigationBarColor = systemBarColor
+                        window.setBackgroundDrawable(ColorDrawable(systemBarColor))
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            window.navigationBarDividerColor = systemBarColor
+                        }
+                        WindowCompat.getInsetsController(window, window.decorView).apply {
+                            isAppearanceLightStatusBars = !darkTheme
+                            isAppearanceLightNavigationBars = !darkTheme
+                        }
+                    }
+                    content()
+                }
             }
         }
+    }
+
+    private fun isDarkTheme(): Boolean {
+        return if (AppConfig.INSTANCE.followSystem != false) {
+            (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        } else {
+            AppConfig.INSTANCE.darkMode == true
+        }
+    }
+
+    private fun isThreeButtonNavigation(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return true
+        val resourceId = resources.getIdentifier("config_navBarInteractionMode", "integer", "android")
+        // Android 10+：0 = 三键，1 = 两键，2 = 手势；资源缺失时保持主题，不误判为三键。
+        return resourceId != 0 && resources.getInteger(resourceId) == 0
     }
 
     private fun setupSystemBars() {
@@ -80,11 +111,7 @@ open class MiuixBaseActivity : AppCompatActivity() {
             window.isStatusBarContrastEnforced = false
             window.isNavigationBarContrastEnforced = false
         }
-        val isDark = if (AppConfig.INSTANCE.followSystem != false) {
-            (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        } else {
-            AppConfig.INSTANCE.darkMode == true
-        }
+        val isDark = isDarkTheme()
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = !isDark
             isAppearanceLightNavigationBars = !isDark

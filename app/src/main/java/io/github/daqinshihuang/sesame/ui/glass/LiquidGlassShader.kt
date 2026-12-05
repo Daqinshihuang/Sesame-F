@@ -39,6 +39,10 @@ float2 gradSdRoundedRect(float2 coord, float2 halfSize, float radius) {
         return sign(coord) * float2(gradX, 1.0 - gradX);
     }
 }
+float2 clampToContent(float2 coord, float2 size) {
+    // 与裁剪后的 backdrop 对齐，半像素内缩可避免边缘越界、黑边和陈旧采样。
+    return clamp(coord, float2(0.5), max(size - float2(0.5), float2(0.5)));
+}
 """
 
 /**
@@ -59,14 +63,14 @@ half4 main(float2 coord) {
     float2 centeredCoord = (coord + offset) - halfSize;
     float radius = radiusAt(coord, cornerRadii);
     float sd = sdRoundedRect(centeredCoord, halfSize, radius);
-    if (-sd >= refractionHeight) { return content.eval(coord); }
+    if (-sd >= refractionHeight) { return content.eval(clampToContent(coord, size)); }
     sd = min(sd, 0.0);
     float d = circleMap(1.0 - -sd / refractionHeight) * refractionAmount;
     float gradRadius = min(radius * 1.5, min(halfSize.x, halfSize.y));
     float2 grad = normalize(gradSdRoundedRect(centeredCoord, halfSize,
             gradRadius) + depthEffect * normalize(centeredCoord));
     float2 refractedCoord = coord + d * grad;
-    return content.eval(refractedCoord);
+    return content.eval(clampToContent(refractedCoord, size));
 }
 """
 
@@ -89,7 +93,7 @@ half4 main(float2 coord) {
     float2 centeredCoord = (coord + offset) - halfSize;
     float radius = radiusAt(coord, cornerRadii);
     float sd = sdRoundedRect(centeredCoord, halfSize, radius);
-    if (-sd >= refractionHeight) { return content.eval(coord); }
+    if (-sd >= refractionHeight) { return content.eval(clampToContent(coord, size)); }
     sd = min(sd, 0.0);
     float d = circleMap(1.0 - -sd / refractionHeight) * refractionAmount;
     float gradRadius = min(radius * 1.5, min(halfSize.x, halfSize.y));
@@ -100,19 +104,19 @@ half4 main(float2 coord) {
             * ((centeredCoord.x * centeredCoord.y) / (halfSize.x * halfSize.y));
     float2 dispersedCoord = d * grad * dispersionIntensity;
     half4 color = half4(0.0);
-    half4 red = content.eval(refractedCoord + dispersedCoord);
+    half4 red = content.eval(clampToContent(refractedCoord + dispersedCoord, size));
     color.r += red.r / 3.5; color.a += red.a / 7.0;
-    half4 orange = content.eval(refractedCoord + dispersedCoord * (2.0 / 3.0));
+    half4 orange = content.eval(clampToContent(refractedCoord + dispersedCoord * (2.0 / 3.0), size));
     color.r += orange.r / 3.5; color.g += orange.g / 7.0; color.a += orange.a / 7.0;
-    half4 yellow = content.eval(refractedCoord + dispersedCoord * (1.0 / 3.0));
+    half4 yellow = content.eval(clampToContent(refractedCoord + dispersedCoord * (1.0 / 3.0), size));
     color.r += yellow.r / 3.5; color.g += yellow.g / 3.5; color.a += yellow.a / 7.0;
-    half4 green = content.eval(refractedCoord);
+    half4 green = content.eval(clampToContent(refractedCoord, size));
     color.g += green.g / 3.5; color.a += green.a / 7.0;
-    half4 cyan = content.eval(refractedCoord - dispersedCoord * (1.0 / 3.0));
+    half4 cyan = content.eval(clampToContent(refractedCoord - dispersedCoord * (1.0 / 3.0), size));
     color.g += cyan.g / 3.5; color.b += cyan.b / 3.0; color.a += cyan.a / 7.0;
-    half4 blue = content.eval(refractedCoord - dispersedCoord * (2.0 / 3.0));
+    half4 blue = content.eval(clampToContent(refractedCoord - dispersedCoord * (2.0 / 3.0), size));
     color.b += blue.b / 3.0; color.a += blue.a / 7.0;
-    half4 purple = content.eval(refractedCoord - dispersedCoord);
+    half4 purple = content.eval(clampToContent(refractedCoord - dispersedCoord, size));
     color.r += purple.r / 7.0; color.b += purple.b / 3.0; color.a += purple.a / 7.0;
     return color;
 }

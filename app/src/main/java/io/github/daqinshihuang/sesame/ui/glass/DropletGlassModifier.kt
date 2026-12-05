@@ -83,7 +83,8 @@ fun Modifier.dropletGlass(
         size, cornerRadii, refractionEnabled, refractionHeightPx,
         blurRadiusPx, innerShadowBlurPx
     ) {
-        if (!refractionEnabled || !GlassSupport.canRefract || size.width <= 0 || size.height <= 0) {
+        if (!refractionEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            !GlassSupport.canRefract || size.width <= 0 || size.height <= 0) {
             null
         } else {
             runCatching {

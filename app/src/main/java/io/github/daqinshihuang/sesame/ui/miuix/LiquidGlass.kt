@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -53,7 +54,6 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -353,6 +353,7 @@ fun FloatingGlassNavBar(
     val level = LiquidGlass.effectiveLevel
     val glass = level != GlassLevel.OFF
     val spec = LiquidGlass.navSpec(level)
+    val darkGlass = scheme.surface.luminance() < 0.35f
     val blur = remember(level) {
         // API 31+ 的磨砂模糊在「标准」档也启用：只要不是关闭档，就让身后内容透出来
         if (level != GlassLevel.OFF) spec.blurRadius?.let { LiquidGlass.blurEffect(it) } else null
@@ -369,7 +370,7 @@ fun FloatingGlassNavBar(
     val glassBlurPx = with(density) { 2.5.dp.toPx() }
 
     // 底栏相对父容器（被录制的那个 Box）的偏移，用于把内容快照对齐到底栏位置
-    var offsetInParent by remember { mutableStateOf(IntOffset.Zero) }
+    var offsetInParent by remember { mutableStateOf(Offset.Zero) }
 
     // 单一液滴状态提升到外层，便于「整条底栏随按压一起膨胀」
     val dropletState = remember(items.size) { DropletBarState(items.size) }
@@ -380,8 +381,7 @@ fun FloatingGlassNavBar(
             .fillMaxWidth()
             .height(64.dp)
             .onGloballyPositioned { coords ->
-                val pos = coords.positionInParent()
-                offsetInParent = IntOffset(pos.x.toInt(), pos.y.toInt())
+                offsetInParent = coords.positionInParent()
             }
             // 胶囊与整栏共用同一条缩放曲线，按压和松手不再分成两个动画。
             .graphicsLayer {
@@ -455,7 +455,7 @@ fun FloatingGlassNavBar(
                         }
                     )
                     .drawBehind {
-                        translate(-offsetInParent.x.toFloat(), -offsetInParent.y.toFloat()) {
+                        translate(-offsetInParent.x, -offsetInParent.y) {
                             drawLayer(backdrop)
                         }
                     }
@@ -475,11 +475,17 @@ fun FloatingGlassNavBar(
                                 )
                             )
                         )
-                        drawRect(Color.White.copy(alpha = if (level == GlassLevel.ENHANCED) 0.07f else 0.04f))
+                        val veilAlpha = when {
+                            darkGlass && level == GlassLevel.ENHANCED -> 0.025f
+                            darkGlass -> 0.015f
+                            level == GlassLevel.ENHANCED -> 0.07f
+                            else -> 0.04f
+                        }
+                        drawRect(Color.White.copy(alpha = veilAlpha))
                         drawRect(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = spec.highlight),
+                                    Color.White.copy(alpha = spec.highlight * if (darkGlass) 0.4f else 1f),
                                     Color.Transparent
                                 ),
                                 startY = 0f,
@@ -663,10 +669,13 @@ private fun DropletOverlay(
     accent: Color,
     surfaceTint: Color,
     backdrop: GraphicsLayer?,
-    navOffsetInBackdrop: IntOffset,
+    navOffsetInBackdrop: Offset,
     canRefract: Boolean,
 ) {
     val density = LocalDensity.current
+    val darkGlass = surfaceTint.luminance() < 0.35f
+    val highlightFactor = if (darkGlass) 0.35f else 1f
+    val borderFactor = if (darkGlass) 0.6f else 1f
     val tabWidth = if (tabCount > 0) rowSize.width.toFloat() / tabCount else 0f
     val hInset = with(density) { GlassSpringSpec.CAPSULE_H_INSET_DP.dp.toPx() }
     val vInset = with(density) { GlassSpringSpec.CAPSULE_V_INSET_DP.dp.toPx() }
@@ -674,7 +683,8 @@ private fun DropletOverlay(
     val dropletH = rowSize.height.toFloat() - vInset * 2f
     val lensShape = shape
     val effects = remember(dropletW, dropletH, canRefract) {
-        if (!canRefract || dropletW <= 0f || dropletH <= 0f) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            !canRefract || dropletW <= 0f || dropletH <= 0f) {
             null
         } else {
             runCatching {
@@ -739,18 +749,18 @@ private fun DropletOverlay(
                     drawRect(
                         Brush.verticalGradient(
                             listOf(
-                                Color.White.copy(alpha = 0.20f * capsuleAlpha),
+                                Color.White.copy(alpha = 0.20f * capsuleAlpha * highlightFactor),
                                 accent.copy(alpha = 0.10f * capsuleAlpha)
                             )
                         )
                     )
                     if (glass && p > 0f) {
                         drawRect(surfaceTint.copy(alpha = 0.06f * p))
-                        drawRect(Color.White.copy(alpha = 0.08f * p))
+                        drawRect(Color.White.copy(alpha = 0.08f * p * highlightFactor))
                         drawRect(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = 0.24f * p),
+                                    Color.White.copy(alpha = 0.24f * p * highlightFactor),
                                     Color.Transparent
                                 ),
                                 startY = 0f,
@@ -764,8 +774,8 @@ private fun DropletOverlay(
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             listOf(
-                                Color.White.copy(alpha = (0.55f + 0.10f * p) * capsuleAlpha),
-                                Color.White.copy(alpha = (0.06f + 0.06f * p) * capsuleAlpha)
+                                Color.White.copy(alpha = (0.55f + 0.10f * p) * capsuleAlpha * borderFactor),
+                                Color.White.copy(alpha = (0.06f + 0.06f * p) * capsuleAlpha * borderFactor)
                             )
                         ),
                         topLeft = Offset(strokeW / 2f, strokeW / 2f),

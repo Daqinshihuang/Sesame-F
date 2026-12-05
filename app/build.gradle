@@ -58,6 +58,7 @@ android {
     def buildTime = new Date().format("yyyy-MM-dd HH:mm:ss", TimeZone.getTimeZone("Asia/Shanghai"))
 
     compileSdk 37
+    compileSdkMinor 2
     namespace 'io.github.daqinshihuang.sesame'
     defaultConfig {
         applicationId "io.github.daqinshihuang.sesame"
@@ -156,7 +157,7 @@ dependencies {
 
     implementation group: 'com.fasterxml.jackson.core', name: 'jackson-core', version: '2.23.0'
     implementation group: 'com.fasterxml.jackson.core', name: 'jackson-databind', version: '2.23.0'
-    // annotations 走独立版本线：只有 2.22，没有 2.22.3，勿与 core/databind 对齐
+    // annotations 使用独立版本线，不假设与 core/databind 的三段版本号完全对齐
     implementation group: 'com.fasterxml.jackson.core', name: 'jackson-annotations', version: '2.23'
 
     // NanoHTTPD 核心依赖（最新稳定版）
@@ -165,7 +166,7 @@ dependencies {
     // Kotlin + Compose（miuix UI 重构基础）
     implementation "org.jetbrains.kotlin:kotlin-stdlib:${kotlinVersion}"
     implementation "androidx.activity:activity-compose:1.13.0"
-    implementation "top.yukonga.miuix.kmp:miuix-ui:0.9.4"
-    implementation "top.yukonga.miuix.kmp:miuix-preference:0.9.4"
+    implementation "top.yukonga.miuix.kmp:miuix-ui:0.9.5-rc04"
+    implementation "top.yukonga.miuix.kmp:miuix-preference:0.9.5-rc04"
     implementation "androidx.compose.material:material-icons-extended:1.7.8"
 }
