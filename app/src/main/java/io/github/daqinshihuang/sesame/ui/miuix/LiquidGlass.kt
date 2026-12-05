@@ -69,6 +69,7 @@ import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.basic.TextFieldColors
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -843,6 +844,24 @@ fun liquidGlassCardBrush(): Brush {
 }
 
 /**
+ * 配置页里展开弹出的输入框统一取色：与页面同色调的中性玻璃底，
+ * 不再使用 Miuix 默认的 secondaryContainer（亮色下会出现的淡紫块）。
+ */
+@Composable
+internal fun liquidTextFieldColors(): TextFieldColors {
+    val scheme = MiuixTheme.colorScheme
+    val dark = scheme.surface.luminance() < 0.35f
+    val fill = scheme.onSurface
+        .copy(alpha = if (dark) 0.06f else 0.015f)
+        .compositeOver(scheme.surface)
+    return TextFieldDefaults.textFieldColors(
+        backgroundColor = fill,
+        labelColor = scheme.onSurfaceVariantSummary,
+        borderColor = scheme.primary
+    )
+}
+
+/**
  * 顶部搜索栏的液态玻璃外观。
  *
  * Miuix TextField 会用 squircle 自绘背景：若背景传透明色，部分机型会出现一块
@@ -861,9 +880,9 @@ fun LiquidGlassSearchField(
     val scheme = MiuixTheme.colorScheme
     val dark = scheme.surface.luminance() < 0.35f
     val shape = remember { RoundedCornerShape(16.dp) }
-    // 亮色只加极淡的中性色（3%），避免整条搜索栏发灰；暗色用 7% 白提亮。
+    // 亮色只加极淡的中性色（1.5%），避免整条搜索栏发灰；暗色用 6% 白提亮。
     val fill = scheme.onSurface
-        .copy(alpha = if (dark) 0.07f else 0.03f)
+        .copy(alpha = if (dark) 0.06f else 0.015f)
         .compositeOver(scheme.surface)
     Box(
         modifier = modifier

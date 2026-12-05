@@ -460,6 +460,7 @@ private fun FieldItemBody(
                             }
                         },
                         label = "",
+                        colors = liquidTextFieldColors(),
                     )
                 }
             }
@@ -493,6 +494,7 @@ private fun FieldItemBody(
                             onFieldChanged?.invoke()
                         },
                         label = "",
+                        colors = liquidTextFieldColors(),
                     )
                 }
             }
@@ -552,6 +554,7 @@ private fun FieldItemBody(
                         label = "",
                         singleLine = false,
                         maxLines = 8,
+                        colors = liquidTextFieldColors(),
                     )
                 }
             }
