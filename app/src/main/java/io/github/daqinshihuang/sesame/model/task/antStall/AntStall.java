@@ -1175,6 +1175,7 @@ public class AntStall extends ModelTask {
                 jo = new JSONObject(AntStallRpcCall.collectManure());
                 if (MessageUtil.checkResultCode(TAG, jo)) {
                     Log.farm("蚂蚁新村⛪收取[" + manure + "g肥料]");
+                    FarmFertilizerStats.add(manure);
                 }
             }
         }

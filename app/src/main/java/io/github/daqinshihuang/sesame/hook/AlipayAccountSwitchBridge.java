@@ -38,6 +38,48 @@ public final class AlipayAccountSwitchBridge {
         return manualLoginRequired;
     }
 
+    /**
+     * 切号失败是否由「网络不可用」引起。
+     * <p>切号本质是调 {@code LoginService.switchAccount} 换 session，
+     * 这个动作要发网络请求；网络不通时支付宝的传输层会抛异常
+     * （{@code com.alipay.mobile.common.transport.http.HttpException}），
+     * 被反射包成 {@link java.lang.reflect.InvocationTargetException}。
+     * <p>这类失败是临时故障：不该消耗定时切号的重试次数（否则一次网络抖动
+     * 就把当天这一轮切号永久作废），也不该拉起登录页打扰用户。
+     */
+    public static boolean isNetworkFailure(Throwable t) {
+        try {
+            Throwable cause = t;
+            int depth = 0;
+            while (cause != null && depth < 8) {
+                String name = cause.getClass().getName();
+                // 支付宝传输层与网络异常
+                if (name.contains("HttpException")
+                        || name.contains("NetworkException")
+                        || name.contains("SocketException")
+                        || name.contains("SocketTimeoutException")
+                        || name.contains("UnknownHostException")
+                        || name.contains("ConnectException")) {
+                    return true;
+                }
+                String msg = cause.getMessage();
+                if (msg != null) {
+                    String lower = msg.toLowerCase();
+                    if (lower.contains("network")
+                            || lower.contains("当前网络不可用")
+                            || lower.contains("网络不可用")
+                            || lower.contains("timeout")) {
+                        return true;
+                    }
+                }
+                cause = cause.getCause();
+                depth++;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
     private AlipayAccountSwitchBridge() {
     }
 

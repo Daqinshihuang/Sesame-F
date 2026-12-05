@@ -97,6 +97,18 @@ public final class AccountSwitchController {
     /** 定时切号失败后的最大重试次数（每次间隔 FAILED_RETRY_MILLIS） */
     private static final int SCHEDULED_MAX_RETRY = 3;
     /**
+     * 因网络不可用导致的定时切号失败：重试间隔。
+     * <p>比普通失败（60 秒）长一些：网络不通时重试再快也没用，
+     * 反而会白耗重试次数、把落盘标记提前作废。
+     */
+    private static final long NETWORK_FAILED_RETRY_MILLIS = 3 * 60_000L;
+    /**
+     * 网络类失败可重试的上限。
+     * <p>网络不通属于临时故障，不该因为它把当天这一轮切号作废；
+     * 但也不能无限重试，故给一个比普通重试（3 次）宽松的上限。
+     */
+    private static final int NETWORK_MAX_RETRY = 5;
+    /**
      * 落盘的「待执行定时切号」最长保留多久：超过就当作过期，丢弃。
      * <p>
      * 定时切号触发后有 20 秒的切换窗口，这期间进程被杀是常事；
@@ -1918,6 +1930,7 @@ public final class AccountSwitchController {
         Host currentHost = host;
         boolean completed = false;
         boolean retryable = false;
+        boolean networkFailure = false;
         try {
             if (currentHost == null) {
                 return;
@@ -2002,6 +2015,12 @@ public final class AccountSwitchController {
             }
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#定时切号失败", t);
+            // 网络不可用是临时故障：单独归因，不消耗普通重试次数，
+            // 避免半夜一次网络抖动就把当天这一轮定时切号永久作废
+            networkFailure = AlipayAccountSwitchBridge.isNetworkFailure(t);
+            if (networkFailure) {
+                Log.record("自动切号🔄️ 定时切号失败判定为网络不可用（不消耗普通重试次数）: " + t);
+            }
         } finally {
             if (manualPreempt) {
                 roundVisited.clear();
@@ -2023,15 +2042,31 @@ public final class AccountSwitchController {
                     }
                     nextAttemptAt = System.currentTimeMillis() + failedRetryMillis();
                     // 定时切号是硬需求：失败后自动重试，避免当天这个时间点直接作废
-                    boolean shouldRetry = (retryable || scheduledSwitchRestored)
-                            && scheduledRetryCount < SCHEDULED_MAX_RETRY;
+                    // 网络不可用是临时故障：不消耗普通重试次数，用更长间隔单独重试
+                    boolean shouldRetry;
+                    long retryDelay;
+                    if (networkFailure) {
+                        shouldRetry = (retryable || scheduledSwitchRestored)
+                                && scheduledRetryCount < NETWORK_MAX_RETRY;
+                        retryDelay = NETWORK_FAILED_RETRY_MILLIS;
+                    } else {
+                        shouldRetry = (retryable || scheduledSwitchRestored)
+                                && scheduledRetryCount < SCHEDULED_MAX_RETRY;
+                        retryDelay = FAILED_RETRY_MILLIS;
+                    }
                     if (shouldRetry) {
                         scheduledRetryCount++;
-                        scheduledSwitchAt = System.currentTimeMillis() + FAILED_RETRY_MILLIS;
+                        scheduledSwitchAt = System.currentTimeMillis() + retryDelay;
                         scheduledSwitchPending = true;
                         persistScheduledSwitch(scheduledSwitchAt);
-                        Log.record("自动切号🔄️ 定时切号失败，60 秒后重试（第 "
-                                + scheduledRetryCount + " 次）");
+                        if (networkFailure) {
+                            Log.record("自动切号🔄️ 定时切号因网络不可用失败，"
+                                    + (retryDelay / 1000 / 60) + " 分钟后重试（第 "
+                                    + scheduledRetryCount + " 次，网络类重试不占用普通重试次数）");
+                        } else {
+                            Log.record("自动切号🔄️ 定时切号失败，60 秒后重试（第 "
+                                    + scheduledRetryCount + " 次）");
+                        }
                     } else if (retryable || scheduledSwitchRestored) {
                         scheduledRetryCount = 0;
                         scheduledSwitchPending = false;

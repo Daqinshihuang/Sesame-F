@@ -51,6 +51,13 @@ public class AppConfig {
     private Boolean logViewByRun = false;
     private Boolean batteryPerm = true;
 
+    /**
+     * 定时唤醒执行时是否申请 WiFi 锁保持 WiFi 连接。
+     * <p>深睡唤醒只保证 CPU 醒，WiFi 射频可能还在重连；申请 WiFi 锁可避免
+     * 请求打在重连空档上。仅在唤醒执行窗口内短暂持有，不常驻。
+     */
+    private Boolean keepWifiOnWake = true;
+
     // 模块级开关：原先是按账号存在 BaseModel 里，现改为全局（注入进程与模块 App 共用同一份）
     private Boolean newRpc = true;
     private Boolean showToast = true;
@@ -90,6 +97,14 @@ public class AppConfig {
 
     public void setToastOffsetY(Integer value) {
         toastOffsetY = value;
+    }
+
+    public Boolean getKeepWifiOnWake() {
+        return keepWifiOnWake;
+    }
+
+    public void setKeepWifiOnWake(Boolean value) {
+        keepWifiOnWake = value;
     }
 
     public Boolean getEnableOnGoing() {

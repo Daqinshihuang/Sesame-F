@@ -196,6 +196,12 @@ public class Log {
         return accountLabel;
     }
 
+    /** 当前生效的账号简称：线程绑定优先（切号期间旧线程仍归旧账号），其次全局 */
+    public static String currentAccountLabel() {
+        String label = THREAD_ACCOUNT_LABEL.get();
+        return label != null ? label : accountLabel;
+    }
+
     /** 绑定当前线程的账号简称：任务线程起跑时调用，使本线程的日志不再受切号影响 */
     public static void bindThreadAccountLabel(String label) {
         if (StringUtil.isEmpty(label)) {

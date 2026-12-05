@@ -212,6 +212,9 @@ public class AntOrchard extends ModelTask {
 
         } catch (Throwable t) {
             Log.err(TAG, "start.run err:", t);
+        } finally {
+            // 农场模块结束：输出该账号本轮肥料汇总（庄园/新村等来源一并计入）
+            FarmFertilizerStats.logAccountSummary();
         }
     }
 
@@ -392,6 +395,7 @@ public class AntOrchard extends ModelTask {
             if (prizeVO == null) {
                 return;
             }
+            FarmFertilizerStats.addFromPrize(prizeVO);
             String prizeName = prizeVO.optString("prizeName");
             if (prizeName.isEmpty()) {
                 return;
@@ -587,6 +591,7 @@ public class AntOrchard extends ModelTask {
                     JSONObject prizeVO = jo.optJSONObject("prizeVO");
                     String prizeName = prizeVO != null ? prizeVO.optString("prizeName", "未知") : "未知";
                     Log.farm("农场抽抽乐🎰️[" + drawScenename + "]抽奖:" + prizeName);
+                    FarmFertilizerStats.addFromPrize(prizeVO);
                     TimeUtil.sleep(2000);
                 } else {
                     break;
@@ -1686,6 +1691,7 @@ public class AntOrchard extends ModelTask {
                     if (MessageUtil.checkResultCode(TAG, awardJo)) {
                         int awardCount = awardJo.getInt("incAwardCount");
                         Log.farm("芭芭农场🎁丰收礼包#获得[" + awardCount + "g肥料]");
+                        FarmFertilizerStats.add(awardCount);
                     } else {
                         // 领奖收口：先按列表复核"已领到"，未确认才交自动拉黑
                         TaskAward.confirmReceivedOrBlackList("芭芭农场🎁丰收礼包",
@@ -1755,6 +1761,7 @@ public class AntOrchard extends ModelTask {
                 int continuousDays = newSignInfo.getInt("currentContinuousCount");
                 int award = newSignInfo.getInt("awardCount");
                 Log.farm("农场任务📅七天签到[第" + continuousDays + "天]#获得[" + award + "g肥料]");
+                FarmFertilizerStats.add(award);
                 Status.flagToday("orchardSign", userId);
             }
         } catch (Throwable t) {
@@ -2069,6 +2076,7 @@ public class AntOrchard extends ModelTask {
                     MessageUtil.checkResultCodeAndMarkTaskBlackList("AntOrchardTaskList", title, triggerJo);
                     if (MessageUtil.checkResultCode(TAG, triggerJo)) {
                         Log.farm("肥料领取🎖️任务[" + title + "]奖励#获得[" + awardCount + "g]");
+                        FarmFertilizerStats.add(awardCount);
                         // 已领到：打当日标记，后续轮次不再逐个核对
                         Status.flagToday("orchard::tbAward::" + taskId, userId);
                     } else {
@@ -2132,6 +2140,7 @@ public class AntOrchard extends ModelTask {
                         if (award.optString("itemId", "").equals(itemId)) {
                             int count = award.optInt("awardCount", 1);
                             Log.farm("芭芭农场🎁七日礼包#获得[" + count + "g肥料]");
+                            FarmFertilizerStats.add(count);
                             Status.flagToday("orchardLotteryPlus", userId);
                             return;
                         }
@@ -2167,6 +2176,7 @@ public class AntOrchard extends ModelTask {
                     String takeResult = AntOrchardRpcCall.extraInfoSet();
                     if (MessageUtil.checkResultCode(TAG, new JSONObject(takeResult))) {
                         Log.farm("每日肥料💩[" + fertilizerNum + "g]");
+                        FarmFertilizerStats.add(fertilizerNum);
                         // 回读确认服务端已离开「待领取」态才落当日标记；状态未知时宁可不打，下轮再查
                         JSONObject verify = new JSONObject(AntOrchardRpcCall.extraInfoGet());
                         if (MessageUtil.checkResultCode(TAG, verify)
@@ -2263,6 +2273,7 @@ public class AntOrchard extends ModelTask {
                 if (MessageUtil.checkResultCode(TAG, jo)) {
                     int amount = jo.getInt("amount");
                     Log.farm("农场许愿✨完成承诺#获得[" + amount + "g肥料]");
+                    FarmFertilizerStats.add(amount);
                     querySubplotsActivity("WISH"); // 重新查询状态
                 }
                 return;
@@ -2426,6 +2437,7 @@ public class AntOrchard extends ModelTask {
 
                                 String jackpotMessage = jackpot ? "（触发大奖）" : "";
                                 Log.farm("砸出肥料🎖️" + manureCount + "g" + unsmashedGoldenEggsString + jackpotMessage + "");
+                                FarmFertilizerStats.add(manureCount);
                             }
                         }
                     }
@@ -2462,6 +2474,7 @@ public class AntOrchard extends ModelTask {
             boolean needManualReceive = jo.optBoolean("needManualReceive", false);
             if (manureCount > 0) {
                 Log.farm("回访奖励🎖️[领取肥料*" + manureCount + "]");
+                FarmFertilizerStats.add(manureCount);
             } else if (canCollect || needManualReceive) {
                 Log.i("回访奖励🎖️有待领奖励[canCollect=" + canCollect + "#需手动领取=" + needManualReceive + "]");
             }
@@ -2526,6 +2539,7 @@ public class AntOrchard extends ModelTask {
                 JSONObject joo = new JSONObject(awardResp);
                 if (MessageUtil.checkResultCode(TAG, joo)) {
                     Log.farm("第 " + currentRound + " 轮 限时任务🎁[肥料 * " + MawardCount + "]");
+                    FarmFertilizerStats.add(MawardCount);
                 } else {
                     String desc = joo.optString("desc", "未知错误");
                     Log.record("芭芭农场 限时任务 错误：" + desc);

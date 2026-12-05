@@ -4,6 +4,9 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.HashSet;
+import java.util.Set;
+
 import io.github.daqinshihuang.sesame.data.ModelFields;
 import io.github.daqinshihuang.sesame.data.ModelGroup;
 import io.github.daqinshihuang.sesame.data.RuntimeInfo;
@@ -25,8 +28,15 @@ import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
  *    （抓到的即时发奖标志：{@code TASK_MORPHO_DETAIL.immediateClaim=true}），
  *    实测完全不需要真的去逛。
  * <p>
- * 未实现：棋局（board.signup + 走格/抽奖）。棋局要靠包裹碎片推进，
- * 碎片来自包裹与任务，抓包时碎片为 0，先不写死这块逻辑。
+ * 3) {@code alipay.mobile.logisticsinteraction.game.parcelMap.queryTaskRewards}
+ *    + {@code alipay.mobile.logisticsinteraction.account.queryPointAccount}
+ *    —— 查询待领裹力橙与账户余额，用于核对实得数量、补领重试。
+ * <p>
+ * 4) 连续向前冲（棋盘格）：{@code board.list} 发现可报名棋盘组 →
+ *    {@code board.signup} 报名 → {@code board.queryLatest} 取 orderId →
+ *    {@code board.roll}（一次掷 rollTimesMax 次骰子，走格拿碎片/裹力橙/道具）→
+ *    进度 100% 后 {@code board.grant} 领取主奖励（0.2 元红包）。
+ *    掷出的碎片与裹力橙进入 parcelMap，棋局结束后再一键领取一次。
  */
 public class ParcelJourney extends ModelTask {
 
@@ -40,6 +50,12 @@ public class ParcelJourney extends ModelTask {
     private static final String RPC_QUERY_POINT_ACCOUNT = "alipay.mobile.logisticsinteraction.account.queryPointAccount";
     private static final String RPC_LIST = "alipay.promoprod.task.listQuery";
     private static final String RPC_TRIGGER = "alipay.promoprod.applet.trigger";
+
+    private static final String RPC_BOARD_LIST = "alipay.mobile.logisticsinteraction.game.board.list";
+    private static final String RPC_BOARD_QUERY_LATEST = "alipay.mobile.logisticsinteraction.game.board.queryLatest";
+    private static final String RPC_BOARD_SIGNUP = "alipay.mobile.logisticsinteraction.game.board.signup";
+    private static final String RPC_BOARD_ROLL = "alipay.mobile.logisticsinteraction.game.board.roll";
+    private static final String RPC_BOARD_GRANT = "alipay.mobile.logisticsinteraction.game.board.grant";
 
     private static final String FLAG_DONE = "ParcelJourney::done";
 
@@ -118,6 +134,12 @@ public class ParcelJourney extends ModelTask {
             // 再统一调 receiveAllRewards 一次性把包裹奖励与本次新产出的裹力橙全部领走。
             boolean promo = doPromoTasks();
             boolean receive = claimAllRewardsAfterTasks(promo);
+            // 连续向前冲（棋盘格）：报名棋盘组 → 掷骰子走格 → 进度 100% 后领主奖励；
+            // 掷出的碎片/裹力橙落在 parcelMap，棋局结束后再一键领取一次。
+            boolean boardRolled = doBoardGame();
+            if (boardRolled) {
+                claimAllRewardsAfterTasks(false);
+            }
             int remainingPending = queryPendingTaskRewardAmount();
             int balanceAfter = queryPointBalance();
             int actualGain = (balanceBefore >= 0 && balanceAfter >= balanceBefore)
@@ -226,6 +248,183 @@ public class ParcelJourney extends ModelTask {
         } catch (Throwable ignored) {
             return -1;
         }
+    }
+
+    // ------------------------------------------------------------ 连续向前冲（棋盘格）
+
+    /**
+     * 连续向前冲：报名可报的棋盘组 → 反复掷骰子走格直到进度 100% → grant 领主奖励。
+     * <p>每轮先 queryLatest 看当前棋盘状态：
+     * <ul>
+     *   <li>没有棋盘（响应无 data）→ 从 board.list 里挑<b>金额最大的红包</b>报名；</li>
+     *   <li>进度已满（progress&gt;=100）→ grant 领奖，领完再挑下一个最大红包；</li>
+     *   <li>进度未满 → 掷骰子（一次 rollTimesMax 次），继续下一轮。</li>
+     * </ul>
+     * 同一时间只能跑一个棋盘（switchAction 控制换组），所以换组必须靠 signup 切换，
+     * 不能一次把 board.list 里所有 allowSignUp 的组全报名，否则当前棋盘会乱。
+     */
+    private boolean doBoardGame() {
+        Set<String> grantedOrderIds = new HashSet<>();
+        Set<String> handledTaskIds = new HashSet<>();
+        int signed = 0;
+        int rolls = 0;
+        for (int round = 0; round < 20; round++) {
+            JSONObject latest = rpc(RPC_BOARD_QUERY_LATEST, json());
+            JSONObject data = latest == null ? null : latest.optJSONObject("data");
+            if (data == null) {
+                // 当前没有棋盘在跑：挑金额最大的红包报名
+                if (signupBestRedPacket(handledTaskIds)) {
+                    signed++;
+                } else {
+                    break;
+                }
+                continue;
+            }
+            String orderId = data.optString("orderId", "");
+            String taskId = data.optString("taskId", "");
+            if (orderId.isEmpty()) {
+                break;
+            }
+            handledTaskIds.add(taskId);
+            double progress = data.optDouble("progress", 0);
+            if (progress >= 100) {
+                // 进度达标：领主奖励（同一 orderId 只领一次）
+                if (grantedOrderIds.contains(orderId)) {
+                    // 这盘已经领过了 → 换下一组（挑金额最大的红包）
+                    if (signupBestRedPacket(handledTaskIds)) {
+                        signed++;
+                    } else {
+                        break;
+                    }
+                    continue;
+                }
+                if (grantBoardReward(orderId)) {
+                    grantedOrderIds.add(orderId);
+                }
+                continue;
+            }
+            // 进度未满：掷骰子走格
+            JSONObject consumerRule = data.optJSONObject("consumerRule");
+            int rollTimes = consumerRule == null ? 10 : consumerRule.optInt("rollTimesMax", 10);
+            if (rollTimes <= 0) {
+                rollTimes = 1;
+            }
+            JSONObject rollResp = rpc(RPC_BOARD_ROLL, json("orderId", orderId, "rollTimes", rollTimes));
+            rolls++;
+            if (rollResp == null) {
+                break;
+            }
+            TimeUtil.sleep(800L);
+        }
+        if (signed > 0 || rolls > 0) {
+            Log.i("包裹游历📦[连续向前冲]报名" + signed + "组/掷骰" + rolls + "轮");
+            return true;
+        }
+        Log.i("包裹游历📦[连续向前冲]无可掷棋盘");
+        return false;
+    }
+
+    /**
+     * 从 board.list 里挑出<b>金额最大的红包</b>并报名。
+     * <p>红包判定用奖励标题含「红包」；金额取 material.rewardsValue（面值），
+     * 取不到时从标题「0.78元红包」里解析。
+     * <p>handledTaskIds 是已报名/已跑完的棋盘组，全部排除，避免反复选同一组。
+     *
+     * @return 报名成功返回 true
+     */
+    private boolean signupBestRedPacket(Set<String> handledTaskIds) {
+        JSONObject response = rpc(RPC_BOARD_LIST, json());
+        if (response == null || !response.optBoolean("success")) {
+            return false;
+        }
+        JSONArray groups = response.optJSONArray("data");
+        if (groups == null || groups.length() == 0) {
+            return false;
+        }
+        String bestTaskId = "";
+        String bestTitle = "";
+        double bestValue = -1;
+        for (int i = 0; i < groups.length(); i++) {
+            JSONObject group = groups.optJSONObject(i);
+            if (group == null) {
+                continue;
+            }
+            JSONObject rule = group.optJSONObject("rule");
+            if (rule == null || !rule.optBoolean("allowSignUp")) {
+                continue;
+            }
+            String taskId = group.optString("taskId", "");
+            if (taskId.isEmpty() || handledTaskIds.contains(taskId)) {
+                continue;
+            }
+            JSONObject reward = group.optJSONObject("reward");
+            String itemTitle = reward == null ? "" : reward.optString("itemTitle", "");
+            if (!itemTitle.contains("红包")) {
+                continue;
+            }
+            double value = rewardValue(group, reward);
+            if (value <= bestValue) {
+                continue;
+            }
+            bestValue = value;
+            bestTaskId = taskId;
+            bestTitle = itemTitle;
+        }
+        if (bestTaskId.isEmpty()) {
+            return false;
+        }
+        JSONObject signup = rpc(RPC_BOARD_SIGNUP, json("taskId", bestTaskId));
+        if (signup == null || !(signup.optBoolean("success") || "S200".equals(signup.optString("errorCode")))) {
+            Log.i("包裹游历📦[连续向前冲]报名棋盘组#" + bestTaskId + "未成功");
+            return false;
+        }
+        handledTaskIds.add(bestTaskId);
+        Log.i("包裹游历📦[连续向前冲]选定最大红包#" + bestTitle + "(" + bestValue + "元) 报名棋盘组#" + bestTaskId);
+        return true;
+    }
+
+    /** 奖励面值：优先 material.rewardsValue，其次从「0.78元红包」标题里解析 */
+    private static double rewardValue(JSONObject group, JSONObject reward) {
+        JSONObject material = group.optJSONObject("material");
+        String raw = material == null ? "" : material.optString("rewardsValue", "");
+        if (!raw.isEmpty()) {
+            try {
+                return Double.parseDouble(raw.trim());
+            } catch (Throwable ignored) {
+            }
+        }
+        String title = reward == null ? "" : reward.optString("itemTitle", "");
+        int idx = title.indexOf('元');
+        if (idx > 0) {
+            try {
+                return Double.parseDouble(title.substring(0, idx).trim());
+            } catch (Throwable ignored) {
+            }
+        }
+        return 0;
+    }
+
+    /** 进度 100% 后领取棋盘主奖励（如 0.78 元红包），返回是否领成功 */
+    private boolean grantBoardReward(String orderId) {
+        JSONObject response = rpc(RPC_BOARD_GRANT, json("orderId", orderId));
+        if (response == null) {
+            return false;
+        }
+        boolean ok = response.optBoolean("success") || "S200".equals(response.optString("errorCode"));
+        JSONObject data = response.optJSONObject("data");
+        String title = "";
+        if (data != null) {
+            JSONObject instance = data.optJSONObject("rewardInstance");
+            if (instance != null) {
+                title = instance.optString("itemTitle", "");
+            }
+        }
+        if (ok) {
+            Log.other("包裹游历📦[连续向前冲]主奖励领取#" + (title.isEmpty() ? "成功" : title));
+            return true;
+        }
+        Log.i("包裹游历📦[连续向前冲]主奖励领取#未成功:" + response.optString("errorCode") + response.optString("msg"));
+        return false;
     }
 
     // ------------------------------------------------------------ 攒芝麻粒任务

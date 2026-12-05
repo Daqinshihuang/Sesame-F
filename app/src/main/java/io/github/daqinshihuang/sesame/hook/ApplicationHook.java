@@ -72,6 +72,7 @@ import io.github.daqinshihuang.sesame.util.ClassUtil;
 import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.FeatureFlagStore;
 import io.github.daqinshihuang.sesame.util.Log;
+import io.github.daqinshihuang.sesame.util.NetworkUtil;
 import io.github.daqinshihuang.sesame.util.NotificationUtil;
 import io.github.daqinshihuang.sesame.util.PermissionUtil;
 import io.github.daqinshihuang.sesame.util.Statistics;
@@ -304,6 +305,18 @@ public class ApplicationHook {
     private static RpcVersion rpcVersion;
 
     private static PowerManager.WakeLock wakeLock;
+
+    /**
+     * WiFi 锁：防止系统在息屏/深睡时关掉 WiFi 射频。
+     * <p>与 {@link #wakeLock} 分工不同：{@code PARTIAL_WAKE_LOCK} 只保证 CPU 不睡，
+     * 而闹钟唤醒时 WiFi 射频可能仍在休眠（系统 WiFi 省电策略），
+     * 此时进程立刻发 RPC 会打在 WiFi 重连的空档上，宿主弹「连接失败，请确认网络设置」。
+     * 持有 WiFi 锁可让射频保持连接，等网络真正就绪再发请求。
+     */
+    private static android.net.wifi.WifiManager.WifiLock wifiLock;
+
+    /** WiFi 锁申请失败时只提示一次，避免每次重载都刷一行 */
+    private static volatile boolean wifiLockWarned = false;
 
     private static PendingIntent alarm0Pi;
 
@@ -682,34 +695,28 @@ public class ApplicationHook {
                                     long checkStartTimestamp = System.currentTimeMillis();
                                     lastExecTime = checkStartTimestamp;
                                     try {
-                                        FutureTask<Boolean> checkTask = new FutureTask<>(AntMemberRpcCall::check);
-                                        Thread checkThread = new Thread(checkTask);
-                                        checkThread.start();
-                                        boolean checkOk;
-                                        try {
-                                            checkOk = checkTask.get(CHECK_TIMEOUT_MS, TimeUnit.MILLISECONDS);
-                                        } catch (TimeoutException timeout) {
+                                        AntMemberRpcCall.CheckResult checkResult = probeLoginState(checkStartTimestamp);
+                                        if (checkResult == AntMemberRpcCall.CheckResult.NETWORK_UNAVAILABLE) {
                                             /*
-                                             * 超时后必须 cancel：否则这条线程仍在发 RPC，
-                                             * 下一轮 check 又起一条 —— 每轮泄漏一条，
-                                             * 长时间运行会把宿主的连接数打满。
+                                             * 网络不可用：这是临时故障，不是登录态失效。
+                                             * 此时若去 reLogin()，会拉起支付宝登录页，
+                                             * 而登录页自己发请求同样失败 →
+                                             * 用户看到「连接失败，请确认网络设置」弹窗，
+                                             * 且登录页 onResume 又会重新起跑 → 死循环。
+                                             * 故这里只记日志并排下一跳，等网络恢复后重试。
                                              */
-                                            checkTask.cancel(true);
-                                            checkThread.interrupt();
-                                            long waitTime = CHECK_TIMEOUT_MS - (System.currentTimeMillis() - checkStartTimestamp);
-                                            if (waitTime > 0) {
-                                                Thread.sleep(waitTime);
-                                            }
-                                            Log.record("执行失败：检查超时");
-                                            reLogin();
+                                            Log.record("执行失败：网络不可用#不重登，等网络恢复后重试");
+                                            handleNetworkUnavailable();
                                             return;
                                         }
-                                        if (!checkOk) {
-                                            Log.record("执行失败：检查未通过");
+                                        if (checkResult == AntMemberRpcCall.CheckResult.NEEDS_LOGIN) {
+                                            Log.record("执行失败：检查未通过#登录态失效（网络已确认可用，二次探活仍失败）");
                                             reLogin();
                                             return;
                                         }
                                         reLoginCount.set(0);
+                                        // 探活重试时可能申请过 WiFi 锁：任务起跑后延时释放，覆盖整轮执行窗口
+                                        releaseWifiLockLater(WAKEUP_WIFI_LOCK_HOLD_MS);
                                     } catch (InterruptedException | ExecutionException e) {
                                         // 切号/重载会中断本线程（stopTask 里 old.interrupt()），
                                         // 这属于正常收尾，不能当成"检查失败"去拉起登录页：
@@ -1300,6 +1307,7 @@ public class ApplicationHook {
                     wakeLock.release();
                     wakeLock = null;
                 }
+                releaseWifiLock();
                 if (rpcBridge != null) {
                     rpcVersion = null;
                     rpcBridge.unload();
@@ -1310,6 +1318,192 @@ public class ApplicationHook {
             }
         } catch (Throwable th) {
             Log.err(TAG, "stopHandler err:", th);
+        }
+    }
+
+    /**
+     * 申请 WiFi 锁：让 WiFi 射频在唤醒执行窗口内保持连接。
+     * <p>只在<b>唤醒执行窗口</b>内持有，跑完立刻释放：常驻会让 WiFi 永远进不了省电模式，反而更耗电。
+     * <p>锁模式用 {@code WIFI_MODE_FULL}（不指定 HIGH_PERF）：后者会强制高性能、
+     * 阻止驱动进入省电功耗模式，对只在半夜跑几分钟的场景没必要。
+     * <p>Android 10+ 需要 {@code ACCESS_WIFI_STATE} 才能拿 WifiManager 的服务，宿主（支付宝）本身有这些权限；
+     * 取不到就放弃，不影响其它功能。
+     */
+    @SuppressLint("WakelockTimeout")
+    private static synchronized void acquireWifiLock() {
+        try {
+            if (wifiLock != null && wifiLock.isHeld()) {
+                return;
+            }
+            // 设置里关掉「定时唤醒时保持 WiFi 连接」就不申请
+            if (!Boolean.TRUE.equals(AppConfig.INSTANCE.getKeepWifiOnWake())) {
+                return;
+            }
+            Context ctx = context != null ? context : service;
+            if (ctx == null) {
+                return;
+            }
+            android.net.wifi.WifiManager wm =
+                    (android.net.wifi.WifiManager) ctx.getSystemService(Context.WIFI_SERVICE);
+            if (wm == null) {
+                return;
+            }
+            wifiLock = wm.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL, "Sesame:WifiKeepAlive");
+            wifiLock.setReferenceCounted(false);
+            wifiLock.acquire();
+            wifiLockWarned = false;
+        } catch (Throwable t) {
+            if (!wifiLockWarned) {
+                wifiLockWarned = true;
+                Log.record("WiFi 锁申请失败#深睡唤醒时可能等不到网络就绪");
+                Log.printStackTrace(TAG, t);
+            }
+        }
+    }
+
+    /** 释放 WiFi 锁（重载时调用，避免旧锁泄漏） */
+    private static synchronized void releaseWifiLock() {
+        try {
+            if (wifiLock != null) {
+                if (wifiLock.isHeld()) {
+                    wifiLock.release();
+                }
+                wifiLock = null;
+            }
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+        }
+    }
+
+    /**
+     * 延时释放 WiFi 锁：覆盖整轮任务执行窗口后再放。
+     * <p>任务线程是异步起的，执行组的耗时不可预知，故用固定时长兜底；
+     * 期间若发生重载，{@link #destroyHandler} 会先释放一次，这里再放一次是幂等的。
+     */
+    private static void releaseWifiLockLater(long holdMillis) {
+        try {
+            Handler handler = mainHandler;
+            if (handler == null) {
+                releaseWifiLock();
+                return;
+            }
+            handler.postDelayed(ApplicationHook::releaseWifiLock, holdMillis);
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+            releaseWifiLock();
+        }
+    }
+
+    /**
+     * 网络不可用时的处理：拉住 WiFi、等网络就绪、再排下一跳。
+     * <p><b>不拉起登录页</b>：登录态是好的，只是网络暂时不通；
+     * 拉登录页会触发用户的「连接失败，请确认网络设置」弹窗，且登录页 onResume
+     * 会重新起跑 → 探活再失败 → 再次拉登录页，形成死循环。
+     * <p>WiFi 锁只在这段等待窗口内持有，等完即放，避免 WiFi 长期进不了省电模式。
+     */
+    private static void handleNetworkUnavailable() {
+        try {
+            acquireWifiLock();
+            // 等网络就绪（最长 30 秒）；等不到也照常排下一跳，不因没网就断链
+            awaitNetworkBeforeExec(WAKEUP_NETWORK_WAIT_MS);
+            releaseWifiLockLater(WAKEUP_WIFI_LOCK_HOLD_MS);
+            // 排下一跳：网络恢复后重新探活。
+            // 用检查超时的兜底间隔，不立刻重试，避免网络长时间不通时疯狂空转
+            execDelayedHandler(Math.max(BaseModel.getCheckInterval().getValue(), FALLBACK_INTERVAL));
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+        }
+    }
+
+    /**
+     * 跑一次探活，超时返回 null。
+     * <p>超时后必须 cancel：否则这条线程仍在发 RPC，下一轮 check 又起一条 ——
+     * 每轮泄漏一条，长时间运行会把宿主的连接数打满。
+     *
+     * @param checkStartTimestamp 本轮探活起点，用于把耗时补齐到 CHECK_TIMEOUT_MS
+     * @return 探活结果；null=超时（网络或宿主无响应，无法判断登录态）
+     */
+    private static AntMemberRpcCall.CheckResult runCheckOnce(long checkStartTimestamp)
+            throws InterruptedException, ExecutionException {
+        FutureTask<AntMemberRpcCall.CheckResult> checkTask = new FutureTask<>(AntMemberRpcCall::check);
+        Thread checkThread = new Thread(checkTask);
+        checkThread.start();
+        try {
+            return checkTask.get(CHECK_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException timeout) {
+            checkTask.cancel(true);
+            checkThread.interrupt();
+            long elapsed = System.currentTimeMillis() - checkStartTimestamp;
+            long waitTime = CHECK_TIMEOUT_MS - elapsed;
+            if (waitTime > 0) {
+                Thread.sleep(waitTime);
+            }
+            Log.record("执行失败：检查超时#网络或宿主无响应，耗时" + elapsed + "ms");
+            return null;
+        }
+    }
+
+    /**
+     * 探活；首次结果不明确（超时 / 拿不到响应）时，先拉住 WiFi 等网络就绪，再探一次。
+     * <p><b>为什么必须二次确认</b>：拉登录页是破坏性动作 —— 网络不通时登录页自己发请求同样失败，
+     * 宿主弹「连接失败，请确认网络设置」，登录页 onResume 又会重新起跑 → 死循环。
+     * 而探活失败有三种形态都可能只是网络问题：桥接层没拿到响应（响应为空）、
+     * 请求挂在 WiFi 重连的空档上（超时）、框架层直接拒收（code:13）。
+     * 只有网络确认可用、探活仍失败，才说明登录态真的失效。
+     *
+     * @return OK=登录态正常；NETWORK_UNAVAILABLE=网络不通，别动登录态；NEEDS_LOGIN=网络已就绪仍失败
+     */
+    private static AntMemberRpcCall.CheckResult probeLoginState(long checkStartTimestamp)
+            throws InterruptedException, ExecutionException {
+        AntMemberRpcCall.CheckResult result = runCheckOnce(checkStartTimestamp);
+        if (result == AntMemberRpcCall.CheckResult.OK
+                || result == AntMemberRpcCall.CheckResult.NETWORK_UNAVAILABLE) {
+            return result;
+        }
+        // 超时（null）与 NEEDS_LOGIN 都排除不了「只是网络暂时不通」，先确认网络再定性
+        Log.record("首次探活未通过#" + (result == null ? "超时" : result) + "，先确认网络再重试");
+        acquireWifiLock();
+        if (!awaitNetworkBeforeExec(WAKEUP_NETWORK_WAIT_MS)) {
+            Log.record("探活失败且网络未就绪#不重登，等网络恢复后重试");
+            return AntMemberRpcCall.CheckResult.NETWORK_UNAVAILABLE;
+        }
+        AntMemberRpcCall.CheckResult retry = runCheckOnce(System.currentTimeMillis());
+        if (retry == null) {
+            // 网络已确认可用仍拿不到响应：按登录态失效处理，交给 reLogin 兜底
+            Log.record("网络已就绪但探活仍超时#按登录态失效处理");
+            return AntMemberRpcCall.CheckResult.NEEDS_LOGIN;
+        }
+        Log.record("探活重试结果#" + retry);
+        return retry;
+    }
+
+    /**
+     * 深睡唤醒后的网络等待。
+     * <p>闹钟只唤醒 CPU，WiFi 射频此时可能还在休眠或重连中，
+     * 立刻发 RPC 会打在空档上，宿主弹「连接失败，请确认网络设置」。
+     * 这里先等网络就绪再跑任务；等不到也照常跑（不能因为没网就整轮不跑）。
+     *
+     * @param timeoutMillis 最长等待毫秒数
+     * @return true=已就绪；false=超时仍未就绪
+     */
+    private static boolean awaitNetworkBeforeExec(long timeoutMillis) {
+        try {
+            if (NetworkUtil.isNetworkReady()) {
+                return true;
+            }
+            long start = System.currentTimeMillis();
+            Log.record("等待网络就绪#深睡后 WiFi 可能仍在重连");
+            boolean ready = NetworkUtil.awaitNetworkReady(timeoutMillis);
+            long cost = System.currentTimeMillis() - start;
+            if (ready) {
+                Log.record("网络已就绪#等待" + cost + "ms");
+            } else {
+                Log.record("网络等待超时#" + cost + "ms，仍继续执行");
+            }
+            return ready;
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+            return false;
         }
     }
 
@@ -1363,6 +1557,18 @@ public class ApplicationHook {
 
     /** 起跳失败或取不到间隔时的兜底排期间隔（下限 1 分钟，避免自旋） */
     private static final long FALLBACK_INTERVAL = 60_000;
+
+    /**
+     * 深睡唤醒后等待网络就绪的最长时间（毫秒）。
+     * <p>WiFi 从休眠到重连通常几秒，给 30 秒足够；超时也照常跑，不因没网就整轮不跑。
+     */
+    private static final long WAKEUP_NETWORK_WAIT_MS = 30_000L;
+
+    /**
+     * 唤醒后 WiFi 锁的持有时长（毫秒）。
+     * <p>覆盖「等网络 + 跑一轮任务」的执行窗口，跑完自动释放，避免 WiFi 长期进不了省电模式。
+     */
+    private static final long WAKEUP_WIFI_LOCK_HOLD_MS = 10 * 60_000L;
 
     /** 单轮 check 的超时窗口：既是 FutureTask.get 的上限，也是失败后补齐到整轮网格的基准 */
     private static final long CHECK_TIMEOUT_MS = 10_000;
@@ -2104,7 +2310,20 @@ public class ApplicationHook {
                         Log.record("定时唤醒校验失败，已忽略");
                         return;
                     }
-                    executeGroup(null);
+                    // 深睡唤醒：WiFi 射频可能还在休眠，先把 WiFi 拉住并等网络就绪再跑任务，
+                    // 否则请求打在 WiFi 重连的空档上，宿主会弹「连接失败，请确认网络设置」
+                    new Thread(() -> {
+                        try {
+                            acquireWifiLock();
+                            awaitNetworkBeforeExec(WAKEUP_NETWORK_WAIT_MS);
+                            executeGroup(null);
+                            // executeGroup 是异步起线程的，这里不能立刻放锁：
+                            // 任务还在跑就放掉等于白申请。改为延时释放，覆盖整轮执行窗口。
+                            releaseWifiLockLater(WAKEUP_WIFI_LOCK_HOLD_MS);
+                        } catch (Throwable th) {
+                            Log.printStackTrace(TAG, th);
+                        }
+                    }, "Sesame-AlarmExec").start();
                     return;
                 case ACTION_CONTROL:
                     // uid 白名单在 API 34 以下取不到发送方，只能当补充；令牌才是这条通道的门
