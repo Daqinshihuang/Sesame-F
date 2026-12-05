@@ -6,6 +6,8 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
+import android.view.View
+import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.IndicationNodeFactory
@@ -81,6 +83,8 @@ open class MiuixBaseActivity : AppCompatActivity() {
                     LaunchedEffect(systemBarColor, darkTheme) {
                         // 状态栏保持与页面同色；三键导航栏改为透明悬浮，
                         // 让页面底色/内容直接延伸到系统按键下方（按键浮在内容之上）。
+                        // 先补一遍 legacy 沉浸标志，避免主题重建后标志被系统还原。
+                        applyImmersiveLayoutFlags()
                         window.statusBarColor = systemBarColor
                         window.navigationBarColor = Color.TRANSPARENT
                         window.setBackgroundDrawable(ColorDrawable(systemBarColor))
@@ -102,6 +106,23 @@ open class MiuixBaseActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * 与 c001apk 同款的 legacy 沉浸布局标志。
+     *
+     * 部分 ROM（ColorOS / HyperOS）只认这套旧标志才会让三键导航栏真正透明；
+     * 仅调用 setDecorFitsSystemWindows(false) 时，系统导航栏仍会被垫一层底色，
+     * 页面与按键区之间就会出现一条分界线。
+     */
+    private fun applyImmersiveLayoutFlags() {
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = (
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        )
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+    }
+
     private fun isDarkTheme(): Boolean {
         return if (AppConfig.INSTANCE.followSystem != false) {
             (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
@@ -119,6 +140,7 @@ open class MiuixBaseActivity : AppCompatActivity() {
 
     private fun setupSystemBars() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        applyImmersiveLayoutFlags()
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
