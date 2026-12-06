@@ -345,14 +345,14 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
         val target = LogTab.fromLogType(initialLogType)
         if (target.enabled) target else LogTab.enabledEntries.firstOrNull() ?: LogTab.RUNTIME
     }
-    // HorizontalPager 远处分页会完全销毁组合，rememberSaveable 不足以跨底部导航保留；
-    // 主 Activity 同步持有当前分类，独立二级日志页仍只使用本地状态。
+    // HorizontalPager 远处分页会完全销毁组合，主 Activity 持有并持久化当前分类；
+    // 独立二级日志页仍只使用本地状态。
     val retainedTab = if (embedded) (activity as? MiuixMainActivity)?.selectedLogTab else null
     var currentTab by rememberSaveable {
         mutableStateOf(retainedTab?.takeIf { it.enabled } ?: initialTab)
     }
     LaunchedEffect(currentTab, embedded) {
-        if (embedded) (activity as? MiuixMainActivity)?.selectedLogTab = currentTab
+        if (embedded) (activity as? MiuixMainActivity)?.updateSelectedLogTab(currentTab)
     }
     // 轮询设置页开关：勾选变化触发重组，分类条随之增删；当前 tab 被取消勾选则切走
     var switchVersion by remember { mutableIntStateOf(0) }

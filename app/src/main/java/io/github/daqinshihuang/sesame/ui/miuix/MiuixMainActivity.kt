@@ -127,8 +127,21 @@ class MiuixMainActivity : MiuixBaseActivity() {
     var uiRunType by mutableStateOf<RunType>(RunType.DISABLE)
     var hasPermission by mutableStateOf(false)
 
-    /** 日志分页离开组合后由 Activity 保留分类，返回时不重置到“运行”。 */
+    /** 日志分类同时保存在 Activity 与本地 UI 状态中，分页切换和进程重建后都能恢复。 */
     var selectedLogTab by mutableStateOf(LogTab.RUNTIME)
+
+    fun updateSelectedLogTab(tab: LogTab) {
+        selectedLogTab = tab
+        getSharedPreferences(UI_STATE_PREFS, MODE_PRIVATE).edit()
+            .putString(KEY_SELECTED_LOG_TAB, tab.name)
+            .apply()
+    }
+
+    private fun restoreSelectedLogTab() {
+        val savedName = getSharedPreferences(UI_STATE_PREFS, MODE_PRIVATE)
+            .getString(KEY_SELECTED_LOG_TAB, null)
+        selectedLogTab = LogTab.entries.firstOrNull { it.name == savedName } ?: LogTab.RUNTIME
+    }
 
     /** 是否已同意条款：界面与 onResume 共用同一份状态，避免两处判断不一致 */
     private var agreed by mutableStateOf(Agreement.isAccepted())
@@ -166,6 +179,9 @@ class MiuixMainActivity : MiuixBaseActivity() {
     }
 
     companion object {
+        private const val UI_STATE_PREFS = "sesame_f_ui_state"
+        private const val KEY_SELECTED_LOG_TAB = "selected_log_tab"
+
         /** 最多探测次数:每次间隔 3 秒,共约 15 秒,覆盖 XposedService 冷启动绑定晚于 Activity 的情况 */
         private const val MAX_RUN_TYPE_PROBE_TIMES = 5
 
@@ -218,6 +234,7 @@ class MiuixMainActivity : MiuixBaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        restoreSelectedLogTab()
         // runType 被模块置为 MODEL（onModuleLoaded）时立即刷新界面，无需手动加载配置
         ViewAppInfo.setRunTypeListener {
             runOnUiThread {
