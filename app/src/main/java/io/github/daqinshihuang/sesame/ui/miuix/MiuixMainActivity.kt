@@ -531,7 +531,6 @@ fun HomeTab(activity: MiuixMainActivity) {
     val context = LocalContext.current
     // 订阅 Compose state：onServiceBind / 状态广播到达时会自动重组刷新首页状态
     val activated = activity.uiRunType == RunType.MODEL
-    val appTitle = ViewAppInfo.getAppTitle()
     val version = ViewAppInfo.getAppVersion()
 
     // 标题与加载状态合并成一张主页横幅；示意图只表达排版，正文仍按统一边线对齐。
@@ -556,16 +555,16 @@ fun HomeTab(activity: MiuixMainActivity) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = appTitle,
-                    fontSize = 28.sp,
+                    text = "芝麻粒-F",
+                    fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
                     color = MiuixTheme.colorScheme.onBackground
                 )
                 Text(
                     text = if (activated) "已激活" else "已关闭",
-                    fontSize = 22.sp,
+                    fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
-                    color = statusText
+                    color = MiuixTheme.colorScheme.onBackground
                 )
             }
             Spacer(Modifier.height(12.dp))
