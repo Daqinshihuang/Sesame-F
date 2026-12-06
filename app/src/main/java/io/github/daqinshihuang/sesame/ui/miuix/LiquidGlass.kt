@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -46,6 +47,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -63,7 +65,6 @@ import io.github.daqinshihuang.sesame.ui.glass.DropletBarState
 import io.github.daqinshihuang.sesame.ui.glass.GlassCornerRadii
 import io.github.daqinshihuang.sesame.ui.glass.GlassSpringSpec
 import io.github.daqinshihuang.sesame.ui.glass.GlassSupport
-import io.github.daqinshihuang.sesame.ui.glass.liquidGlass
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Icon
@@ -337,6 +338,75 @@ data class GlassNavItem(
 )
 
 /**
+ * 沉浸式液玻面板：在自身形状内绘制身后内容快照并加磨砂，叠加半透明表面色与顶部高光。
+ * 用于顶栏/搜索栏等"内容从下方穿过"的区域。[backdrop] 为 null 或玻璃关闭时降级为不透明表面色。
+ */
+@Composable
+fun GlassSurface(
+    backdrop: GraphicsLayer?,
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(0.dp),
+    content: @Composable BoxScope.() -> Unit
+) {
+    val context = LocalContext.current
+    LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
+    val scheme = MiuixTheme.colorScheme
+    val level = LiquidGlass.effectiveLevel
+    val glass = level != GlassLevel.OFF && backdrop != null
+    val darkGlass = scheme.surface.luminance() < 0.35f
+    val blur = remember(level, darkGlass) {
+        if (glass) LiquidGlass.blurEffect(if (darkGlass) 42f else 55f) else null
+    }
+    var offsetInParent by remember { mutableStateOf(Offset.Zero) }
+    Box(
+        modifier = modifier
+            .onGloballyPositioned { offsetInParent = it.positionInParent() }
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        scheme.surface.copy(alpha = if (glass) 0.5f else 0.97f),
+                        scheme.surface.copy(alpha = if (glass) 0.62f else 0.97f)
+                    )
+                )
+            )
+    ) {
+        if (backdrop != null && blur != null) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .graphicsLayer { renderEffect = blur }
+                    .drawBehind {
+                        translate(-offsetInParent.x, -offsetInParent.y) {
+                            drawLayer(backdrop)
+                        }
+                    }
+            )
+        }
+        if (glass) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .drawBehind {
+                        drawRect(Color.White.copy(alpha = if (darkGlass) 0.01f else 0.03f))
+                        drawRect(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = if (darkGlass) 0.16f else 0.34f),
+                                    Color.Transparent
+                                ),
+                                startY = 0f,
+                                endY = size.height * 0.6f
+                            )
+                        )
+                    }
+            )
+        }
+        content()
+    }
+}
+
+/**
  * 悬浮液态玻璃底栏。
  *
  * [backdrop] 是页面内容录制出的图层：底栏在自己形状内把这张「身后的截图」绘制出来并加模糊，
@@ -358,28 +428,10 @@ fun FloatingGlassNavBar(
     val scheme = MiuixTheme.colorScheme
     val level = LiquidGlass.effectiveLevel
     val glass = level != GlassLevel.OFF
-    val spec = LiquidGlass.navSpec(level)
-    val darkGlass = scheme.surface.luminance() < 0.35f
-    val blur = remember(level, darkGlass) {
-        // 统一用足够强的磨砂：折射 shader 在真机上几乎看不出弯折，反而只剩清晰内容透出，
-        // 所以两种模式都以「重度磨砂」呈现玻璃，亮色再略强一些以压住白底上的深色文字。
-        if (level != GlassLevel.OFF) {
-            spec.blurRadius?.let { LiquidGlass.blurEffect(if (darkGlass) 42f else 56f) }
-        } else {
-            null
-        }
-    }
     val shape = remember { RoundedCornerShape(percent = 50) }
 
-    // 折射 shader 保留在选中胶囊里做按压增强，整条底栏改用磨砂，保证各机型上都「看得出玻璃」。
-    val density = LocalDensity.current
+    // 整条底栏透明，仅选中项胶囊做液玻；折射 shader 保留在选中胶囊里做按压增强。
     val canRefract = level == GlassLevel.ENHANCED && GlassSupport.canRefract
-    val useRefraction = false
-    val refractionHeightPx = with(density) { LiquidGlass.refraction.dp.dp.toPx() }
-    // 折射量取高度的 2 倍：让边缘弯曲真正「看得出来」。
-    // 关键：模糊必须很小——先重度模糊再折射，弯的是一团模糊，等于没弯（参考图是清晰内容被弯折）。
-    val refractionAmountPx = -refractionHeightPx * 2.0f
-    val glassBlurPx = with(density) { 2.5.dp.toPx() }
 
     // 底栏相对父容器（被录制的那个 Box）的偏移，用于把内容快照对齐到底栏位置
     var offsetInParent by remember { mutableStateOf(Offset.Zero) }
@@ -403,122 +455,36 @@ fun FloatingGlassNavBar(
                 scaleY = s
             }
             .then(
-                if (glass && backdrop != null) {
-                    Modifier.shadow(
-                        elevation = 22.dp,
-                        shape = shape,
-                        clip = false,
-                        // 亮色白底上阴影更弱，需要略加深才能在页面上「浮」起来
-                        ambientColor = if (darkGlass) Color(0x14000000) else Color(0x1F000000),
-                        spotColor = if (darkGlass) Color(0x24000000) else Color(0x33000000)
-                    )
+                // 玻璃开启时整条底栏透明，仅选中项由 DropletOverlay 绘制液玻胶囊；
+                // 关闭时回退为不透明底栏，保证无玻璃设备上三键仍清晰可见。
+                if (!glass) {
+                    Modifier
+                        .clip(shape)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    scheme.surface.copy(alpha = 0.96f),
+                                    scheme.surface.copy(alpha = 0.96f)
+                                )
+                            )
+                        )
+                        .border(
+                            width = 1.dp,
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    scheme.surfaceContainer.copy(alpha = 0.9f),
+                                    scheme.surfaceContainer.copy(alpha = 0.9f)
+                                )
+                            ),
+                            shape = shape
+                        )
                 } else {
                     Modifier
                 }
             )
-            .clip(shape)
-            .background(
-                if (glass) {
-                    Brush.verticalGradient(
-                        listOf(
-                            scheme.surface.copy(alpha = spec.surfaceTop),
-                            scheme.surface.copy(alpha = spec.surfaceBottom)
-                        )
-                    )
-                } else {
-                    Brush.verticalGradient(
-                        listOf(scheme.surface.copy(alpha = 0.96f), scheme.surface.copy(alpha = 0.96f))
-                    )
-                }
-            )
-            .border(
-                width = 1.dp,
-                brush = Brush.verticalGradient(
-                    if (glass) {
-                        if (darkGlass) {
-                            listOf(
-                                Color.White.copy(alpha = spec.borderStrong),
-                                Color.White.copy(alpha = spec.borderWeak)
-                            )
-                        } else {
-                            // 亮色下纯白描边会融进白底，改为「上白下中性」：
-                            // 上缘保留玻璃反光，下缘用中性细线勾出轮廓。
-                            listOf(
-                                Color.White.copy(alpha = 0.70f),
-                                scheme.onSurface.copy(alpha = 0.08f)
-                            )
-                        }
-                    } else {
-                        listOf(
-                            scheme.surfaceContainer.copy(alpha = 0.9f),
-                            scheme.surfaceContainer.copy(alpha = 0.9f)
-                        )
-                    }
-                ),
-                shape = shape
-            )
     ) {
-        // 1) 身后内容快照：API 33+ 走真边缘折射（饱和度→模糊→折射），31/32 降级为磨砂模糊
-        if (backdrop != null && (useRefraction || blur != null)) {
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .then(
-                        when {
-                            useRefraction -> Modifier.liquidGlass(
-                                enabled = true,
-                                cornerRadiusPx = 0f, // 0 = 全圆角胶囊，随尺寸自适应
-                                refractionHeightPx = refractionHeightPx,
-                                refractionAmountPx = refractionAmountPx,
-                                blurRadiusPx = glassBlurPx,
-                            )
-                            blur != null -> Modifier.graphicsLayer { renderEffect = blur }
-                            else -> Modifier
-                        }
-                    )
-                    .drawBehind {
-                        translate(-offsetInParent.x, -offsetInParent.y) {
-                            drawLayer(backdrop)
-                        }
-                    }
-            )
-        }
-        // 2) 表面提亮必须位于快照之上；画在快照下面会被不透明页面完全盖住。
-        if (glass) {
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .drawBehind {
-                        // 表面色罩只在 .background() 画一遍；这里仅补白色 veil 与顶部高光，
-                        // 避免重复叠加把身后内容压暗、拉低通透度。
-                        val veilAlpha = when {
-                            darkGlass && level == GlassLevel.ENHANCED -> 0.012f
-                            darkGlass -> 0.010f
-                            level == GlassLevel.ENHANCED -> 0.035f
-                            else -> 0.025f
-                        }
-                        drawRect(Color.White.copy(alpha = veilAlpha))
-                        drawRect(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = spec.highlight * if (darkGlass) 0.5f else 1f),
-                                    Color.Transparent
-                                ),
-                                startY = 0f,
-                                endY = size.height * 0.68f
-                            )
-                        )
-                        // 底部内阴影：给玻璃一点厚度，避免整块像一张半透明贴纸
-                        drawRect(
-                            Brush.verticalGradient(
-                                0.0f to Color.Transparent,
-                                0.70f to Color.Transparent,
-                                1.0f to scheme.onSurface.copy(alpha = if (darkGlass) 0.10f else 0.06f)
-                            )
-                        )
-                    }
-            )
-        }
+        // 玻璃开启时整条底栏不绘制背景/磨砂/veil（整体透明），
+        // 仅靠下方 DropletOverlay 给选中项画液玻胶囊。
         var rowSize by remember { mutableStateOf(IntSize.Zero) }
         var rowPosInBar by remember { mutableStateOf(Offset.Zero) }
         var dragIndex by remember { mutableStateOf<Int?>(null) }
@@ -730,6 +696,13 @@ private fun DropletOverlay(
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
+                .shadow(
+                    elevation = 10.dp,
+                    shape = shape,
+                    clip = false,
+                    ambientColor = if (darkGlass) Color(0x14000000) else Color(0x1F000000),
+                    spotColor = if (darkGlass) Color(0x24000000) else Color(0x33000000)
+                )
                 .graphicsLayer {
                     val centerX = rowPosInBar.x + tabWidth * (state.position + 0.5f)
                     val centerY = rowPosInBar.y + rowSize.height / 2f

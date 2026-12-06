@@ -31,6 +31,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -48,6 +50,7 @@ import androidx.compose.material.icons.filled.Upload
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,10 +58,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.daqinshihuang.sesame.util.FileUtil
@@ -108,18 +117,34 @@ enum class LogType(val displayName: String) {
     }
 }
 
-/** 日志页顶部分类标签：金豆日志并入庄园日志一起展示 */
+/** 日志页顶部分类标签：每类一个文件，金豆独立展示；是否显示由设置页对应开关控制 */
 enum class LogTab(val label: String, val types: List<LogType>) {
     FOREST("森林", listOf(LogType.FOREST)),
-    FARM("庄园", listOf(LogType.FARM, LogType.GOLDENBEANS)),
+    GOLDENBEANS("金豆", listOf(LogType.GOLDENBEANS)),
+    FARM("庄园", listOf(LogType.FARM)),
     OTHER("其他", listOf(LogType.OTHER)),
     DEBUG("抓包", listOf(LogType.DEBUG)),
     ERROR("异常", listOf(LogType.ERROR)),
     RUNTIME("运行", listOf(LogType.RUNTIME));
 
+    /** 设置页勾选了才会出现在顶栏分类条 */
+    val enabled: Boolean
+        get() = when (this) {
+            FOREST -> AppConfig.INSTANCE.enableForestLog ?: true
+            GOLDENBEANS -> AppConfig.INSTANCE.enableGoldenBeansLog ?: true
+            FARM -> AppConfig.INSTANCE.enableFarmLog ?: true
+            OTHER -> AppConfig.INSTANCE.enableOtherLog ?: true
+            DEBUG -> AppConfig.INSTANCE.enableDebugLog ?: false
+            ERROR -> AppConfig.INSTANCE.enableViewErrorLog ?: true
+            RUNTIME -> AppConfig.INSTANCE.enableViewRuntimeLog ?: true
+        }
+
     companion object {
         fun fromLogType(type: LogType): LogTab =
             entries.firstOrNull { type in it.types } ?: RUNTIME
+
+        /** 当前启用的分类（设置页勾选的），保持声明顺序 */
+        val enabledEntries: List<LogTab> get() = entries.filter { it.enabled }
     }
 }
 
@@ -315,8 +340,30 @@ class MiuixLogViewerActivity : MiuixBaseActivity() {
 @Composable
 fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() -> Unit)? = null, embedded: Boolean = false, bottomInset: Dp = 0.dp) {
     val context = LocalContext.current
-    // 页内分类标签（金豆日志并入庄园一起展示）
-    var currentTab by remember { mutableStateOf(LogTab.fromLogType(initialLogType)) }
+    // 页内分类标签：初始选 initialLogType 对应的 tab，若被设置页禁用则取第一个启用的
+    val initialTab = remember {
+        val target = LogTab.fromLogType(initialLogType)
+        if (target.enabled) target else LogTab.enabledEntries.firstOrNull() ?: LogTab.RUNTIME
+    }
+    var currentTab by remember { mutableStateOf(initialTab) }
+    // 轮询设置页开关：勾选变化触发重组，分类条随之增删；当前 tab 被取消勾选则切走
+    var switchVersion by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        var last = LogTab.entries.joinToString("") { if (it.enabled) "1" else "0" }
+        while (true) {
+            delay(500)
+            val cur = LogTab.entries.joinToString("") { if (it.enabled) "1" else "0" }
+            if (cur != last) {
+                last = cur
+                switchVersion++
+            }
+        }
+    }
+    LaunchedEffect(switchVersion) {
+        if (!currentTab.enabled) {
+            currentTab = LogTab.enabledEntries.firstOrNull() ?: LogTab.RUNTIME
+        }
+    }
     // 每个文件一个增量读取器:只在文件真有新增时解析新增部分,避免运行日志每秒整份重读重解析
     val readers = remember(currentTab) { currentTab.types.associateWith { LogTailReader() } }
     // 首帧只留空列表:整份日志在组合之后的 IO 线程读取,解析压在组合阶段会卡住首帧
@@ -448,218 +495,265 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
         entries.mapNotNull { it.tag }.groupBy { it }.mapValues { it.value.size }
     }
 
+    // 沉浸式液玻头：顶栏 + 分类条 + 搜索 + tag 过滤作为一层磨砂玻璃覆盖在列表之上，
+    // 列表滚动时内容从玻璃下方穿过。列表单独录制到 logBackdrop 供玻璃头采样，
+    // 玻璃头自身不被录制，避免采样到自己。
+    val density = LocalDensity.current
+    LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
+    val glassActive = LiquidGlass.effectiveLevel != GlassLevel.OFF
+    val logBackdrop = rememberGraphicsLayer()
+    var headerPx by remember { mutableIntStateOf(0) }
+    val headerDp = with(density) { headerPx.toDp() }
+    // standalone 模式由组件自己处理底部系统导航栏 inset；embedded 由外层 bottomInset 负责
+    val systemNavBarBottom = if (embedded) 0.dp
+        else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val listBottomPad = bottomInset + systemNavBarBottom
+
     Scaffold(
-        topBar = {
-            LogTopBar(
-                title = "日志",
-                statusBars = !embedded,
-                actions = {
-                    // 按轮查看时提供一键收拢/展开:折叠后只剩各轮标题行,便于快速定位轮次
-                    if (viewMode == LogViewMode.BY_RUN) {
-                        Text(
-                            text = if (collapseAll) "展开" else "收拢",
-                            fontSize = 14.sp,
-                            color = MiuixTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { collapseAll = !collapseAll }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
-                    }
-                },
-                onBack = onBack,
-                onExport = {
-                    val exported = currentTab.types.mapNotNull { FileUtil.exportFile(it.file) }
-                    if (exported.isNotEmpty() && exported.size == currentTab.types.size) {
-                        val tip = if (exported.size == 1) "已导出: " + exported.first().path
-                        else "已导出 " + exported.size + " 个文件"
-                        ToastUtil.show(context, tip)
-                    } else {
-                        ToastUtil.show(context, "导出失败")
-                    }
-                },
-                onClear = {
-                    var ok = true
-                    currentTab.types.forEach { if (!FileUtil.clearFile(it.file)) ok = false }
-                    if (ok) {
-                        entries = mergeLogParts(currentTab.types.map { readers.getValue(it).reload(it.file) })
-                        searchQuery = ""
-                        selectedTag = null
-                        ToastUtil.show(context, "已清空")
-                    }
-                },
-                onShare = if (currentTab == LogTab.RUNTIME) {
-                    {
-                        val file = currentTab.types.first().file
-                        val uri = FileProvider.getUriForFile(
-                            context,
-                            "${context.packageName}.fileprovider",
-                            file
-                        )
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_STREAM, uri)
-                            putExtra(Intent.EXTRA_SUBJECT, file.name)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        activity.startActivity(Intent.createChooser(shareIntent, "分享日志"))
-                    }
-                } else null
-            )
-        },
+        topBar = {},
         containerColor = MiuixTheme.colorScheme.surface,
-        // 嵌入主界面时外层已消耗状态栏/底部 inset，这里不再重复预留
-        contentWindowInsets = if (embedded) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing
+        // 两种模式都由组件自己处理 inset，Scaffold 不再重复预留
+        contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            // ── 分类标签条:横向滚动,选中项胶囊高亮 ─────────────────────────
-            LazyRow(
-                Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                items(LogTab.entries) { tab ->
-                    val selected = tab == currentTab
-                    Text(
-                        text = tab.label,
-                        fontSize = 14.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (selected) MiuixTheme.colorScheme.primary
-                        else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(
-                                if (selected) MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)
-                                else Color.Transparent
-                            )
-                            .clickable {
-                                if (tab != currentTab) {
-                                    currentTab = tab
-                                    searchQuery = ""
-                                    selectedTag = null
-                                }
-                            }
-                            .padding(horizontal = 14.dp, vertical = 6.dp)
-                    )
-                }
-            }
-            // ── 搜索框 ──────────────────────────────────────────────────
-            Row(
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            // ── 底层：可滚动内容（录制供玻璃头采样），顶部预留 headerDp ──
+            Box(
                 Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    label = "",
-                    modifier = Modifier.weight(1f),
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Filled.Search,
-                            contentDescription = "搜索",
-                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.padding(start = 12.dp)
-                        )
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            Text(
-                                "×",
-                                fontSize = 16.sp,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                modifier = Modifier.padding(end = 12.dp).clickable { searchQuery = "" }
-                            )
+                    .fillMaxSize()
+                    .drawWithContent {
+                        if (glassActive) {
+                            logBackdrop.record(
+                                density = this@drawWithContent,
+                                layoutDirection = layoutDirection,
+                                size = IntSize(size.width.toInt(), size.height.toInt())
+                            ) {
+                                this@drawWithContent.drawContent()
+                            }
+                            drawLayer(logBackdrop)
+                        } else {
+                            drawContent()
                         }
                     }
-                )
-            }
-            // ── Runtime 过滤条:按条/按轮两种模式下都提供 tag 过滤 ──
-            if (currentTab == LogTab.RUNTIME && tagCounts.isNotEmpty()) {
-                val tags = tagCounts.keys.sorted()
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp)
-                        .padding(bottom = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    TagChip(
-                        label = "全部",
-                        count = entries.size,
-                        selected = selectedTag == null,
-                        onClick = { selectedTag = null }
-                    )
-                    for (tag in tags) {
-                        TagChip(
-                            label = tag,
-                            count = tagCounts[tag]!!,
-                            selected = selectedTag == tag,
-                            onClick = { selectedTag = if (selectedTag == tag) null else tag }
+            ) {
+                // ── 日志列表 ────────────────────────────────────────────
+                if (filteredEntries.isEmpty()) {
+                    Box(
+                        Modifier.fillMaxSize().padding(top = headerDp).padding(16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = when {
+                                !loaded -> "加载中…"
+                                searchQuery.isNotEmpty() || selectedTag != null -> "无匹配日志"
+                                else -> "(空)"
+                            },
+                            fontSize = 14.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                         )
                     }
-                }
-            }
-            // ── 日志列表 ────────────────────────────────────────────────
-            if (filteredEntries.isEmpty()) {
-                Box(
-                    Modifier.fillMaxSize().padding(padding).padding(16.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = when {
-                            !loaded -> "加载中…"
-                            searchQuery.isNotEmpty() || selectedTag != null -> "无匹配日志"
-                            else -> "(空)"
-                        },
-                        fontSize = 14.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    )
-                }
-            } else {
-                // 按轮模式用聚合后的轮次列表,按条模式用原始单条列表
-                val displayList: List<Any> = if (viewMode == LogViewMode.BY_RUN) {
-                    filteredRuns.asReversed()
                 } else {
-                    filteredEntries.asReversed()
-                }
-                LazyColumn(
-                    state = listState,
-                    reverseLayout = true,
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp + bottomInset)
-                ) {
-                    itemsIndexed(
-                        displayList,
-                        // key 与内容解耦:按轮卡片若把 startLineNumber 纳入 key,500 条滑动窗口
-                        // 丢弃旧条目时 key 会变化,锚点失效、卡片被重建,手动翻看时视图会自己跳
-                        key = { _, item ->
+                    // 按轮模式用聚合后的轮次列表,按条模式用原始单条列表
+                    val displayList: List<Any> = if (viewMode == LogViewMode.BY_RUN) {
+                        filteredRuns.asReversed()
+                    } else {
+                        filteredEntries.asReversed()
+                    }
+                    LazyColumn(
+                        state = listState,
+                        reverseLayout = true,
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(top = 8.dp + headerDp, bottom = 8.dp + listBottomPad)
+                    ) {
+                        itemsIndexed(
+                            displayList,
+                            // key 与内容解耦:按轮卡片若把 startLineNumber 纳入 key,500 条滑动窗口
+                            // 丢弃旧条目时 key 会变化,锚点失效、卡片被重建,手动翻看时视图会自己跳
+                            key = { _, item ->
+                                when (item) {
+                                    is LogEntry -> "e-${item.lineNumber}"
+                                    is LogRunEntry -> "r-${item.runIndex}"
+                                    else -> item.hashCode().toString()
+                                }
+                            }
+                        ) { index, item ->
                             when (item) {
-                                is LogEntry -> "e-${item.lineNumber}"
-                                is LogRunEntry -> "r-${item.runIndex}"
-                                else -> item.hashCode().toString()
+                                is LogEntry -> LogEntryCard(item)
+                                is LogRunEntry -> RunEntryCard(
+                                    run = item,
+                                    selectedTag = selectedTag,
+                                    searchQuery = searchQuery,
+                                    collapseAll = collapseAll,
+                                    itemIndex = index,
+                                    onExpand = { idx ->
+                                        // 记录展开前的收起高度,供定位时判断"高度已测量完成"
+                                        revealBaseline = listState.layoutInfo.visibleItemsInfo
+                                            .firstOrNull { it.index == idx }?.size ?: -1
+                                        revealIndex = idx
+                                    }
+                                )
+                                else -> Unit
                             }
                         }
-                    ) { index, item ->
-                        when (item) {
-                            is LogEntry -> LogEntryCard(item)
-                            is LogRunEntry -> RunEntryCard(
-                                run = item,
-                                selectedTag = selectedTag,
-                                searchQuery = searchQuery,
-                                collapseAll = collapseAll,
-                                itemIndex = index,
-                                onExpand = { idx ->
-                                    // 记录展开前的收起高度,供定位时判断"高度已测量完成"
-                                    revealBaseline = listState.layoutInfo.visibleItemsInfo
-                                        .firstOrNull { it.index == idx }?.size ?: -1
-                                    revealIndex = idx
+                    }
+                }
+            }
+            // ── 上层：沉浸式玻璃头（顶栏 + 分类条 + 搜索 + tag 过滤）──
+            GlassSurface(
+                backdrop = if (glassActive) logBackdrop else null,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .onSizeChanged { headerPx = it.height }
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    LogTopBar(
+                        title = "日志",
+                        statusBars = !embedded,
+                        transparentBackground = true,
+                        actions = {
+                            // 按轮查看时提供一键收拢/展开:折叠后只剩各轮标题行,便于快速定位轮次
+                            if (viewMode == LogViewMode.BY_RUN) {
+                                Text(
+                                    text = if (collapseAll) "展开" else "收拢",
+                                    fontSize = 14.sp,
+                                    color = MiuixTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { collapseAll = !collapseAll }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        },
+                        onBack = onBack,
+                        onExport = {
+                            val exported = currentTab.types.mapNotNull { FileUtil.exportFile(it.file) }
+                            if (exported.isNotEmpty() && exported.size == currentTab.types.size) {
+                                val tip = if (exported.size == 1) "已导出: " + exported.first().path
+                                else "已导出 " + exported.size + " 个文件"
+                                ToastUtil.show(context, tip)
+                            } else {
+                                ToastUtil.show(context, "导出失败")
+                            }
+                        },
+                        onClear = {
+                            var ok = true
+                            currentTab.types.forEach { if (!FileUtil.clearFile(it.file)) ok = false }
+                            if (ok) {
+                                entries = mergeLogParts(currentTab.types.map { readers.getValue(it).reload(it.file) })
+                                searchQuery = ""
+                                selectedTag = null
+                                ToastUtil.show(context, "已清空")
+                            }
+                        },
+                        onShare = if (currentTab == LogTab.RUNTIME) {
+                            {
+                                val file = currentTab.types.first().file
+                                val uri = FileProvider.getUriForFile(
+                                    context,
+                                    "${context.packageName}.fileprovider",
+                                    file
+                                )
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    putExtra(Intent.EXTRA_SUBJECT, file.name)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                 }
+                                activity.startActivity(Intent.createChooser(shareIntent, "分享日志"))
+                            }
+                        } else null
+                    )
+                    // ── 分类标签条:横向滚动,选中项胶囊高亮 ──
+                    // 仅显示设置页勾选的分类；开关变化时 switchVersion 触发重算
+                    val enabledTabs = remember(switchVersion) { LogTab.enabledEntries }
+                    LazyRow(
+                        Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(enabledTabs, key = { it.name }) { tab ->
+                            val selected = tab == currentTab
+                            Text(
+                                text = tab.label,
+                                fontSize = 14.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) MiuixTheme.colorScheme.primary
+                                else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(
+                                        if (selected) MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                        else Color.Transparent
+                                    )
+                                    .clickable {
+                                        if (tab != currentTab) {
+                                            currentTab = tab
+                                            searchQuery = ""
+                                            selectedTag = null
+                                        }
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 6.dp)
                             )
-                            else -> Unit
+                        }
+                    }
+                    // ── 搜索框 ──
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            label = "",
+                            modifier = Modifier.weight(1f),
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Search,
+                                    contentDescription = "搜索",
+                                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    modifier = Modifier.padding(start = 12.dp)
+                                )
+                            },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    Text(
+                                        "×",
+                                        fontSize = 16.sp,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        modifier = Modifier.padding(end = 12.dp).clickable { searchQuery = "" }
+                                    )
+                                }
+                            }
+                        )
+                    }
+                    // ── Runtime 过滤条:按条/按轮两种模式下都提供 tag 过滤 ──
+                    if (currentTab == LogTab.RUNTIME && tagCounts.isNotEmpty()) {
+                        val tags = tagCounts.keys.sorted()
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp)
+                                .padding(bottom = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            TagChip(
+                                label = "全部",
+                                count = entries.size,
+                                selected = selectedTag == null,
+                                onClick = { selectedTag = null }
+                            )
+                            for (tag in tags) {
+                                TagChip(
+                                    label = tag,
+                                    count = tagCounts[tag]!!,
+                                    selected = selectedTag == tag,
+                                    onClick = { selectedTag = if (selectedTag == tag) null else tag }
+                                )
+                            }
                         }
                     }
                 }
@@ -815,6 +909,7 @@ fun RunEntryCard(
 fun LogTopBar(
     title: String,
     statusBars: Boolean = true,
+    transparentBackground: Boolean = false,
     onBack: (() -> Unit)? = null,
     onImport: (() -> Unit)? = null,
     onExport: (() -> Unit)? = null,
@@ -826,7 +921,7 @@ fun LogTopBar(
     Column(
         Modifier
             .fillMaxWidth()
-            .background(MiuixTheme.colorScheme.surface)
+            .then(if (transparentBackground) Modifier else Modifier.background(MiuixTheme.colorScheme.surface))
             .then(if (statusBars) Modifier.statusBarsPadding() else Modifier)
     ) {
         Row(
