@@ -558,13 +558,13 @@ fun HomeTab(activity: MiuixMainActivity) {
                     text = "芝麻粒-F",
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
-                    color = MiuixTheme.colorScheme.onBackground
+                    color = statusText
                 )
                 Text(
                     text = if (activated) "已激活" else "已关闭",
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
-                    color = MiuixTheme.colorScheme.onBackground
+                    color = statusText
                 )
             }
             Spacer(Modifier.height(12.dp))
