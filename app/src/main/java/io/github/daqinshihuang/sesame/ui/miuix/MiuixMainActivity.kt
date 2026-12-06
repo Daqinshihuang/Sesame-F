@@ -469,20 +469,29 @@ fun MainScreen(activity: MiuixMainActivity) {
                         }
                     }
             ) {
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                        // 悬浮底栏时留出高度，最后一项不会被永久遮住；
-                        // 滚动过程中内容从底栏下方穿过，形成玻璃透视区
-                        .padding(bottom = (if (floatingNav) 88.dp else 12.dp) + navBarInset)
-                ) {
-                    when (selectedTab) {
-                        0 -> HomeTab(activity)
-                        1 -> LogsTab(activity)
-                        2 -> ConfigTab(activity)
-                        3 -> SettingsTab(activity)
+                if (selectedTab == 1) {
+                    // 日志 tab：直接全屏嵌入日志查看页（横向分类条 + 日志列表），
+                    // 自管理滚动，不套外层 verticalScroll；embedded 模式不再重复预留状态栏
+                    LogScreen(
+                        activity, LogType.RUNTIME, embedded = true,
+                        // 底部留出悬浮底栏高度，最后一行日志不被遮住；滚动时内容从底栏下方穿过
+                        bottomInset = (if (floatingNav) 88.dp else 12.dp) + navBarInset
+                    )
+                } else {
+                    Column(
+                        Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            // 悬浮底栏时留出高度，最后一项不会被永久遮住；
+                            // 滚动过程中内容从底栏下方穿过，形成玻璃透视区
+                            .padding(bottom = (if (floatingNav) 88.dp else 12.dp) + navBarInset)
+                    ) {
+                        when (selectedTab) {
+                            0 -> HomeTab(activity)
+                            2 -> ConfigTab(activity)
+                            3 -> SettingsTab(activity)
+                        }
                     }
                 }
             }
@@ -733,16 +742,8 @@ private fun StatisticsGrid(statistics: Statistics) {
 }
 
 @Composable
-fun LogsTab(activity: MiuixMainActivity) {
-    Text(
-        text = "日志",
-        fontSize = 32.sp,
-        fontWeight = FontWeight.Bold,
-        color = MiuixTheme.colorScheme.onBackground,
-        modifier = Modifier.padding(top = 8.dp, bottom = 12.dp)
-    )
-
-    SmallTitle(text = "分类记录")
+fun LogRecordSettings(activity: MiuixMainActivity) {
+    SmallTitle(text = "日志")
     CardColumn {
         var forest by remember { mutableStateOf(AppConfig.INSTANCE.enableForestLog ?: true) }
         LogSwitchRow("森林记录", forest, onClick = { openLog(activity, LogType.FOREST) }) {
@@ -776,11 +777,6 @@ fun LogsTab(activity: MiuixMainActivity) {
             activity.broadcastReloadConfig()
             if (!it) FileUtil.clearLog("other")
         }
-    }
-    Spacer(Modifier.height(16.dp))
-
-    SmallTitle(text = "系统记录")
-    CardColumn {
         var debug by remember { mutableStateOf(AppConfig.INSTANCE.enableDebugLog ?: false) }
         LogSwitchRow(
             "抓包记录", debug,
@@ -1140,7 +1136,7 @@ fun SettingsTab(activity: MiuixMainActivity) {
         modifier = Modifier.padding(top = 8.dp, bottom = 12.dp)
     )
 
-    SmallTitle(text = "功能设置")
+    SmallTitle(text = "功能")
     CardColumn {
         ArrowPreference(
             title = "好友统计",
@@ -1153,7 +1149,7 @@ fun SettingsTab(activity: MiuixMainActivity) {
     }
     Spacer(Modifier.height(16.dp))
 
-    SmallTitle(text = "系统设置")
+    SmallTitle(text = "系统")
     CardColumn {
         // 文件权限申请引导
         val hasFilePerm = activity.hasPermission
@@ -1234,6 +1230,9 @@ fun SettingsTab(activity: MiuixMainActivity) {
         }
     }
     Spacer(Modifier.height(16.dp))
+
+    // 日志记录开关（原「日志」tab 的分类开关，移到设置里；主界面日志 tab 直接看日志）
+    LogRecordSettings(activity)
 
     SmallTitle(text = "外观")
     LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }

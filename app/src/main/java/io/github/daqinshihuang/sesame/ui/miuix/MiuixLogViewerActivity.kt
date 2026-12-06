@@ -3,6 +3,7 @@ package io.github.daqinshihuang.sesame.ui.miuix
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import androidx.activity.ComponentActivity
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import java.io.RandomAccessFile
@@ -22,10 +23,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -55,6 +58,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.daqinshihuang.sesame.util.FileUtil
@@ -294,7 +298,7 @@ class MiuixLogViewerActivity : MiuixBaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setAppContent {
-            LogScreen(this, LogType.fromIntent(intent))
+            LogScreen(this, LogType.fromIntent(intent), onBack = { finish() })
         }
     }
 }
@@ -309,7 +313,7 @@ class MiuixLogViewerActivity : MiuixBaseActivity() {
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun LogScreen(activity: MiuixLogViewerActivity, initialLogType: LogType) {
+fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() -> Unit)? = null, embedded: Boolean = false, bottomInset: Dp = 0.dp) {
     val context = LocalContext.current
     // 页内分类标签（金豆日志并入庄园一起展示）
     var currentTab by remember { mutableStateOf(LogTab.fromLogType(initialLogType)) }
@@ -448,6 +452,7 @@ fun LogScreen(activity: MiuixLogViewerActivity, initialLogType: LogType) {
         topBar = {
             LogTopBar(
                 title = "日志",
+                statusBars = !embedded,
                 actions = {
                     // 按轮查看时提供一键收拢/展开:折叠后只剩各轮标题行,便于快速定位轮次
                     if (viewMode == LogViewMode.BY_RUN) {
@@ -462,7 +467,7 @@ fun LogScreen(activity: MiuixLogViewerActivity, initialLogType: LogType) {
                         )
                     }
                 },
-                onBack = { activity.finish() },
+                onBack = onBack,
                 onExport = {
                     val exported = currentTab.types.mapNotNull { FileUtil.exportFile(it.file) }
                     if (exported.isNotEmpty() && exported.size == currentTab.types.size) {
@@ -502,7 +507,9 @@ fun LogScreen(activity: MiuixLogViewerActivity, initialLogType: LogType) {
                 } else null
             )
         },
-        containerColor = MiuixTheme.colorScheme.surface
+        containerColor = MiuixTheme.colorScheme.surface,
+        // 嵌入主界面时外层已消耗状态栏/底部 inset，这里不再重复预留
+        contentWindowInsets = if (embedded) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             // ── 分类标签条:横向滚动,选中项胶囊高亮 ─────────────────────────
@@ -623,7 +630,7 @@ fun LogScreen(activity: MiuixLogViewerActivity, initialLogType: LogType) {
                     reverseLayout = true,
                     modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(vertical = 8.dp)
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp + bottomInset)
                 ) {
                     itemsIndexed(
                         displayList,
@@ -807,7 +814,8 @@ fun RunEntryCard(
 @Composable
 fun LogTopBar(
     title: String,
-    onBack: () -> Unit,
+    statusBars: Boolean = true,
+    onBack: (() -> Unit)? = null,
     onImport: (() -> Unit)? = null,
     onExport: (() -> Unit)? = null,
     onClear: (() -> Unit)? = null,
@@ -819,7 +827,7 @@ fun LogTopBar(
         Modifier
             .fillMaxWidth()
             .background(MiuixTheme.colorScheme.surface)
-            .statusBarsPadding()
+            .then(if (statusBars) Modifier.statusBarsPadding() else Modifier)
     ) {
         Row(
             modifier = Modifier
@@ -828,12 +836,17 @@ fun LogTopBar(
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "返回",
-                    tint = MiuixTheme.colorScheme.onBackground
-                )
+            if (onBack != null) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "返回",
+                        tint = MiuixTheme.colorScheme.onBackground
+                    )
+                }
+            } else {
+                // 嵌入主界面时无返回按钮，标题左对齐留出与有返回键时一致的边距
+                Spacer(Modifier.width(12.dp))
             }
             Text(
                 text = title,
