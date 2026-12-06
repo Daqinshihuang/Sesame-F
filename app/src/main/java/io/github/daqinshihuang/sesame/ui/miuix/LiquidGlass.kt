@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,6 +49,7 @@ import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -69,7 +71,6 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextFieldColors
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -312,11 +313,20 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
                 width = 1.dp,
                 brush = Brush.linearGradient(
                     if (glass) {
-                        listOf(
-                            Color.White.copy(alpha = spec.borderStrong),
-                            Color.White.copy(alpha = spec.borderWeak),
-                            scheme.primary.copy(alpha = 0.10f)
-                        )
+                        if (scheme.surface.luminance() < 0.35f) {
+                            listOf(
+                                Color.White.copy(alpha = spec.borderStrong),
+                                Color.White.copy(alpha = spec.borderWeak),
+                                scheme.primary.copy(alpha = 0.10f)
+                            )
+                        } else {
+                            // 浅色背景不能使用左侧纯白渐变，否则左边框融入背景，看起来像被裁掉。
+                            listOf(
+                                scheme.onSurface.copy(alpha = 0.14f),
+                                scheme.onSurface.copy(alpha = 0.09f),
+                                scheme.onSurface.copy(alpha = 0.12f)
+                            )
+                        }
                     } else {
                         listOf(
                             scheme.surfaceContainer.copy(alpha = 0.6f),
@@ -837,10 +847,8 @@ internal fun liquidTextFieldColors(): TextFieldColors {
 /**
  * 顶部搜索栏的液态玻璃外观。
  *
- * Miuix TextField 会用 squircle 自绘背景：若背景传透明色，部分机型会出现一块
- * 颜色不一的「内嵌色块」。因此这里把玻璃底色直接交给 TextField 自己填（与其
- * squircle 完全同形），外层 Box 只负责投影，高光与描边则以覆盖层画在输入框之上，
- * 既没有第二层色块，也不挡输入事件。
+ * 输入区使用 BasicTextField，玻璃底色、镜面高光与描边全部由同一个圆角容器绘制，
+ * 避免 Miuix TextField 自绘 squircle 与外层圆角叠加产生内嵌色块。
  */
 @Composable
 fun LiquidGlassSearchField(
@@ -857,7 +865,8 @@ fun LiquidGlassSearchField(
     // 沉浸式场景由外层 GlassSurface 提供真实背景采样，输入框只保留轻薄玻璃色罩。
     // 普通页面沿用接近不透明的底色，避免输入内容背后的文字干扰阅读。
     val fill = if (immersive) {
-        scheme.surface.copy(alpha = if (dark) 0.22f else 0.14f)
+        // 中性薄纱色：让外层 GlassSurface 的真实模糊背景透出来，不再铺一层白色块。
+        scheme.onSurface.copy(alpha = if (dark) 0.10f else 0.055f)
     } else {
         scheme.onSurface
             .copy(alpha = if (dark) 0.06f else 0.015f)
@@ -873,51 +882,57 @@ fun LiquidGlassSearchField(
                 spotColor = if (dark) Color(0x20000000) else Color(0x22000000)
             )
             .clip(shape)
-    ) {
-        TextField(
-            value = value,
-            onValueChange = onValueChange,
-            label = "",
-            modifier = Modifier.fillMaxWidth(),
-            colors = TextFieldDefaults.textFieldColors(
-                backgroundColor = fill,
-                labelColor = scheme.onSurfaceVariantSummary,
-                borderColor = scheme.primary
-            ),
-            leadingIcon = leadingIcon,
-            trailingIcon = trailingIcon
-        )
-        // 覆盖层：顶部镜面高光 + 玻璃描边（画在 TextField 之上，不参与点击）
-        Box(
-            Modifier
-                .matchParentSize()
-                .drawBehind {
-                    drawRect(
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.White.copy(alpha = if (dark) 0.10f else 0.34f),
-                                Color.Transparent
-                            ),
-                            startY = 0f,
-                            endY = size.height * 0.55f
-                        )
+            .background(fill, shape)
+            .drawBehind {
+                drawRect(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = if (dark) 0.10f else 0.24f),
+                            Color.Transparent
+                        ),
+                        startY = 0f,
+                        endY = size.height * 0.55f
                     )
-                }
-                .border(
-                    width = 1.dp,
-                    brush = Brush.verticalGradient(
-                        if (dark) {
-                            listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.16f))
-                        } else {
-                            // 亮色下白色描边不可见，用中性细线勾出玻璃轮廓
-                            listOf(
-                                scheme.onSurface.copy(alpha = 0.10f),
-                                scheme.onSurface.copy(alpha = 0.05f)
-                            )
-                        }
-                    ),
-                    shape = shape
                 )
-        )
+            }
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    if (dark) {
+                        listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.16f))
+                    } else {
+                        listOf(
+                            scheme.onSurface.copy(alpha = 0.12f),
+                            scheme.onSurface.copy(alpha = 0.06f)
+                        )
+                    }
+                ),
+                shape = shape
+            )
+    ) {
+        Row(
+            Modifier.fillMaxWidth().height(52.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            leadingIcon?.invoke()
+            // 不使用 Miuix TextField 的自绘 squircle 背景，彻底消除输入框内右侧/圆角色块。
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = if (leadingIcon != null) 8.dp else 16.dp),
+                textStyle = MiuixTheme.textStyles.body2.copy(
+                    fontSize = 16.sp,
+                    color = scheme.onSurface
+                ),
+                singleLine = true,
+                cursorBrush = SolidColor(scheme.primary),
+                decorationBox = { innerTextField ->
+                    Box(contentAlignment = Alignment.CenterStart) { innerTextField() }
+                }
+            )
+            trailingIcon?.invoke()
+        }
     }
 }

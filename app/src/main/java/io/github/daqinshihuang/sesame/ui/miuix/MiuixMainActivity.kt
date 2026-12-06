@@ -547,7 +547,7 @@ fun HomeTab(activity: MiuixMainActivity) {
     val statusText = if (darkCard) Color(0xFFA5D6A7) else Color(0xFF2E7D32)
     val statusIcon = if (darkCard) Color(0xFF81C784) else Color(0xFF2E7D32)
     val cardShape = RoundedCornerShape(16.dp)
-    val cardBorder = scheme.onSurface.copy(alpha = if (darkCard) 0.10f else 0.06f)
+    val cardBorder = scheme.onSurface.copy(alpha = if (darkCard) 0.16f else 0.12f)
 
     Box(
         Modifier
