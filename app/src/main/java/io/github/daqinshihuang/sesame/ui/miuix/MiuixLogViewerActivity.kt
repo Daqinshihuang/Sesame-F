@@ -53,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -344,7 +345,8 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
         val target = LogTab.fromLogType(initialLogType)
         if (target.enabled) target else LogTab.enabledEntries.firstOrNull() ?: LogTab.RUNTIME
     }
-    var currentTab by remember { mutableStateOf(initialTab) }
+    // 跨底部分页销毁/重建保留所选分类，避免返回日志页时悄悄跳回 RUNTIME。
+    var currentTab by rememberSaveable { mutableStateOf(initialTab) }
     // 轮询设置页开关：勾选变化触发重组，分类条随之增删；当前 tab 被取消勾选则切走
     var switchVersion by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
@@ -666,8 +668,16 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                     // ── 分类标签条:横向滚动,选中项胶囊高亮 ──
                     // 仅显示设置页勾选的分类；开关变化时 switchVersion 触发重算
                     val enabledTabs = remember(switchVersion) { LogTab.enabledEntries }
+                    val tabListState = rememberLazyListState()
+                    // “运行”位于分类条末端：进入页面或切换分类时主动滚动到选中项，
+                    // 避免有日志却因为选中标签在屏幕外而看不出当前分类。
+                    LaunchedEffect(currentTab, enabledTabs) {
+                        val index = enabledTabs.indexOf(currentTab)
+                        if (index >= 0) tabListState.animateScrollToItem(index)
+                    }
                     LazyRow(
                         Modifier.fillMaxWidth(),
+                        state = tabListState,
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -707,7 +717,6 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
                             modifier = Modifier.weight(1f),
-                            immersive = glassActive,
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Filled.Search,

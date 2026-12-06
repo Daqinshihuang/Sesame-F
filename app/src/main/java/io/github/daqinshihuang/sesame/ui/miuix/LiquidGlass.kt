@@ -855,23 +855,16 @@ fun LiquidGlassSearchField(
     value: String,
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
-    immersive: Boolean = false,
     leadingIcon: @Composable (() -> Unit)? = null,
     trailingIcon: @Composable (() -> Unit)? = null,
 ) {
     val scheme = MiuixTheme.colorScheme
     val dark = scheme.surface.luminance() < 0.35f
     val shape = remember { RoundedCornerShape(16.dp) }
-    // 沉浸式场景由外层 GlassSurface 提供真实背景采样，输入框只保留轻薄玻璃色罩。
-    // 普通页面沿用接近不透明的底色，避免输入内容背后的文字干扰阅读。
-    val fill = if (immersive) {
-        // 中性薄纱色：让外层 GlassSurface 的真实模糊背景透出来，不再铺一层白色块。
-        scheme.onSurface.copy(alpha = if (dark) 0.10f else 0.055f)
-    } else {
-        scheme.onSurface
-            .copy(alpha = if (dark) 0.06f else 0.015f)
-            .compositeOver(scheme.surface)
-    }
+    // 与配置页搜索框完全一致：使用不透明玻璃基底，避免叠在玻璃头上时透出内层色块。
+    val fill = scheme.onSurface
+        .copy(alpha = if (dark) 0.06f else 0.015f)
+        .compositeOver(scheme.surface)
     Box(
         modifier = modifier
             .shadow(
