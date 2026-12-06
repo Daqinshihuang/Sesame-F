@@ -1,6 +1,9 @@
 package io.github.daqinshihuang.sesame;
 
 import android.app.Application;
+import android.content.Context;
+
+import io.github.daqinshihuang.sesame.util.Log;
 
 import io.github.libxposed.service.XposedService;
 import io.github.libxposed.service.XposedServiceHelper;
@@ -15,6 +18,14 @@ import io.github.daqinshihuang.sesame.ui.HostBridge;
  * 首页激活状态仅接受支付宝宿主带回包令牌的状态响应。
  */
 public class SesameApplication extends Application implements XposedServiceHelper.OnServiceListener {
+
+    @Override
+    protected void attachBaseContext(Context base) {
+        // 必须在任何 AppConfig.load() 之前执行：独立 App 的配置读取不写运行任务日志。
+        // 支付宝宿主中的模块进程不会创建 SesameApplication，真实任务日志不受影响。
+        Log.disableRuntimeFileLogging();
+        super.attachBaseContext(base);
+    }
 
     @Override
     public void onCreate() {

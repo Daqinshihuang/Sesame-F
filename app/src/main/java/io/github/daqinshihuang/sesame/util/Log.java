@@ -114,9 +114,21 @@ public class Log {
         }
     }
 
-    /** 写运行日志：受「查看运行日志」开关控制，tag 取当前模块（无则 RUNTIME） */
+    /** 独立 App 进程关闭运行文件写入；支付宝宿主进程保持默认开启。 */
+    private static volatile boolean runtimeFileLoggingEnabled = true;
+
+    /**
+     * 禁止当前进程写运行日志。模块自身 App 在 attachBaseContext 最早阶段调用，
+     * 配置加载、状态探测等 UI 诊断不再伪装成模块运行记录；注入支付宝的进程不会调用。
+     */
+    public static void disableRuntimeFileLogging() {
+        runtimeFileLoggingEnabled = false;
+    }
+
+    /** 写运行日志：受当前进程类型和「查看运行日志」开关控制，tag 取当前模块（无则 RUNTIME） */
     private static void runtimeWrite(String s) {
-        if (!io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableViewRuntimeLog()) {
+        if (!runtimeFileLoggingEnabled
+                || !io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableViewRuntimeLog()) {
             return;
         }
         runtimeLoggerOf(MODULE_TAG.get()).i(withUser(s));
@@ -273,7 +285,8 @@ public class Log {
             return;
         }
         boolean toError = io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableViewErrorLog();
-        boolean toRuntime = io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableViewRuntimeLog();
+        boolean toRuntime = runtimeFileLoggingEnabled
+                && io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableViewRuntimeLog();
         if (!toError && !toRuntime) {
             return;
         }
@@ -542,6 +555,8 @@ public class Log {
 
     // ===== Sesame-F 融合补回（GR 能力，byff 未包含） =====
     public static void switchLog(String s) {
-        switchLogger.i(withUser(s));
+        if (runtimeFileLoggingEnabled) {
+            switchLogger.i(withUser(s));
+        }
     }
 }
