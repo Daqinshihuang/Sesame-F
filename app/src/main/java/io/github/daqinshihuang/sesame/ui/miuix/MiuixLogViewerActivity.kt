@@ -345,8 +345,15 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
         val target = LogTab.fromLogType(initialLogType)
         if (target.enabled) target else LogTab.enabledEntries.firstOrNull() ?: LogTab.RUNTIME
     }
-    // 跨底部分页销毁/重建保留所选分类，避免返回日志页时悄悄跳回 RUNTIME。
-    var currentTab by rememberSaveable { mutableStateOf(initialTab) }
+    // HorizontalPager 远处分页会完全销毁组合，rememberSaveable 不足以跨底部导航保留；
+    // 主 Activity 同步持有当前分类，独立二级日志页仍只使用本地状态。
+    val retainedTab = if (embedded) (activity as? MiuixMainActivity)?.selectedLogTab else null
+    var currentTab by rememberSaveable {
+        mutableStateOf(retainedTab?.takeIf { it.enabled } ?: initialTab)
+    }
+    LaunchedEffect(currentTab, embedded) {
+        if (embedded) (activity as? MiuixMainActivity)?.selectedLogTab = currentTab
+    }
     // 轮询设置页开关：勾选变化触发重组，分类条随之增删；当前 tab 被取消勾选则切走
     var switchVersion by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
@@ -669,11 +676,18 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                     // 仅显示设置页勾选的分类；开关变化时 switchVersion 触发重算
                     val enabledTabs = remember(switchVersion) { LogTab.enabledEntries }
                     val tabListState = rememberLazyListState()
-                    // “运行”位于分类条末端：进入页面或切换分类时主动滚动到选中项，
-                    // 避免有日志却因为选中标签在屏幕外而看不出当前分类。
+                    // 只有选中项不可见或边缘被裁切时才滚动；完整可见时保留用户当前浏览位置。
                     LaunchedEffect(currentTab, enabledTabs) {
                         val index = enabledTabs.indexOf(currentTab)
-                        if (index >= 0) tabListState.animateScrollToItem(index)
+                        if (index < 0) return@LaunchedEffect
+                        val layout = tabListState.layoutInfo
+                        val item = layout.visibleItemsInfo.firstOrNull { it.index == index }
+                        val clipped = item != null &&
+                            (item.offset < layout.viewportStartOffset ||
+                                item.offset + item.size > layout.viewportEndOffset)
+                        if (item == null || clipped) {
+                            tabListState.scrollToItem(index)
+                        }
                     }
                     LazyRow(
                         Modifier.fillMaxWidth(),

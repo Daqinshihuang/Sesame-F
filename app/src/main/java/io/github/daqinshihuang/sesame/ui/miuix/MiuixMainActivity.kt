@@ -127,6 +127,9 @@ class MiuixMainActivity : MiuixBaseActivity() {
     var uiRunType by mutableStateOf<RunType>(RunType.DISABLE)
     var hasPermission by mutableStateOf(false)
 
+    /** 日志分页离开组合后由 Activity 保留分类，返回时不重置到“运行”。 */
+    var selectedLogTab by mutableStateOf(LogTab.RUNTIME)
+
     /** 是否已同意条款：界面与 onResume 共用同一份状态，避免两处判断不一致 */
     private var agreed by mutableStateOf(Agreement.isAccepted())
 
@@ -531,17 +534,7 @@ fun HomeTab(activity: MiuixMainActivity) {
     val appTitle = ViewAppInfo.getAppTitle()
     val version = ViewAppInfo.getAppVersion()
 
-    Text(
-        text = "芝麻粒-F",
-        fontSize = 32.sp,
-        fontWeight = FontWeight.Bold,
-        color = MiuixTheme.colorScheme.onBackground,
-        modifier = Modifier.padding(top = 8.dp, bottom = 12.dp)
-    )
-    Spacer(Modifier.height(16.dp))
-
-    // 卡片底色与界面其他卡片保持一致（不再整块绿），只把状态文字/图标保留品牌绿，
-    // 这样明暗两种模式下都像普通玻璃卡片一样融入界面。
+    // 标题与加载状态合并成一张主页横幅；示意图只表达排版，正文仍按统一边线对齐。
     val scheme = MiuixTheme.colorScheme
     val darkCard = scheme.surface.luminance() < 0.35f
     val statusText = if (darkCard) Color(0xFFA5D6A7) else Color(0xFF2E7D32)
@@ -556,38 +549,53 @@ fun HomeTab(activity: MiuixMainActivity) {
             .border(1.dp, cardBorder, cardShape)
             .padding(16.dp)
     ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = appTitle,
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MiuixTheme.colorScheme.onBackground
+                )
                 Text(
                     text = if (activated) "已激活" else "已关闭",
-                    fontSize = 24.sp,
+                    fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                     color = statusText
                 )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "$version (${io.github.daqinshihuang.sesame.BuildConfig.VERSION_CODE})",
-                    style = MiuixTheme.textStyles.body2,
-                    color = statusText
-                )
-                Text(
-                    text = "API 102",
-                    style = MiuixTheme.textStyles.body2,
-                    color = statusText
-                )
             }
-            if (activated) {
-                Image(
-                    imageVector = Icons.Filled.CheckCircle,
-                    contentDescription = null,
-                    modifier = Modifier.size(48.dp),
-                    alignment = Alignment.Center,
-                    colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(statusIcon)
-                )
+            Spacer(Modifier.height(12.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // 版本和 API 共用同一左边线，不随右侧图标有无而偏移。
+                Column {
+                    Text(
+                        text = "$version (${io.github.daqinshihuang.sesame.BuildConfig.VERSION_CODE})",
+                        style = MiuixTheme.textStyles.body2,
+                        color = statusText
+                    )
+                    Text(
+                        text = "API 102",
+                        style = MiuixTheme.textStyles.body2,
+                        color = statusText
+                    )
+                }
+                if (activated) {
+                    Image(
+                        imageVector = Icons.Filled.CheckCircle,
+                        contentDescription = null,
+                        modifier = Modifier.size(48.dp),
+                        alignment = Alignment.Center,
+                        colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(statusIcon)
+                    )
+                }
             }
         }
     }
