@@ -77,7 +77,6 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
 
@@ -87,8 +86,8 @@ import java.io.File
  */
 enum class LogType(val displayName: String) {
     FOREST("森林记录"),
-    GOLDENBEANS("金豆记录"),
     FARM("庄园记录"),
+    GOLDENBEANS("金豆记录"),
     OTHER("其他记录"),
     DEBUG("抓包记录"),
     ERROR("查看异常日志"),
@@ -120,8 +119,8 @@ enum class LogType(val displayName: String) {
 /** 日志页顶部分类标签：每类一个文件，金豆独立展示；是否显示由设置页对应开关控制 */
 enum class LogTab(val label: String, val types: List<LogType>) {
     FOREST("森林", listOf(LogType.FOREST)),
-    GOLDENBEANS("金豆", listOf(LogType.GOLDENBEANS)),
     FARM("庄园", listOf(LogType.FARM)),
+    GOLDENBEANS("金豆", listOf(LogType.GOLDENBEANS)),
     OTHER("其他", listOf(LogType.OTHER)),
     DEBUG("抓包", listOf(LogType.DEBUG)),
     ERROR("异常", listOf(LogType.ERROR)),
@@ -704,11 +703,11 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TextField(
+                        LiquidGlassSearchField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
-                            label = "",
                             modifier = Modifier.weight(1f),
+                            immersive = glassActive,
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Filled.Search,

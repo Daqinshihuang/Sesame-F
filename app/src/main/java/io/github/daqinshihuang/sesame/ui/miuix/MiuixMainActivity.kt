@@ -262,11 +262,12 @@ class MiuixMainActivity : MiuixBaseActivity() {
         checkPermissionAndRefresh()
     }
 
-    /** 激活状态探测独立于存储权限：先清空旧回调，避免 titleRunner 重复累积 */
+    /** 回到前台即重新探测，不能沿用上次宿主在线时留下的 MODEL 状态。 */
     private fun probeRunType() {
-        if (RunType.DISABLE != ViewAppInfo.getRunType()) return
         handler.removeCallbacks(titleRunner)
         runTypeProbeTimes = 0
+        ViewAppInfo.setRunTypeByCode(RunType.DISABLE.getCode())
+        updateSubTitle(RunType.DISABLE)
         sendQueryBroadcast()
         handler.postDelayed(titleRunner, 3000)
     }
@@ -455,7 +456,10 @@ fun MainScreen(activity: MiuixMainActivity) {
                     // 折射时也会采到透明黑，整片玻璃因此发暗。
                     .background(MiuixTheme.colorScheme.surface)
                     .drawWithContent {
+                        // 可见内容直接绘制，避免部分机型把离屏快照作为前景时裁掉左侧文字/卡片边缘。
+                        drawContent()
                         if (useGlassBackdrop) {
+                            // 另录一份仅供底栏采样，不再把快照重新铺回前景。
                             backdropLayer.record(
                                 density = this@drawWithContent,
                                 layoutDirection = layoutDirection,
@@ -463,9 +467,6 @@ fun MainScreen(activity: MiuixMainActivity) {
                             ) {
                                 this@drawWithContent.drawContent()
                             }
-                            drawLayer(backdropLayer)
-                        } else {
-                            drawContent()
                         }
                     }
             ) {

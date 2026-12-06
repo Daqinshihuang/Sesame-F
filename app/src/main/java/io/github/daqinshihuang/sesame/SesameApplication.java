@@ -11,7 +11,8 @@ import io.github.daqinshihuang.sesame.ui.HostBridge;
 /**
  * 模块自身 App 进程的 Application。
  * <p>
- * 收到 onServiceBind 即代表本模块已被 LSPosed 启用，与支付宝是否运行无关。
+ * 服务绑定只表示框架服务可用，不代表模块已启用或已注入宿主。
+ * 首页激活状态仅接受支付宝宿主带回包令牌的状态响应。
  */
 public class SesameApplication extends Application implements XposedServiceHelper.OnServiceListener {
 
@@ -27,7 +28,7 @@ public class SesameApplication extends Application implements XposedServiceHelpe
     public void onServiceBind(XposedService service) {
         android.util.Log.i("SesameX", "onServiceBind framework=" + service.getFrameworkName()
                 + " scope=" + service.getScope());
-        ViewAppInfo.setRunTypeByCode(RunType.MODEL.getCode());
+        // 不在此设置 MODEL：绑定成功并不等于模块启用，等待宿主鉴权回包确认。
     }
 
     @Override
