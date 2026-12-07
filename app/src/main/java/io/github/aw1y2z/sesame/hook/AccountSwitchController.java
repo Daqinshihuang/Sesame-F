@@ -176,6 +176,16 @@ public final class AccountSwitchController {
      * 目标是常态保持账号、且本集合已覆盖所有可用账号时，这一轮才算走完。
      */
     private static final Set<String> roundVisited = new HashSet<>();
+
+    /**
+     * 清空本轮访问记录。
+     * <p>只清集合本身：轮次计时（roundFinishedAt）与落盘状态由各调用点按语义自行处理——
+     * 新一轮开始时两者都要清，而 restoreRoundState 加载进度时只清集合再回填，
+     * 不能连带清掉刚读进来的轮次进度。
+     */
+    private static void clearRoundVisited() {
+        roundVisited.clear();
+    }
     /**
      * 本轮所有账号都跑完的时刻：轮次间隔从这里起算。
      * <p>0 表示本轮还没走完。轮次间隔的语义是「所有账号轮完一圈后等多久」，
@@ -505,7 +515,7 @@ public final class AccountSwitchController {
                  * 恢复时同样要把轮次状态清掉，再重新走一次 20 秒窗口
                  * （宿主刚起来可能还没就绪，不能立即切）。
                  */
-                roundVisited.clear();
+                clearRoundVisited();
                 roundFinishedAt = 0L;
                 clearPersistedRoundState();
                 scheduledSwitchAt = now + SCHEDULE_SWITCH_DELAY_MILLIS;
@@ -540,7 +550,7 @@ public final class AccountSwitchController {
             return;
         }
         roundFinishedAt = persistedFinishedAt;
-        roundVisited.clear();
+        clearRoundVisited();
         if (persistedVisited != null) {
             for (String uid : persistedVisited) {
                 if (!StringUtil.isEmpty(uid)) {
@@ -564,7 +574,7 @@ public final class AccountSwitchController {
             // 等待期已经过去（支付宝关了很久才再打开）：不再等待，直接恢复正常轮转
             Log.record("自动切号🔄️ 轮次等待期已过，恢复执行");
             roundFinishedAt = 0L;
-            roundVisited.clear();
+            clearRoundVisited();
             clearPersistedRoundState();
             return;
         }
@@ -639,7 +649,73 @@ public final class AccountSwitchController {
     }
 
     /**
-     * 下一轮的起点账号：优先常态保持账号，没有可用登录记录时才退回列表里第一个可用账号。
+     * 本轮走完：进入轮次等待，间隔到了再开始下一轮。
+     * <p>严格按配置顺序轮转：下一轮从配置列表**第一个可用账号**开始，
+     * 依次走完所有账号，收尾时切回常态保持账号。
+     * 原先用「轮次收尾账号」（常态保持账号）作为下一轮起点，
+     * 常态账号排在列表中间时（[账号1, 账号3, 账号4]，常态是账号3），
+     * 下一轮从账号3开始，账号1 一轮会被执行两次、顺序也与配置不符。
+     *
+     * @param holdUsable           收尾账号是否为配置的常态保持账号（仅影响日志文案）
+     * @param roundIntervalMinutes 轮次间隔（分钟）
+     */
+    private static void enterRoundWait(boolean holdUsable, long roundIntervalMinutes) {
+        /*
+         * 解析配置列表第一个可用账号作为下一轮起点。
+         * 轮次结束时才调用（不在每秒的 tick 里调），反射读支付宝账号列表可以接受。
+         */
+        AccountSwitchConfig.Account startAccount = null;
+        try {
+            AccountSwitchConfig.Snapshot fresh = AccountSwitchConfig.readFresh();
+            LinkedHashMap<String, AlipayAccountSwitchBridge.HostAccount> hostMap =
+                    new LinkedHashMap<>();
+            for (AlipayAccountSwitchBridge.HostAccount account : AlipayAccountSwitchBridge.accounts()) {
+                if (account != null) {
+                    hostMap.put(account.uid, account);
+                }
+            }
+            for (AccountSwitchConfig.Account account : fresh.getAccountSwitchAccounts()) {
+                if (account != null && !StringUtil.isEmpty(account.getUid())
+                        && !StringUtil.isEmpty(resolveLoginId(account, hostMap))) {
+                    startAccount = account;
+                    break;
+                }
+            }
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + "#解析下一轮起点账号失败", t);
+        }
+        long waitRemainMillis = roundFinishedAt + roundIntervalMinutes * 60_000L
+                - System.currentTimeMillis();
+        if (waitRemainMillis <= 0 || startAccount == null) {
+            // 轮次间隔算下来已经用完（或没有可用账号）：不等待，直接进下一轮
+            persistRoundProgress();
+            return;
+        }
+        awaitingResume = true;
+        pendingSwitchUid = startAccount.getUid();
+        pendingSwitchResolved = true;
+        roundWaitLastLogAt = System.currentTimeMillis();
+        resumeAt = System.currentTimeMillis() + waitRemainMillis;
+        // 落盘「正在轮次等待」：进程重启后要把这个等待接回来。
+        // 不落盘的话，支付宝一重启等待就被作废，模块立刻再跑一轮任务，
+        // 轮次间隔一次都没生效过。
+        persistRoundWait(roundFinishedAt, resumeAt);
+        Log.record("自动切号🔄️ 本轮所有账号已执行完"
+                + (holdUsable ? "，已切回常态保持账号 " : "，已切回本轮收尾账号 ")
+                + label(host != null ? host.currentUid() : "")
+                + "，等待约 "
+                + ((waitRemainMillis + 59_999L) / 60_000L) + " 分钟后从 "
+                + label(startAccount.getUid()) + " 开始下一轮");
+        /*
+         * 轮次等待期间不跑任务 ⇒ 没人刷新通知正文，状态栏会停在「启动中」或
+         * 上一轮的「等待执行」。这里显式写「等待执行 + 下次执行」，
+         * 下次执行用轮次到期时刻（resumeAt），不是执行间隔排出来的时刻。
+         */
+        NotificationUtil.updateIdleText(resumeAt);
+    }
+
+    /**
+     * 下一轮的起点账号：配置列表里**第一个可用账号**（严格按配置顺序轮转）。
      * <p>轮次等待结束时才调用（不在每秒的 tick 里调）：反射读支付宝账号列表比较重。
      */
     private static String resolveNextRoundStartUid() {
@@ -652,15 +728,7 @@ public final class AccountSwitchController {
                     hostMap.put(account.uid, account);
                 }
             }
-            List<AccountSwitchConfig.Account> ordered = config.getAccountSwitchAccounts();
-            int holdIndex = indexOf(ordered, config.getAccountSwitchFinalAccountUid());
-            if (holdIndex >= 0) {
-                AccountSwitchConfig.Account hold = ordered.get(holdIndex);
-                if (hold != null && !StringUtil.isEmpty(resolveLoginId(hold, hostMap))) {
-                    return hold.getUid();
-                }
-            }
-            return firstAvailableUid(ordered, hostMap);
+            return firstAvailableUid(config.getAccountSwitchAccounts(), hostMap);
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#解析下一轮起点账号失败", t);
             return null;
@@ -791,7 +859,7 @@ public final class AccountSwitchController {
                     pendingSwitchResolved = true;
                     roundWaitLastLogAt = 0;
                     // 轮次状态一并复位：重新开启时从当前账号重新起算一轮
-                    roundVisited.clear();
+                    clearRoundVisited();
                     roundFinishedAt = 0L;
                     currentHost.resume();
                 }
@@ -890,8 +958,12 @@ public final class AccountSwitchController {
                      * 它是「本轮走完的时刻」，下一轮收尾时用它算轮次间隔。
                      * 不清的话下一轮会拿上一轮的时刻去算，等待时长被算短甚至算成负数，
                      * 表现为「轮次间隔从第二轮开始就不生效」。
+                     * 访问记录也要一并清掉：新一轮从当前账号直接开始时，
+                     * 带着上一轮的已访问集合会让 allVisited 一上来就是 true，
+                     * 本轮刚开头就被判成已走完，只剩当前账号执行、不再轮询其余账号。
                      */
                     roundFinishedAt = 0L;
+                    clearRoundVisited();
                     paused = false;
                     onRunResumed(currentHost.currentUid());
                     currentHost.resume();
@@ -1244,6 +1316,18 @@ public final class AccountSwitchController {
             if (!sameAccount) {
                 if (!AlipayAccountSwitchBridge.switchTo(target.getUid(), loginId)) {
                     logSwitchRejected();
+                    if (!roundEnd) {
+                        return;
+                    }
+                    /*
+                     * 轮次收尾账号切不过去（支付宝要求手动登录）：
+                     * 本轮照样收尾进等待，下一轮再试。
+                     * 不收尾的话 allVisited 一直为 true，下一次检查又卡在这同一次
+                     * 失败切换上，轮转永久中断。
+                     */
+                    roundFinishedAt = System.currentTimeMillis();
+                    clearRoundVisited();
+                    enterRoundWait(holdUsable, roundIntervalMinutes);
                     return;
                 }
                 if (!waitForAccount(target.getUid())) {
@@ -1277,51 +1361,25 @@ public final class AccountSwitchController {
                     + (roundEnd ? "（本轮所有账号已执行完）" : ""));
             if (roundEnd) {
                 // 本轮走完：清空访问记录，进入轮次等待，间隔到了再开始下一轮
-                roundVisited.clear();
-                long waitRemainMillis = roundFinishedAt + roundIntervalMinutes * 60_000L
-                        - System.currentTimeMillis();
-                if (waitRemainMillis > 0) {
-                    awaitingResume = true;
-                    /*
-                     * 下一轮从**轮次收尾账号**开始：一轮 = 收尾账号 → 其余账号 → 回到收尾账号收尾。
-                     * <p>原先用「列表里第一个可用账号」，常态账号排在列表中间时
-                     * （[账号1, 账号3, 账号4]，常态是账号3），
-                     * 下一轮从账号1开始，账号1 一轮会被执行两次。
-                     */
-                    pendingSwitchUid = roundEndAccount.getUid();
-                    pendingSwitchResolved = true;
-                    roundWaitLastLogAt = System.currentTimeMillis();
-                    resumeAt = System.currentTimeMillis() + waitRemainMillis;
-                    // 落盘「正在轮次等待」：进程重启后要把这个等待接回来。
-                    // 不落盘的话，支付宝一重启等待就被作废，模块立刻再跑一轮任务，
-                    // 轮次间隔一次都没生效过。
-                    persistRoundWait(roundFinishedAt, resumeAt);
-                    Log.record("自动切号🔄️ 本轮所有账号已执行完，已切回"
-                            + (holdUsable ? "常态保持账号 " : "本轮收尾账号 ")
-                            + label(target) + "，等待约 "
-                            + ((waitRemainMillis + 59_999L) / 60_000L) + " 分钟后开始下一轮");
-                    /*
-                     * 轮次等待期间不跑任务 ⇒ 没人刷新通知正文，状态栏会停在「启动中」或
-                     * 上一轮的「等待执行」。这里显式写「等待执行 + 下次执行」，
-                     * 下次执行用轮次到期时刻（resumeAt），不是执行间隔排出来的时刻。
-                     */
-                    NotificationUtil.updateIdleText(resumeAt);
-                } else {
-                    // 轮次间隔算下来已经用完：不等待，直接进下一轮
-                    persistRoundProgress();
-                }
+                clearRoundVisited();
+                enterRoundWait(holdUsable, roundIntervalMinutes);
             }
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#切换账号失败", t);
         } finally {
             if (manualPreempt) {
                 // 跨账号执行抢占：轮次作废，由跨账号执行结束后重新对齐
-                roundVisited.clear();
+                clearRoundVisited();
                 roundFinishedAt = 0L;
                 clearPersistedRoundState();
                 manualPreempt = false;
             }
-            if (!completed && stoppedTasks && host != null) {
+            /*
+             * awaitingResume=true 表示切号失败但已排好轮次等待（收尾账号切不过去、
+             * 本轮照样收尾的情况）：任务保持停止，等 tick 在 resumeAt 恢复，
+             * 这里不能恢复、也不能清等待标志，否则轮次等待立刻被作废。
+             */
+            if (!completed && stoppedTasks && host != null && !awaitingResume) {
                 if (scheduledSwitchAt > 0) {
                     // 定时切号已接管，保持任务停止，等定时流程处理
                     paused = true;
@@ -1408,7 +1466,7 @@ public final class AccountSwitchController {
             completed = currentHost.initialize(targetUid, true);
             if (completed) {
                 // 新一轮开始：清空访问记录
-                roundVisited.clear();
+                clearRoundVisited();
                 roundFinishedAt = 0L;
                 // 新一轮从零开始，落盘里的旧轮次状态一并清掉
                 clearPersistedRoundState();
@@ -1420,7 +1478,7 @@ public final class AccountSwitchController {
             Log.printStackTrace(TAG + "#轮次切号失败", t);
         } finally {
             if (manualPreempt) {
-                roundVisited.clear();
+                clearRoundVisited();
                 roundFinishedAt = 0L;
                 clearPersistedRoundState();
                 manualPreempt = false;
@@ -1446,6 +1504,13 @@ public final class AccountSwitchController {
                      * 这里从账号配置里还原目标 —— 它就是这一轮要切过去的账号。
                      */
                     long retryDelay = failedRetryMillis();
+                    /*
+                     * 清掉上一轮的访问记录：这一轮还没真正开始（切换失败在重试），
+                     * 带着旧集合会让重试成功后的新一轮一开头就 allVisited，
+                     * 只剩重试目标一个账号执行。清完与 persistRoundWait 落盘的
+                     * 空集合保持一致，进程重启后两边不会打架。
+                     */
+                    clearRoundVisited();
                     awaitingResume = true;
                     resumeAt = System.currentTimeMillis() + retryDelay;
                     roundWaitLastLogAt = System.currentTimeMillis();
@@ -1867,7 +1932,7 @@ public final class AccountSwitchController {
          * 轮次状态必须一起清掉，否则落盘里还留着被这一轮打断的访问进度，
          * 进程重启后会把它接回来，下一轮的收尾就会被误判。
          */
-        roundVisited.clear();
+        clearRoundVisited();
         roundFinishedAt = 0L;
         clearPersistedRoundState();
         if (currentHost != null) {
@@ -1953,17 +2018,19 @@ public final class AccountSwitchController {
                 }
             }
             List<AccountSwitchConfig.Account> ordered = config.getAccountSwitchAccounts();
+            /*
+             * 严格按配置顺序轮转：新一轮从配置列表**第一个可用账号**开始，
+             * 依次走完所有账号，收尾时再切回常态保持账号。
+             * 原先优先切到常态保持账号再从它出发走，常态账号排在列表中间时
+             * （[账号1, 账号3, 账号4]，常态是账号3），一轮就从账号3开始，
+             * 与配置顺序不符。
+             */
             AccountSwitchConfig.Account target = null;
-            int holdIndex = indexOf(ordered, config.getAccountSwitchFinalAccountUid());
-            if (holdIndex >= 0
-                    && !StringUtil.isEmpty(resolveLoginId(ordered.get(holdIndex), hostMap))) {
-                target = ordered.get(holdIndex);
-            } else {
-                for (AccountSwitchConfig.Account account : ordered) {
-                    if (!StringUtil.isEmpty(resolveLoginId(account, hostMap))) {
-                        target = account;
-                        break;
-                    }
+            for (AccountSwitchConfig.Account account : ordered) {
+                if (account != null && !StringUtil.isEmpty(account.getUid())
+                        && !StringUtil.isEmpty(resolveLoginId(account, hostMap))) {
+                    target = account;
+                    break;
                 }
             }
             if (target == null) {
@@ -1999,11 +2066,11 @@ public final class AccountSwitchController {
             }
             paused = false;
             /*
-             * 清空本轮访问记录：定时切号后这一轮会从常态保持账号出发，
-             * 依次走完其余账号再绕回来 —— 一轮里所有账号都执行到，
-             * 而不是只跑常态保持账号一个就结束。
+             * 清空本轮访问记录：定时切号后这一轮从配置列表第一个账号出发，
+             * 依次走完所有账号，收尾时切回常态保持账号 —— 一轮里所有账号都执行到，
+             * 而不是只跑第一个账号一个就结束。
              */
-            roundVisited.clear();
+            clearRoundVisited();
             roundFinishedAt = 0L;
             onAccountSwitched(targetUid);
             completed = currentHost.initialize(targetUid, true);
@@ -2023,7 +2090,7 @@ public final class AccountSwitchController {
             }
         } finally {
             if (manualPreempt) {
-                roundVisited.clear();
+                clearRoundVisited();
                 roundFinishedAt = 0L;
                 clearPersistedRoundState();
                 manualPreempt = false;
@@ -2155,29 +2222,6 @@ public final class AccountSwitchController {
         return null;
     }
 
-    /**
-     * 下一轮的起点账号：给定下标之后的第一个可用账号（循环查找）。
-     * <p>用于「常态保持账号收尾后，紧接着切到下一个账号继续这一轮」。
-     */
-    private static String resolveNextRoundUid(List<AccountSwitchConfig.Account> effective,
-                                              int fromIndex,
-                                              Map<String, AlipayAccountSwitchBridge.HostAccount> hostMap,
-                                              String currentUid) {
-        if (effective == null || effective.isEmpty()) {
-            return currentUid;
-        }
-        for (int step = 1; step <= effective.size(); step++) {
-            int index = (fromIndex + step) % effective.size();
-            AccountSwitchConfig.Account candidate = effective.get(index);
-            if (candidate == null || StringUtil.isEmpty(candidate.getUid())) {
-                continue;
-            }
-            if (!StringUtil.isEmpty(resolveLoginId(candidate, hostMap))) {
-                return candidate.getUid();
-            }
-        }
-        return currentUid;
-    }
 
     /** 切号被拒时的日志：1014 说明目标账号凭证失效，需要用户手动登录一次 */
     private static void logSwitchRejected() {
