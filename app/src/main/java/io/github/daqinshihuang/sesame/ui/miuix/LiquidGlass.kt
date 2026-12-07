@@ -238,7 +238,7 @@ object LiquidGlass {
      * 底栏因有不透明模糊底垫底，从未出现 banding）。浅色取比 glassSurface 更亮的冷白，避免发灰。
      */
     internal fun glassFill(dark: Boolean): Color =
-        if (dark) Color(0xFF202126) else Color(0xFFF3F6FA)
+        if (dark) Color(0xFF202126) else Color(0xFFF7FAFD)
 
     /** 卡片参数：标准/增强只差模糊，描边保持一致。
      *  surfaceTop/surfaceBottom 故意取相等 → 列表行用的 liquidGlassCardBrush 为纯色，
@@ -246,8 +246,8 @@ object LiquidGlass {
      *  （GlassCardColumn 卡片本身也只用纯色透底填充 + 亮边描边 + 投影，不叠加内部渐变。） */
     internal fun cardSpec(level: GlassLevel): GlassSpec = when (level) {
         GlassLevel.OFF -> GlassSpec(0.96f, 0.96f, 0f, 0f, 0f, null)
-        GlassLevel.STANDARD -> GlassSpec(0.34f, 0.34f, 0.90f, 0.38f, 0.28f, null)
-        GlassLevel.ENHANCED -> GlassSpec(0.36f, 0.36f, 0.92f, 0.40f, 0.30f, 30f)
+        GlassLevel.STANDARD -> GlassSpec(0.34f, 0.34f, 0.98f, 0.50f, 0.32f, null)
+        GlassLevel.ENHANCED -> GlassSpec(0.36f, 0.36f, 1.00f, 0.55f, 0.34f, 30f)
     }
 
     /**
@@ -332,11 +332,11 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
                             )
                         } else {
                             // 浅色背景用亮玻璃 rim：对角渐变（左上最亮→右下渐柔），
-                            // 勾勒玻璃边缘且不融入白底，比深灰描边清亮。
+                            // 勾勒玻璃边缘且不融入白底，比深灰描边清亮。提亮右下冷边，整圈更发光。
                             listOf(
                                 Color.White.copy(alpha = spec.borderStrong),
-                                Color.White.copy(alpha = spec.borderStrong * 0.55f),
-                                Color(0xFFBFC6D2).copy(alpha = spec.borderWeak)
+                                Color.White.copy(alpha = spec.borderStrong * 0.65f),
+                                Color(0xFFCFD6E2).copy(alpha = spec.borderWeak)
                             )
                         }
                     } else {
@@ -494,8 +494,8 @@ fun FloatingGlassNavBar(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        glassBase.copy(alpha = if (glass) 0.20f else 0.96f),
-                        glassBase.copy(alpha = if (glass) 0.12f else 0.96f)
+                        if (glass) Color.White.copy(alpha = 0.24f) else glassBase.copy(alpha = 0.96f),
+                        if (glass) glassBase.copy(alpha = 0.14f) else glassBase.copy(alpha = 0.96f)
                     )
                 )
             )
@@ -526,8 +526,8 @@ fun FloatingGlassNavBar(
                         drawRect(
                             Brush.verticalGradient(
                                 listOf(
-                                    if (darkGlass) Color.White.copy(alpha = 0.16f) else glassBase.copy(alpha = 0.16f),
-                                    if (darkGlass) Color.White.copy(alpha = 0.06f) else glassBase.copy(alpha = 0.10f)
+                                    if (darkGlass) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.22f),
+                                    if (darkGlass) Color.White.copy(alpha = 0.06f) else glassBase.copy(alpha = 0.15f)
                                 )
                             )
                         )
@@ -541,7 +541,7 @@ fun FloatingGlassNavBar(
                         drawRect(
                             Brush.verticalGradient(
                                 listOf(
-                                    Color.White.copy(alpha = if (darkGlass) 0.22f else 0.50f),
+                                    Color.White.copy(alpha = if (darkGlass) 0.22f else 0.72f),
                                     Color.Transparent
                                 ),
                                 startY = 0f,
@@ -847,9 +847,9 @@ private fun DropletOverlay(
                     drawRect(
                         Brush.verticalGradient(
                             listOf(
-                                Color.White.copy(alpha = (if (darkGlass) 0.42f else 0.96f) * capsuleAlpha * highlightFactor),
-                                accent.copy(alpha = 0.10f * capsuleAlpha),
-                                Color.White.copy(alpha = (if (darkGlass) 0.22f else 0.80f) * capsuleAlpha * highlightFactor)
+                                Color.White.copy(alpha = (if (darkGlass) 0.42f else 1.00f) * capsuleAlpha * highlightFactor),
+                                accent.copy(alpha = 0.06f * capsuleAlpha),
+                                Color.White.copy(alpha = (if (darkGlass) 0.22f else 0.90f) * capsuleAlpha * highlightFactor)
                             )
                         )
                     )
@@ -873,7 +873,7 @@ private fun DropletOverlay(
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             listOf(
-                                Color.White.copy(alpha = (0.96f + 0.04f * p) * capsuleAlpha * borderFactor),
+                                Color.White.copy(alpha = 1.0f * capsuleAlpha * borderFactor),
                                 Color.White.copy(alpha = (0.12f + 0.12f * p) * capsuleAlpha * borderFactor)
                             )
                         ),
