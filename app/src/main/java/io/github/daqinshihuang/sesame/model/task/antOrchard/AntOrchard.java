@@ -314,6 +314,7 @@ public class AntOrchard extends ModelTask {
                         // 一个判成功、另一个又打一行错误日志
                         if (isSupportAgriSuccess(claimJo)) {
                             Log.farm("助农奖🏅领取[" + medalName + "]#" + rewardAmount + "肥");
+                            FarmFertilizerStats.add(rewardAmount);
                         } else {
                             Log.i(TAG, "助农奖🏅领取[" + medalName + "]失败:" + claimJo);
                         }

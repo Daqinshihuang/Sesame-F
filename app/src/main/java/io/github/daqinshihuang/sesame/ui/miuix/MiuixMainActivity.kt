@@ -75,6 +75,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -97,6 +99,7 @@ import io.github.daqinshihuang.sesame.data.ConfigV2
 import io.github.daqinshihuang.sesame.data.RunType
 import io.github.daqinshihuang.sesame.data.ViewAppInfo
 import io.github.daqinshihuang.sesame.util.FileUtil
+import io.github.daqinshihuang.sesame.util.GitHubUpdateChecker
 import io.github.daqinshihuang.sesame.util.LanguageUtil
 import io.github.daqinshihuang.sesame.util.Log
 import io.github.daqinshihuang.sesame.util.PermissionUtil
@@ -122,7 +125,11 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
 import kotlin.math.roundToInt
 
+/** GitHub 检测到新版更新：首页 banner 版本号后显示「有新版」；检测回调置位触发重组 */
+private val hasUpdateState = mutableStateOf(false)
+
 class MiuixMainActivity : MiuixBaseActivity() {
+
 
     var runTypeText by mutableStateOf("")
 
@@ -188,6 +195,25 @@ class MiuixMainActivity : MiuixBaseActivity() {
         /** 最多探测次数:每次间隔 3 秒,共约 15 秒,覆盖 XposedService 冷启动绑定晚于 Activity 的情况 */
         private const val MAX_RUN_TYPE_PROBE_TIMES = 5
 
+
+        /**
+         * 新版下载：打开最新 Release 里通用版 APK 的下载地址（交给系统浏览器，
+         * WebView 无法下载文件）；检测还没跑完或没拿到地址时退回打开 Release 页面。
+         */
+        fun openLatestApk(context: Context) {
+            val apk = GitHubUpdateChecker.getLatestApkUrl()
+            val release = GitHubUpdateChecker.getLatestReleaseUrl()
+            openUrl(context, apk ?: release ?: "https://github.com/Daqinshihuang/Sesame-F/releases/latest")
+        }
+
+        private fun openUrl(context: Context, url: String) {
+            try {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            } catch (e: Exception) {
+                ToastUtil.show(context, "打开失败: $url")
+            }
+        }
+
         /**
          * 设备显示名:优先读 ro.product.marketname。
          * 小米/红米及多数模拟器的 ro.product.model 只是内部型号,多设备会重复。
@@ -247,6 +273,10 @@ class MiuixMainActivity : MiuixBaseActivity() {
         }
         ViewAppInfo.checkRunType()
         updateSubTitle(ViewAppInfo.getRunType())
+        // GitHub 更新检测：发现新版时置位 hasUpdate，首页版本号后提示「有新版」
+        GitHubUpdateChecker.checkUpdate {
+            runOnUiThread { hasUpdateState.value = true }
+        }
         val intentFilter = IntentFilter()
         intentFilter.addAction("io.github.daqinshihuang.sesame.status")
         // 状态广播来自注入宿主的模块进程 ⇒ EXPORTED；低版本由兼容层忽略该参数
@@ -589,7 +619,8 @@ fun HomeTab(activity: MiuixMainActivity) {
                 // 版本和 API 共用同一左边线，不随右侧图标有无而偏移。
                 Column {
                     Text(
-                        text = "$version (${io.github.daqinshihuang.sesame.BuildConfig.VERSION_CODE})",
+                        text = "$version (${io.github.daqinshihuang.sesame.BuildConfig.VERSION_CODE})"
+                            + (if (hasUpdateState.value) ViewAppInfo.UPDATE_SUFFIX else ""),
                         style = MiuixTheme.textStyles.body2,
                         color = statusText
                     )
@@ -835,6 +866,76 @@ fun LogRecordSettings(activity: MiuixMainActivity) {
             AppConfig.save()
             activity.broadcastReloadConfig()
             if (!it) FileUtil.clearLog("runtime")
+        }
+    }
+    Spacer(Modifier.height(16.dp))
+
+    SmallTitle(text = "日志设置")
+    CardColumn {
+        // 保留天数：一级界面没有整数控件，用 ArrowPreference 展开输入框，输入即保存
+        var keepDays by remember { mutableStateOf((AppConfig.INSTANCE.logKeepDays ?: 3).toString()) }
+        var keepDaysExpanded by remember { mutableStateOf(false) }
+        val keepDaysFocus = remember { FocusRequester() }
+        LaunchedEffect(keepDaysExpanded) {
+            // 展开即聚焦并弹输入法，省去再点一次输入框
+            if (keepDaysExpanded) keepDaysFocus.requestFocus()
+        }
+        ArrowPreference(
+            title = "日志保留天数",
+            summary = "超过 ${AppConfig.INSTANCE.logKeepDays ?: 3} 天的日志自动清理",
+            onClick = { keepDaysExpanded = !keepDaysExpanded }
+        )
+        if (keepDaysExpanded) {
+            top.yukonga.miuix.kmp.basic.TextField(
+                value = keepDays,
+                onValueChange = { text ->
+                    val filtered = text.filter { it.isDigit() }
+                    keepDays = filtered
+                    filtered.toIntOrNull()?.let { value ->
+                        val clamped = value.coerceIn(1, 30)
+                        AppConfig.INSTANCE.logKeepDays = clamped
+                        AppConfig.save()
+                        activity.broadcastReloadConfig()
+                    }
+                },
+                label = "",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(keepDaysFocus)
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+        }
+        // 日志窗口显示条数：同样的展开输入模式
+        var maxEntries by remember { mutableStateOf((AppConfig.INSTANCE.logMaxEntries ?: 500).toString()) }
+        var maxEntriesExpanded by remember { mutableStateOf(false) }
+        val maxEntriesFocus = remember { FocusRequester() }
+        LaunchedEffect(maxEntriesExpanded) {
+            if (maxEntriesExpanded) maxEntriesFocus.requestFocus()
+        }
+        ArrowPreference(
+            title = "日志窗口显示条数",
+            summary = "当前 ${AppConfig.INSTANCE.logMaxEntries ?: 500} 条（改后重新打开日志生效）",
+            onClick = { maxEntriesExpanded = !maxEntriesExpanded }
+        )
+        if (maxEntriesExpanded) {
+            top.yukonga.miuix.kmp.basic.TextField(
+                value = maxEntries,
+                onValueChange = { text ->
+                    val filtered = text.filter { it.isDigit() }
+                    maxEntries = filtered
+                    filtered.toIntOrNull()?.let { value ->
+                        val clamped = value.coerceIn(50, 10000)
+                        AppConfig.INSTANCE.logMaxEntries = clamped
+                        AppConfig.save()
+                        activity.broadcastReloadConfig()
+                    }
+                },
+                label = "",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(maxEntriesFocus)
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            )
         }
     }
     Spacer(Modifier.height(16.dp))
@@ -1354,6 +1455,11 @@ fun SettingsTab(activity: MiuixMainActivity) {
 
     SmallTitle(text = "关于")
     CardColumn {
+        ArrowPreference(
+            title = "新版下载",
+            summary = "打开最新通用版 APK 的下载地址",
+            onClick = { MiuixMainActivity.openLatestApk(context) }
+        )
         ArrowPreference(
             title = "关于应用",
             onClick = { context.startActivity(Intent(context, MiuixAboutActivity::class.java)) }
