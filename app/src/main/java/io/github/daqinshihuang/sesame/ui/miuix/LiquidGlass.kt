@@ -227,6 +227,19 @@ object LiquidGlass {
     internal fun glassSurface(dark: Boolean): Color =
         if (dark) Color(0xFF1C1D21) else Color(0xFFEFF2F6)
 
+    /**
+     * 不透明磨砂玻璃底色（专用于卡片填充）。
+     *
+     * 为什么必须不透明：卡片用 `.shadow(clip=false)` 把投影画在卡片**背后**，若卡片填充是
+     * 半透明的，投影的暗部就会透过填充渗进卡片中心，形成暗块、并在边缘晕成水平色带——
+     * 这正是前几版挥之不去的「中间色块/条纹」的真凶（alpha 越低越明显，v1.5.8 最重）。
+     * 卡片背后是纯白页面、没有任何内容需要透出，所以不透明不损失视觉效果；
+     * 玻璃感完全交给：不透明磨砂底 + 顶部柔光 + 亮边 rim + 柔和投影（与底栏同思路，
+     * 底栏因有不透明模糊底垫底，从未出现 banding）。浅色取比 glassSurface 更亮的冷白，避免发灰。
+     */
+    internal fun glassFill(dark: Boolean): Color =
+        if (dark) Color(0xFF202126) else Color(0xFFF3F6FA)
+
     /** 卡片参数：标准/增强只差模糊，描边保持一致。
      *  surfaceTop/surfaceBottom 故意取相等 → 列表行用的 liquidGlassCardBrush 为纯色，
      *  不走任何渐变，避免设备 GPU 上的渐变条带(banding)；描边参数(border*)与 GlassCardColumn 共用。
@@ -297,15 +310,14 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
             .clip(shape)
             .background(
                 if (glass) {
-                    // 纯色均匀填充：不走任何渐变。
-                    // 关键决策：卡片内部不再叠加任何顶部高光/底部内阴影渐变——
-                    // 低对比 alpha 渐变在此设备 GPU 上会被压成可见的水平色带（banding），
-                    // 这正是前几版「中间亮块/条纹」的真凶，且越调越明显。
-                    // 玻璃的「清澈透亮 + 饱满立体感」完全交给：近白透底填充 + 亮边描边 + 投影，
-                    // 与目标效果图的材质语言一致。
-                    SolidColor(glassBase.copy(alpha = 0.16f))
+                    // 不透明磨砂底 + 极淡顶部受光（全部不透明色，无 alpha 合成）。
+                    // 不透明是关键：彻底遮住背后 .shadow() 画的投影，杜绝投影透过半透明填充
+                    // 渗进卡片中心形成暗块、边缘晕成色带（前几版「中间色块」的真凶）。
+                    Brush.verticalGradient(
+                        listOf(Color.White, LiquidGlass.glassFill(dark))
+                    )
                 } else {
-                    SolidColor(scheme.surface.copy(alpha = 0.94f))
+                    SolidColor(scheme.surface)
                 }
             )
             .border(
