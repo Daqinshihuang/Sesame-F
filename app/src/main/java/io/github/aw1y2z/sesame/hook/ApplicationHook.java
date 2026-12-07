@@ -730,6 +730,8 @@ public class ApplicationHook extends XposedModule {
                                             return;
                                         }
                                         reLoginCount.set(0);
+                                        // 网络恢复过来了：网络类重试计数清零，下次再断网从头计
+                                        networkUnavailableRetryCount = 0;
                                         // 探活重试时可能申请过 WiFi 锁：任务起跑后延时释放，覆盖整轮执行窗口
                                         releaseWifiLockLater(WAKEUP_WIFI_LOCK_HOLD_MS);
                                     } catch (InterruptedException | ExecutionException e) {
@@ -1415,6 +1417,9 @@ public class ApplicationHook extends XposedModule {
      * 拉登录页会触发用户的「连接失败，请确认网络设置」弹窗，且登录页 onResume
      * 会重新起跑 → 探活再失败 → 再次拉登录页，形成死循环。
      * <p>WiFi 锁只在这段等待窗口内持有，等完即放，避免 WiFi 长期进不了省电模式。
+     * <p><b>短间隔重试</b>：网络恢复可能就在几分钟之后，若按完整检查间隔排下一跳，
+     * 半夜这一轮就白丢了（日志里出现过 05:57 失败、下一轮 07:18 才来）。
+     * 故前 {@link #NETWORK_UNAVAILABLE_MAX_RETRY} 次用 3 分钟重试，用完上限再退回常规间隔。
      */
     private static void handleNetworkUnavailable() {
         try {
@@ -1422,9 +1427,18 @@ public class ApplicationHook extends XposedModule {
             // 等网络就绪（最长 30 秒）；等不到也照常排下一跳，不因没网就断链
             awaitNetworkBeforeExec(WAKEUP_NETWORK_WAIT_MS);
             releaseWifiLockLater(WAKEUP_WIFI_LOCK_HOLD_MS);
-            // 排下一跳：网络恢复后重新探活。
-            // 用检查超时的兜底间隔，不立刻重试，避免网络长时间不通时疯狂空转
-            execDelayedHandler(Math.max(BaseModel.getCheckInterval().getValue(), FALLBACK_INTERVAL));
+            NetworkUtil.releaseWakeRequest();
+            if (networkUnavailableRetryCount < NETWORK_UNAVAILABLE_MAX_RETRY) {
+                networkUnavailableRetryCount++;
+                Log.record("网络不可用#" + (NETWORK_UNAVAILABLE_RETRY_MILLIS / 60_000L) + " 分钟后重试（第 "
+                        + networkUnavailableRetryCount + " 次）");
+                execDelayedHandler(NETWORK_UNAVAILABLE_RETRY_MILLIS);
+            } else {
+                // 重试次数用尽：网络可能长时间不通，退回常规间隔，避免空转耗电
+                Log.record("网络不可用重试已达上限#退回常规检查间隔");
+                networkUnavailableRetryCount = 0;
+                execDelayedHandler(Math.max(BaseModel.getCheckInterval().getValue(), FALLBACK_INTERVAL));
+            }
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);
         }
@@ -1478,12 +1492,22 @@ public class ApplicationHook extends XposedModule {
         // 超时（null）与 NEEDS_LOGIN 都排除不了「只是网络暂时不通」，先确认网络再定性
         Log.record("首次探活未通过#" + (result == null ? "超时" : result) + "，先确认网络再重试");
         acquireWifiLock();
-        if (!awaitNetworkBeforeExec(WAKEUP_NETWORK_WAIT_MS)) {
-            Log.record("探活失败且网络未就绪#不重登，等网络恢复后重试");
-            return AntMemberRpcCall.CheckResult.NETWORK_UNAVAILABLE;
+        boolean networkReady = awaitNetworkBeforeExec(WAKEUP_NETWORK_WAIT_MS);
+        /*
+         * 判「网络未就绪」不能直接放弃：锁屏深睡时 getActiveNetwork() 会被系统摘掉，
+         * 判据说没网但进程实际能发包（出现过判未就绪却拿到完整网关响应的情况）。
+         * 故这里一律再探一次，让真实链路说话；探不通才按网络不可用处理。
+         */
+        if (!networkReady) {
+            Log.record("网络判未就绪#仍再探一次（锁屏下判据可能失真）");
         }
         AntMemberRpcCall.CheckResult retry = runCheckOnce(System.currentTimeMillis());
         if (retry == null) {
+            if (!networkReady) {
+                // 等不到网络、探活也拿不到响应：按网络不通处理，不动登录态
+                Log.record("探活失败且网络未就绪#不重登，等网络恢复后重试");
+                return AntMemberRpcCall.CheckResult.NETWORK_UNAVAILABLE;
+            }
             // 网络已确认可用仍拿不到响应：按登录态失效处理，交给 reLogin 兜底
             Log.record("网络已就绪但探活仍超时#按登录态失效处理");
             return AntMemberRpcCall.CheckResult.NEEDS_LOGIN;
@@ -1505,6 +1529,12 @@ public class ApplicationHook extends XposedModule {
         try {
             if (NetworkUtil.isNetworkReady()) {
                 return true;
+            }
+            // 判未就绪时先把无线电叫起来：夜间深睡 WiFi/移动数据都被省电策略关掉，
+            // 干等 30 秒等不回来，必须主动让系统去建立连接
+            NetworkUtil.wakeNetwork();
+            if (NetworkUtil.isDeviceIdle()) {
+                Log.record("设备处于深度休眠(Doze)#系统会暂停应用网络访问，请把支付宝加入电池优化白名单");
             }
             long start = System.currentTimeMillis();
             Log.record("等待网络就绪#深睡后 WiFi 可能仍在重连");
@@ -1572,6 +1602,15 @@ public class ApplicationHook extends XposedModule {
 
     /** 起跳失败或取不到间隔时的兜底排期间隔（下限 1 分钟，避免自旋） */
     private static final long FALLBACK_INTERVAL = 60_000;
+
+    /** 探活判网络不可用后的重试间隔：3 分钟（网络恢复通常就在几分钟内） */
+    private static final long NETWORK_UNAVAILABLE_RETRY_MILLIS = 3 * 60_000L;
+
+    /** 探活判网络不可用后的最大连续重试次数；用尽后退回常规检查间隔，避免整夜空转 */
+    private static final int NETWORK_UNAVAILABLE_MAX_RETRY = 5;
+
+    /** 探活判网络不可用的连续重试计数；探活成功后清零 */
+    private static volatile int networkUnavailableRetryCount = 0;
 
     /**
      * 深睡唤醒后等待网络就绪的最长时间（毫秒）。
@@ -2294,8 +2333,8 @@ public class ApplicationHook extends XposedModule {
                         Log.record("定时唤醒校验失败，已忽略");
                         return;
                     }
-                    // 深睡唤醒：WiFi 射频可能还在休眠，先把 WiFi 拉住并等网络就绪再跑任务，
-                    // 否则请求打在 WiFi 重连的空档上，宿主会弹「连接失败，请确认网络设置」
+                    // 深睡唤醒：WiFi/移动数据无线电可能还在省电，先主动叫起来并等网络就绪再跑任务，
+                    // 否则请求打在链路空档上，宿主会弹「连接失败，请确认网络设置」
                     new Thread(() -> {
                         try {
                             acquireWifiLock();
@@ -2304,6 +2343,7 @@ public class ApplicationHook extends XposedModule {
                             // executeGroup 是异步起线程的，这里不能立刻放锁：
                             // 任务还在跑就放掉等于白申请。改为延时释放，覆盖整轮执行窗口。
                             releaseWifiLockLater(WAKEUP_WIFI_LOCK_HOLD_MS);
+                            NetworkUtil.releaseWakeRequest();
                         } catch (Throwable th) {
                             Log.printStackTrace(TAG, th);
                         }
