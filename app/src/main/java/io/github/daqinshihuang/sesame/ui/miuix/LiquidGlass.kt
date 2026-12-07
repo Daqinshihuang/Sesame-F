@@ -309,43 +309,70 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
             .clip(shape)
             .background(
                 if (glass) {
-                    // 不透明磨砂底：单条多段垂直渐变，一次性给出「顶部凸面受光 → 中部透亮 → 底部微厚」
-                    // 的立体玻璃感。全程不透明色 → 遮住背后投影，无 banding（v1.5.11 已验证不透明渐变安全）。
+                    // 不透明磨砂底：上下对称的凸透渐变——中心最白最透、上下同色微收，
+                    // 消除 v1.5.13「顶亮底暗」的上下不对称，同时用中心微凸给出玻璃立体感。
+                    // 全程不透明 → 遮住背后投影，无 banding（不透明渐变已验证安全）。
                     if (dark) {
                         Brush.verticalGradient(
-                            0.0f to Color(0xFF2B2D34),
-                            0.45f to Color(0xFF23252B),
-                            1.0f to Color(0xFF1C1D21)
+                            0.0f to Color(0xFF282A31),
+                            0.5f to Color(0xFF34373F),
+                            1.0f to Color(0xFF282A31)
                         )
                     } else {
                         Brush.verticalGradient(
-                            0.0f to Color.White,
-                            0.45f to Color(0xFFF4F8FD),
-                            1.0f to Color(0xFFEAEFF7)
+                            0.0f to Color(0xFFEEF2F8),
+                            0.5f to Color.White,
+                            1.0f to Color(0xFFEEF2F8)
                         )
                     }
                 } else {
                     SolidColor(scheme.surface)
                 }
             )
+            .drawBehind {
+                if (glass) {
+                    // 顶部镜面高光：强化凸面受光，提升透亮与立体感（不透明底上叠加，无渗漏）。
+                    drawRect(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = if (dark) 0.22f else 0.55f),
+                                Color.Transparent
+                            ),
+                            startY = 0f,
+                            endY = size.height * 0.4f
+                        )
+                    )
+                    // 底部微弱内阴影：暗示玻璃厚度，alpha 压得很低，避免发闷或重现色带。
+                    drawRect(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Transparent,
+                                Color.Black.copy(alpha = if (dark) 0.16f else 0.05f)
+                            ),
+                            startY = size.height * 0.62f,
+                            endY = size.height
+                        )
+                    )
+                }
+            }
             .border(
                 width = 1.dp,
                 brush = if (glass) {
-                    // 垂直渐变 rim：上亮下柔，左右对称（修复对角渐变导致的左右描边深浅不一）。
+                    // rim 上下对称：顶/底都亮，中间冷灰勾勒边界（浅色下白边不可见，需冷灰勾形）。
                     if (dark) {
                         Brush.verticalGradient(
                             listOf(
                                 Color.White.copy(alpha = spec.borderStrong),
                                 Color.White.copy(alpha = spec.borderWeak),
-                                scheme.primary.copy(alpha = 0.10f)
+                                Color.White.copy(alpha = spec.borderStrong * 0.8f)
                             )
                         )
                     } else {
                         Brush.verticalGradient(
                             listOf(
                                 Color.White.copy(alpha = spec.borderStrong),
-                                Color.White.copy(alpha = spec.borderStrong * 0.70f),
-                                Color(0xFFC4CBD8).copy(alpha = spec.borderWeak)
+                                Color(0xFFC8CFDC).copy(alpha = spec.borderWeak),
+                                Color.White.copy(alpha = spec.borderStrong * 0.85f)
                             )
                         )
                     }
