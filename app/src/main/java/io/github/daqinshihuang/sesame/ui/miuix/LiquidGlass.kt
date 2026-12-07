@@ -228,11 +228,12 @@ object LiquidGlass {
         if (dark) Color(0xFF1C1D21) else Color(0xFFEFF2F6)
 
     /** 卡片参数：标准/增强只差模糊，颜色与描边保持一致。
-     *  surfaceTop/Bottom 故意压低 → 卡片高通透，避免灰蒙；质感交给高光、描边与阴影。 */
+     *  surfaceTop/Bottom 压到很低 → 卡片近乎清澈透明；玻璃质感完全交给镜面边缘高光、
+     *  内阴影（厚度）、亮描边与投影，而不是靠厚底色堆出来。 */
     internal fun cardSpec(level: GlassLevel): GlassSpec = when (level) {
         GlassLevel.OFF -> GlassSpec(0.96f, 0.96f, 0f, 0f, 0f, null)
-        GlassLevel.STANDARD -> GlassSpec(0.56f, 0.42f, 0.72f, 0.30f, 0.80f, null)
-        GlassLevel.ENHANCED -> GlassSpec(0.60f, 0.46f, 0.80f, 0.34f, 0.88f, 30f)
+        GlassLevel.STANDARD -> GlassSpec(0.30f, 0.16f, 0.82f, 0.34f, 0.92f, null)
+        GlassLevel.ENHANCED -> GlassSpec(0.28f, 0.14f, 0.88f, 0.36f, 0.95f, 30f)
     }
 
     /**
@@ -286,11 +287,11 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
         modifier = modifier
             .fillMaxWidth()
             .shadow(
-                elevation = if (glass) 18.dp else 4.dp,
+                elevation = if (glass) 22.dp else 4.dp,
                 shape = shape,
                 clip = false,
-                ambientColor = if (dark) Color(0x1A000000) else Color(0x16000000),
-                spotColor = if (dark) Color(0x2E000000) else Color(0x24000000)
+                ambientColor = if (dark) Color(0x1A000000) else Color(0x1A000000),
+                spotColor = if (dark) Color(0x2E000000) else Color(0x2C000000)
             )
             .clip(shape)
             .background(
@@ -310,16 +311,40 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
             .then(
                 if (glass) {
                     Modifier.drawBehind {
-                        // 顶部柔光：模拟玻璃受光面，带宽拉到 65% 让整片玻璃都有清亮感
+                        // 1) 顶部镜面高光：集中在上沿 22%，模拟玻璃上缘的镜面反射——
+                        //    这是「清澈透亮」的主要来源，而不是一整片发灰的柔光。
                         drawRect(
                             Brush.verticalGradient(
                                 colors = listOf(
                                     Color.White.copy(alpha = spec.highlight),
-                                    Color.White.copy(alpha = spec.highlight * 0.20f),
+                                    Color.White.copy(alpha = spec.highlight * 0.30f),
                                     Color.Transparent
                                 ),
                                 startY = 0f,
-                                endY = size.height * 0.65f
+                                endY = size.height * 0.22f
+                            )
+                        )
+                        // 2) 左侧边缘高光：玻璃侧缘受光，强化立体轮廓
+                        drawRect(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = spec.highlight * 0.42f),
+                                    Color.Transparent
+                                ),
+                                startX = 0f,
+                                endX = size.width * 0.06f
+                            )
+                        )
+                        // 3) 底部内阴影：给玻璃一点厚度与进深，破除「平板」感
+                        drawRect(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    (if (dark) Color.White else Color.Black)
+                                        .copy(alpha = if (dark) 0.10f else 0.05f)
+                                ),
+                                startY = size.height * 0.78f,
+                                endY = size.height
                             )
                         )
                     }
@@ -501,8 +526,8 @@ fun FloatingGlassNavBar(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        glassBase.copy(alpha = if (glass) 0.20f else 0.96f),
-                        glassBase.copy(alpha = if (glass) 0.12f else 0.96f)
+                        glassBase.copy(alpha = if (glass) 0.12f else 0.96f),
+                        glassBase.copy(alpha = if (glass) 0.06f else 0.96f)
                     )
                 )
             )
@@ -525,7 +550,7 @@ fun FloatingGlassNavBar(
             )
         }
         if (glass) {
-            // 2) 薄玻璃着色：近白冷调只罩一层薄霜，让身后模糊内容透出来，避免压成灰块
+            // 2) 薄玻璃着色：近白冷调只罩一层极薄霜，让身后模糊内容清晰透出，避免压成灰块
             Box(
                 Modifier
                     .matchParentSize()
@@ -533,14 +558,14 @@ fun FloatingGlassNavBar(
                         drawRect(
                             Brush.verticalGradient(
                                 listOf(
-                                    if (darkGlass) Color.White.copy(alpha = 0.16f) else glassBase.copy(alpha = 0.26f),
-                                    if (darkGlass) Color.White.copy(alpha = 0.06f) else glassBase.copy(alpha = 0.18f)
+                                    if (darkGlass) Color.White.copy(alpha = 0.16f) else glassBase.copy(alpha = 0.14f),
+                                    if (darkGlass) Color.White.copy(alpha = 0.06f) else glassBase.copy(alpha = 0.08f)
                                 )
                             )
                         )
                     }
             )
-            // 3) 顶部镜面高光：加强到接近纯白，落在薄霜上形成清亮的玻璃受光面
+            // 3) 顶部镜面高光：集中在上沿，接近纯白，落在薄霜上形成清亮的玻璃受光面
             Box(
                 Modifier
                     .matchParentSize()
@@ -548,11 +573,23 @@ fun FloatingGlassNavBar(
                         drawRect(
                             Brush.verticalGradient(
                                 listOf(
-                                    Color.White.copy(alpha = if (darkGlass) 0.28f else 0.82f),
+                                    Color.White.copy(alpha = if (darkGlass) 0.30f else 0.88f),
                                     Color.Transparent
                                 ),
                                 startY = 0f,
-                                endY = size.height * 0.62f
+                                endY = size.height * 0.42f
+                            )
+                        )
+                        // 底部内阴影：给胶囊一点厚度，避免平板感
+                        drawRect(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    (if (darkGlass) Color.White else Color.Black)
+                                        .copy(alpha = if (darkGlass) 0.12f else 0.05f)
+                                ),
+                                startY = size.height * 0.72f,
+                                endY = size.height
                             )
                         )
                     }
@@ -801,11 +838,11 @@ private fun DropletOverlay(
         Box(
             Modifier
                 .shadow(
-                    elevation = 14.dp,
+                    elevation = 20.dp,
                     shape = shape,
                     clip = false,
-                    ambientColor = if (darkGlass) Color(0x14000000) else Color(0x1F000000),
-                    spotColor = if (darkGlass) Color(0x24000000) else Color(0x33000000)
+                    ambientColor = if (darkGlass) Color(0x14000000) else Color(0x22000000),
+                    spotColor = if (darkGlass) Color(0x24000000) else Color(0x42000000)
                 )
                 .graphicsLayer {
                     val centerX = rowPosInBar.x + tabWidth * (state.position + 0.5f)
@@ -850,13 +887,13 @@ private fun DropletOverlay(
                     }
 
                     // 静止玻璃膜持续存在，避免按压开始 / 结束时闪变或出现第二颗胶囊。
-                    // 比整条底栏更亮的白玻璃，叠出「凸起、发亮」的选中态。
+                    // 比整条底栏更亮的白玻璃 + 一抹主题色，叠出「凸起、发亮」的选中态。
                     drawRect(
                         Brush.verticalGradient(
                             listOf(
-                                Color.White.copy(alpha = (if (darkGlass) 0.40f else 0.82f) * capsuleAlpha * highlightFactor),
-                                accent.copy(alpha = 0.10f * capsuleAlpha),
-                                Color.White.copy(alpha = (if (darkGlass) 0.20f else 0.48f) * capsuleAlpha * highlightFactor)
+                                Color.White.copy(alpha = (if (darkGlass) 0.45f else 0.92f) * capsuleAlpha * highlightFactor),
+                                accent.copy(alpha = 0.16f * capsuleAlpha),
+                                Color.White.copy(alpha = (if (darkGlass) 0.24f else 0.58f) * capsuleAlpha * highlightFactor)
                             )
                         )
                     )
