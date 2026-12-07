@@ -1,8 +1,6 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
 import android.content.Context
-import android.graphics.LinearGradient
-import android.graphics.Paint
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.os.Build
@@ -44,12 +42,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RenderEffect as ComposeRenderEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -235,9 +229,8 @@ object LiquidGlass {
 
     /** 卡片参数：标准/增强只差模糊，描边保持一致。
      *  surfaceTop/surfaceBottom 故意取相等 → 列表行用的 liquidGlassCardBrush 为纯色，
-     *  不走渐变，避免设备上的渐变条带(banding)；描边参数(border*)与 GlassCardColumn 共用。
-     *  （GlassCardColumn 自身的清澈填充 + 顶部高光 + 底部内阴影是硬编码 + dither 绘制，
-     *  不依赖这里的 surface 值。） */
+     *  不走任何渐变，避免设备 GPU 上的渐变条带(banding)；描边参数(border*)与 GlassCardColumn 共用。
+     *  （GlassCardColumn 卡片本身也只用纯色透底填充 + 亮边描边 + 投影，不叠加内部渐变。） */
     internal fun cardSpec(level: GlassLevel): GlassSpec = when (level) {
         GlassLevel.OFF -> GlassSpec(0.96f, 0.96f, 0f, 0f, 0f, null)
         GlassLevel.STANDARD -> GlassSpec(0.34f, 0.34f, 0.90f, 0.38f, 0.28f, null)
@@ -277,32 +270,6 @@ object LiquidGlass {
 }
 
 /**
- * 用原生 [Paint] 开启抖动(dither)绘制垂直渐变。
- *
- * Compose 的 [Brush] 渐变不开抖动，低对比度的 alpha 渐变在大多数设备 GPU 上会被压成几级
- * 可见色带（banding / posterization）——这正是前几版卡片出现「水平条纹 / 中间色块」的
- * 根因。走原生 Paint + LinearGradient + isDither 可以把色带抖成平滑过渡。
- * 渐变只在 [startY]..[endY] 区间内变化，区间外取最近一端颜色（CLAMP）；
- * 绘制区域为整张卡片，并受外层 .clip(shape) 裁切。
- */
-private fun DrawScope.drawDitheredVGradient(
-    colors: List<Color>,
-    startY: Float = 0f,
-    endY: Float = size.height,
-) {
-    if (colors.isEmpty()) return
-    val argb = IntArray(colors.size) { colors[it].toArgb() }
-    val paint = Paint().apply {
-        isDither = true
-        isAntiAlias = true
-        shader = LinearGradient(0f, startY, 0f, endY, argb, null, Shader.TileMode.CLAMP)
-    }
-    drawIntoCanvas { canvas ->
-        canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, paint)
-    }
-}
-
-/**
  * 统一的卡片容器。所有页面经由 [CardColumn] 走到这里，因此开关一处生效、全局一致。
  */
 @Composable
@@ -330,34 +297,15 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
             .clip(shape)
             .background(
                 if (glass) {
-                    // 纯色均匀填充：不走任何渐变，彻底消除设备 GPU 上的渐变条带/色带
-                    // （前几版「水平条纹 / 中间色块」的真凶就是低对比 alpha 渐变的 banding）。
-                    // 只留一丝冷调让中心清澈；玻璃形状交给亮描边 + 顶部高光 + 底部内阴影 + 投影共同定义。
-                    SolidColor(glassBase.copy(alpha = 0.10f))
+                    // 纯色均匀填充：不走任何渐变。
+                    // 关键决策：卡片内部不再叠加任何顶部高光/底部内阴影渐变——
+                    // 低对比 alpha 渐变在此设备 GPU 上会被压成可见的水平色带（banding），
+                    // 这正是前几版「中间亮块/条纹」的真凶，且越调越明显。
+                    // 玻璃的「清澈透亮 + 饱满立体感」完全交给：近白透底填充 + 亮边描边 + 投影，
+                    // 与目标效果图的材质语言一致。
+                    SolidColor(glassBase.copy(alpha = 0.16f))
                 } else {
                     SolidColor(scheme.surface.copy(alpha = 0.94f))
-                }
-            )
-            .then(
-                if (glass) {
-                    Modifier.drawBehind {
-                        // 全部渐变走 native Paint 开 dither，消除条带。
-                        // 1) 顶部镜面高光：玻璃上沿的亮边光，向下柔和渐隐 → 「清澈透亮」的来源
-                        drawDitheredVGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.58f), Color.Transparent),
-                            startY = 0f,
-                            endY = size.height * 0.26f
-                        )
-                        // 2) 底部内阴影：极淡且充分柔化，营造玻璃厚度与进深 → 「饱满立体感」的来源
-                        //    （被 clip 裁成圆角，alpha 极低不会出现硬暗带）
-                        drawDitheredVGradient(
-                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.07f)),
-                            startY = size.height * 0.62f,
-                            endY = size.height
-                        )
-                    }
-                } else {
-                    Modifier
                 }
             )
             .border(
