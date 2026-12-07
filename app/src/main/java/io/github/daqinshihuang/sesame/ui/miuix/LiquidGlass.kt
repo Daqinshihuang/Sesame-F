@@ -295,6 +295,7 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
     val scheme = MiuixTheme.colorScheme
     val dark = scheme.surface.luminance() < 0.35f
     val shape = remember { GlassCardShape }
+    val density = LocalDensity.current
 
     Box(
         modifier = modifier
@@ -307,80 +308,103 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
                 spotColor = if (dark) Color(0x32000000) else Color(0x28000000)
             )
             .clip(shape)
-            .background(
-                if (glass) {
-                    // 不透明磨砂底：上下对称的凸透渐变——中心最白最透、上下同色微收，
-                    // 消除 v1.5.13「顶亮底暗」的上下不对称，同时用中心微凸给出玻璃立体感。
-                    // 全程不透明 → 遮住背后投影，无 banding（不透明渐变已验证安全）。
-                    if (dark) {
-                        Brush.verticalGradient(
-                            0.0f to Color(0xFF282A31),
-                            0.5f to Color(0xFF34373F),
-                            1.0f to Color(0xFF282A31)
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            0.0f to Color(0xFFEEF2F8),
-                            0.5f to Color.White,
-                            1.0f to Color(0xFFEEF2F8)
-                        )
-                    }
-                } else {
-                    SolidColor(scheme.surface)
-                }
-            )
             .drawBehind {
+                // 全部用 drawRoundRect 贴合圆角绘制，渐变采样与圆角一致 → 四角明暗统一。
+                // 所有层叠在不透明底上，无投影渗漏、无 banding。
+                val radius = with(density) { 24.dp.toPx() }
+                val corner = CornerRadius(radius)
                 if (glass) {
-                    // 顶部镜面高光：强化凸面受光，提升透亮与立体感（不透明底上叠加，无渗漏）。
-                    drawRect(
-                        Brush.verticalGradient(
+                    // 1) 主体不透明凸透填充：上下对称、中心最白最透 → 透亮 + 微膨胀。
+                    drawRoundRect(
+                        brush = if (dark) {
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color(0xFF26282F),
+                                    Color(0xFF33363E),
+                                    Color(0xFF26282F)
+                                )
+                            )
+                        } else {
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color(0xFFF2F6FB),
+                                    Color.White,
+                                    Color(0xFFF2F6FB)
+                                )
+                            )
+                        },
+                        cornerRadius = corner
+                    )
+                    // 2) 顶部镜面高光：凸面受光，强化透亮。
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
                             listOf(
-                                Color.White.copy(alpha = if (dark) 0.22f else 0.55f),
+                                Color.White.copy(alpha = if (dark) 0.25f else 0.65f),
                                 Color.Transparent
                             ),
                             startY = 0f,
-                            endY = size.height * 0.4f
-                        )
+                            endY = size.height * 0.5f
+                        ),
+                        cornerRadius = corner
                     )
-                    // 底部微弱内阴影：暗示玻璃厚度，alpha 压得很低，避免发闷或重现色带。
-                    drawRect(
-                        Brush.verticalGradient(
+                    // 3) 底部内阴影：暗示玻璃厚度。
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
                             listOf(
                                 Color.Transparent,
-                                Color.Black.copy(alpha = if (dark) 0.16f else 0.05f)
+                                Color.Black.copy(alpha = if (dark) 0.22f else 0.06f)
                             ),
-                            startY = size.height * 0.62f,
+                            startY = size.height * 0.5f,
                             endY = size.height
-                        )
+                        ),
+                        cornerRadius = corner
+                    )
+                    // 4) 内边缘折射高光：玻璃质感关键，一圈细亮边模拟边缘折射。
+                    val inset = with(density) { 1.2.dp.toPx() }
+                    val strokeW = with(density) { 1.dp.toPx() }
+                    drawRoundRect(
+                        brush = SolidColor(Color.White.copy(alpha = if (dark) 0.35f else 0.5f)),
+                        topLeft = Offset(inset, inset),
+                        size = Size(size.width - inset * 2f, size.height - inset * 2f),
+                        cornerRadius = CornerRadius((radius - inset).coerceAtLeast(0f)),
+                        style = Stroke(strokeW)
+                    )
+                    // 5) 外描边：上下对称亮边，中间冷灰勾界。
+                    drawRoundRect(
+                        brush = if (dark) {
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = spec.borderStrong),
+                                    Color.White.copy(alpha = spec.borderWeak),
+                                    Color.White.copy(alpha = spec.borderStrong * 0.8f)
+                                )
+                            )
+                        } else {
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = spec.borderStrong),
+                                    Color(0xFFC8CFDC).copy(alpha = spec.borderWeak),
+                                    Color.White.copy(alpha = spec.borderStrong * 0.85f)
+                                )
+                            )
+                        },
+                        topLeft = Offset(strokeW / 2f, strokeW / 2f),
+                        size = Size(size.width - strokeW, size.height - strokeW),
+                        cornerRadius = CornerRadius((radius - strokeW / 2f).coerceAtLeast(0f)),
+                        style = Stroke(strokeW)
+                    )
+                } else {
+                    drawRoundRect(brush = SolidColor(scheme.surface), cornerRadius = corner)
+                    val strokeW = with(density) { 1.dp.toPx() }
+                    drawRoundRect(
+                        brush = SolidColor(scheme.surfaceContainer.copy(alpha = 0.6f)),
+                        topLeft = Offset(strokeW / 2f, strokeW / 2f),
+                        size = Size(size.width - strokeW, size.height - strokeW),
+                        cornerRadius = CornerRadius((radius - strokeW / 2f).coerceAtLeast(0f)),
+                        style = Stroke(strokeW)
                     )
                 }
             }
-            .border(
-                width = 1.dp,
-                brush = if (glass) {
-                    // rim 上下对称：顶/底都亮，中间冷灰勾勒边界（浅色下白边不可见，需冷灰勾形）。
-                    if (dark) {
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.White.copy(alpha = spec.borderStrong),
-                                Color.White.copy(alpha = spec.borderWeak),
-                                Color.White.copy(alpha = spec.borderStrong * 0.8f)
-                            )
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.White.copy(alpha = spec.borderStrong),
-                                Color(0xFFC8CFDC).copy(alpha = spec.borderWeak),
-                                Color.White.copy(alpha = spec.borderStrong * 0.85f)
-                            )
-                        )
-                    }
-                } else {
-                    SolidColor(scheme.surfaceContainer.copy(alpha = 0.6f))
-                },
-                shape = shape
-            )
     ) {
         Column(modifier = Modifier.fillMaxWidth(), content = content)
     }
