@@ -294,58 +294,64 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
     val spec = LiquidGlass.cardSpec(LiquidGlass.effectiveLevel)
     val scheme = MiuixTheme.colorScheme
     val dark = scheme.surface.luminance() < 0.35f
-    val glassBase = LiquidGlass.glassSurface(dark)
     val shape = remember { GlassCardShape }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .shadow(
-                elevation = if (glass) 20.dp else 4.dp,
+                elevation = if (glass) 26.dp else 4.dp,
                 shape = shape,
                 clip = false,
-                ambientColor = if (dark) Color(0x1A000000) else Color(0x14000000),
-                spotColor = if (dark) Color(0x2E000000) else Color(0x24000000)
+                ambientColor = if (dark) Color(0x1C000000) else Color(0x16000000),
+                spotColor = if (dark) Color(0x32000000) else Color(0x28000000)
             )
             .clip(shape)
             .background(
                 if (glass) {
-                    // 不透明磨砂底 + 极淡顶部受光（全部不透明色，无 alpha 合成）。
-                    // 不透明是关键：彻底遮住背后 .shadow() 画的投影，杜绝投影透过半透明填充
-                    // 渗进卡片中心形成暗块、边缘晕成色带（前几版「中间色块」的真凶）。
-                    Brush.verticalGradient(
-                        listOf(Color.White, LiquidGlass.glassFill(dark))
-                    )
+                    // 不透明磨砂底：单条多段垂直渐变，一次性给出「顶部凸面受光 → 中部透亮 → 底部微厚」
+                    // 的立体玻璃感。全程不透明色 → 遮住背后投影，无 banding（v1.5.11 已验证不透明渐变安全）。
+                    if (dark) {
+                        Brush.verticalGradient(
+                            0.0f to Color(0xFF2B2D34),
+                            0.45f to Color(0xFF23252B),
+                            1.0f to Color(0xFF1C1D21)
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            0.0f to Color.White,
+                            0.45f to Color(0xFFF4F8FD),
+                            1.0f to Color(0xFFEAEFF7)
+                        )
+                    }
                 } else {
                     SolidColor(scheme.surface)
                 }
             )
             .border(
                 width = 1.dp,
-                brush = Brush.linearGradient(
-                    if (glass) {
-                        if (scheme.surface.luminance() < 0.35f) {
+                brush = if (glass) {
+                    // 垂直渐变 rim：上亮下柔，左右对称（修复对角渐变导致的左右描边深浅不一）。
+                    if (dark) {
+                        Brush.verticalGradient(
                             listOf(
                                 Color.White.copy(alpha = spec.borderStrong),
                                 Color.White.copy(alpha = spec.borderWeak),
                                 scheme.primary.copy(alpha = 0.10f)
                             )
-                        } else {
-                            // 浅色背景用亮玻璃 rim：对角渐变（左上最亮→右下渐柔），
-                            // 勾勒玻璃边缘且不融入白底，比深灰描边清亮。提亮右下冷边，整圈更发光。
+                        )
+                    } else {
+                        Brush.verticalGradient(
                             listOf(
                                 Color.White.copy(alpha = spec.borderStrong),
-                                Color.White.copy(alpha = spec.borderStrong * 0.65f),
-                                Color(0xFFCFD6E2).copy(alpha = spec.borderWeak)
+                                Color.White.copy(alpha = spec.borderStrong * 0.70f),
+                                Color(0xFFC4CBD8).copy(alpha = spec.borderWeak)
                             )
-                        }
-                    } else {
-                        listOf(
-                            scheme.surfaceContainer.copy(alpha = 0.6f),
-                            scheme.surfaceContainer.copy(alpha = 0.6f)
                         )
                     }
-                ),
+                } else {
+                    SolidColor(scheme.surfaceContainer.copy(alpha = 0.6f))
+                },
                 shape = shape
             )
     ) {
