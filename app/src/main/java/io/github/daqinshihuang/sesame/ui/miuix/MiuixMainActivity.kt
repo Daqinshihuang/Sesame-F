@@ -72,6 +72,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -555,12 +556,19 @@ fun HomeTab(activity: MiuixMainActivity) {
     val darkCard = scheme.surface.luminance() < 0.35f
     val statusText = if (darkCard) Color(0xFFA5D6A7) else Color(0xFF2E7D32)
     val statusIcon = if (darkCard) Color(0xFF81C784) else Color(0xFF2E7D32)
-    val cardShape = RoundedCornerShape(16.dp)
+    val cardShape = RoundedCornerShape(24.dp)
     val cardBorder = scheme.onSurface.copy(alpha = if (darkCard) 0.16f else 0.12f)
 
     Box(
         Modifier
             .fillMaxWidth()
+            .shadow(
+                elevation = 12.dp,
+                shape = cardShape,
+                clip = false,
+                ambientColor = if (darkCard) Color(0x1A000000) else Color(0x14000000),
+                spotColor = if (darkCard) Color(0x2E000000) else Color(0x1F000000)
+            )
             .background(liquidGlassCardBrush(), cardShape)
             .border(1.dp, cardBorder, cardShape)
             .padding(16.dp)

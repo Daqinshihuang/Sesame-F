@@ -124,7 +124,7 @@ internal data class GlassSpec(
 )
 
 /** 卡片圆角：全项目统一，改这一处即可全局对齐 */
-val GlassCardShape = RoundedCornerShape(16.dp)
+val GlassCardShape = RoundedCornerShape(24.dp)
 
 object LiquidGlass {
 
@@ -274,6 +274,13 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .shadow(
+                elevation = if (glass) 12.dp else 4.dp,
+                shape = shape,
+                clip = false,
+                ambientColor = if (scheme.surface.luminance() < 0.35f) Color(0x1A000000) else Color(0x14000000),
+                spotColor = if (scheme.surface.luminance() < 0.35f) Color(0x2E000000) else Color(0x1F000000)
+            )
             .clip(shape)
             .background(
                 if (glass) {
@@ -438,9 +445,14 @@ fun FloatingGlassNavBar(
     val scheme = MiuixTheme.colorScheme
     val level = LiquidGlass.effectiveLevel
     val glass = level != GlassLevel.OFF
+    val darkGlass = scheme.surface.luminance() < 0.35f
     val shape = remember { RoundedCornerShape(percent = 50) }
+    val spec = LiquidGlass.navSpec(level)
+    val barBlur = remember(level, darkGlass) {
+        if (glass) LiquidGlass.blurEffect(if (darkGlass) 26f else 34f) else null
+    }
 
-    // 整条底栏透明，仅选中项胶囊做液玻；折射 shader 保留在选中胶囊里做按压增强。
+    // 整条底栏是悬浮玻璃胶囊；选中项胶囊再叠加一层更亮的凸起液玻。
     val canRefract = level == GlassLevel.ENHANCED && GlassSupport.canRefract
 
     // 底栏相对父容器（被录制的那个 Box）的偏移，用于把内容快照对齐到底栏位置
@@ -457,6 +469,13 @@ fun FloatingGlassNavBar(
             .onGloballyPositioned { coords ->
                 offsetInParent = coords.positionInParent()
             }
+            .shadow(
+                elevation = if (glass) 16.dp else 6.dp,
+                shape = shape,
+                clip = false,
+                ambientColor = if (darkGlass) Color(0x1E000000) else Color(0x18000000),
+                spotColor = if (darkGlass) Color(0x38000000) else Color(0x2A000000)
+            )
             // 按压/滑动时整栏做轻微跟随膨胀（约 2%），选中胶囊再放大得更多，
             // 两层反馈叠加，既有「整条底栏呼吸」的手感，液滴本体依然是焦点。
             .graphicsLayer {
@@ -464,37 +483,64 @@ fun FloatingGlassNavBar(
                 scaleX = s
                 scaleY = s
             }
-            .then(
-                // 玻璃开启时整条底栏透明，仅选中项由 DropletOverlay 绘制液玻胶囊；
-                // 关闭时回退为不透明底栏，保证无玻璃设备上三键仍清晰可见。
-                if (!glass) {
-                    Modifier
-                        .clip(shape)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    scheme.surface.copy(alpha = 0.96f),
-                                    scheme.surface.copy(alpha = 0.96f)
-                                )
-                            )
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        scheme.surface.copy(alpha = if (glass) spec.surfaceTop + 0.10f else 0.96f),
+                        scheme.surface.copy(alpha = if (glass) spec.surfaceBottom + 0.06f else 0.96f)
+                    )
+                )
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    if (glass) {
+                        listOf(
+                            Color.White.copy(alpha = if (darkGlass) 0.42f else 0.72f),
+                            Color.White.copy(alpha = if (darkGlass) 0.10f else 0.16f)
                         )
-                        .border(
-                            width = 1.dp,
-                            brush = Brush.verticalGradient(
-                                listOf(
-                                    scheme.surfaceContainer.copy(alpha = 0.9f),
-                                    scheme.surfaceContainer.copy(alpha = 0.9f)
-                                )
-                            ),
-                            shape = shape
+                    } else {
+                        listOf(
+                            scheme.surfaceContainer.copy(alpha = 0.9f),
+                            scheme.surfaceContainer.copy(alpha = 0.9f)
                         )
-                } else {
-                    Modifier
-                }
+                    }
+                ),
+                shape = shape
             )
     ) {
-        // 玻璃开启时整条底栏不绘制背景/磨砂/veil（整体透明），
-        // 仅靠下方 DropletOverlay 给选中项画液玻胶囊。
+        // 整条底栏先在胶囊形状内采样并模糊身后内容，图标与选中胶囊叠在其上方。
+        if (glass && backdrop != null && barBlur != null) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .graphicsLayer { renderEffect = barBlur }
+                    .drawBehind {
+                        translate(-offsetInParent.x, -offsetInParent.y) {
+                            drawLayer(backdrop)
+                        }
+                    }
+            )
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .drawBehind {
+                        drawRect(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = if (darkGlass) 0.18f else 0.34f),
+                                    Color.Transparent
+                                ),
+                                startY = 0f,
+                                endY = size.height * 0.62f
+                            )
+                        )
+                    }
+            )
+        }
+
+        // 选中项在整条胶囊之上再叠一颗更亮的凸起液玻。
         var rowSize by remember { mutableStateOf(IntSize.Zero) }
         var rowPosInBar by remember { mutableStateOf(Offset.Zero) }
         var dragIndex by remember { mutableStateOf<Int?>(null) }
