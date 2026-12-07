@@ -219,11 +219,18 @@ object LiquidGlass {
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    /**
+     * 磨砂玻璃表面色。浅色主题用冷灰白（与纯白页面拉开差距，否则白玻璃盖白底完全不可见），
+     * 深色主题用深灰。所有卡片/底栏的玻璃填充都基于这个颜色，而不是 scheme.surface。
+     */
+    internal fun glassSurface(dark: Boolean): Color =
+        if (dark) Color(0xFF1C1D21) else Color(0xFFE5E8EC)
+
     /** 卡片参数：标准/增强只差模糊，颜色与描边保持一致 */
     internal fun cardSpec(level: GlassLevel): GlassSpec = when (level) {
         GlassLevel.OFF -> GlassSpec(0.96f, 0.96f, 0f, 0f, 0f, null)
-        GlassLevel.STANDARD -> GlassSpec(0.82f, 0.68f, 0.60f, 0.18f, 0.46f, null)
-        GlassLevel.ENHANCED -> GlassSpec(0.72f, 0.56f, 0.70f, 0.14f, 0.58f, 30f)
+        GlassLevel.STANDARD -> GlassSpec(0.90f, 0.82f, 0.55f, 0.22f, 0.50f, null)
+        GlassLevel.ENHANCED -> GlassSpec(0.94f, 0.86f, 0.62f, 0.18f, 0.58f, 30f)
     }
 
     /**
@@ -269,6 +276,8 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
     val glass = LiquidGlass.effectiveLevel != GlassLevel.OFF
     val spec = LiquidGlass.cardSpec(LiquidGlass.effectiveLevel)
     val scheme = MiuixTheme.colorScheme
+    val dark = scheme.surface.luminance() < 0.35f
+    val glassBase = LiquidGlass.glassSurface(dark)
     val shape = remember { GlassCardShape }
 
     Box(
@@ -278,16 +287,16 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
                 elevation = if (glass) 12.dp else 4.dp,
                 shape = shape,
                 clip = false,
-                ambientColor = if (scheme.surface.luminance() < 0.35f) Color(0x1A000000) else Color(0x14000000),
-                spotColor = if (scheme.surface.luminance() < 0.35f) Color(0x2E000000) else Color(0x1F000000)
+                ambientColor = if (dark) Color(0x1A000000) else Color(0x14000000),
+                spotColor = if (dark) Color(0x2E000000) else Color(0x1F000000)
             )
             .clip(shape)
             .background(
                 if (glass) {
                     Brush.verticalGradient(
                         listOf(
-                            scheme.surface.copy(alpha = spec.surfaceTop),
-                            scheme.surface.copy(alpha = spec.surfaceBottom)
+                            glassBase.copy(alpha = spec.surfaceTop),
+                            glassBase.copy(alpha = spec.surfaceBottom)
                         )
                     )
                 } else {
@@ -371,6 +380,7 @@ fun GlassSurface(
     val level = LiquidGlass.effectiveLevel
     val glass = level != GlassLevel.OFF && backdrop != null
     val darkGlass = scheme.surface.luminance() < 0.35f
+    val glassBase = LiquidGlass.glassSurface(darkGlass)
     val blur = remember(level, darkGlass) {
         if (glass) LiquidGlass.blurEffect(if (darkGlass) 42f else 55f) else null
     }
@@ -382,8 +392,8 @@ fun GlassSurface(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        scheme.surface.copy(alpha = if (glass) 0.5f else 0.97f),
-                        scheme.surface.copy(alpha = if (glass) 0.62f else 0.97f)
+                        glassBase.copy(alpha = if (glass) 0.55f else 0.97f),
+                        glassBase.copy(alpha = if (glass) 0.68f else 0.97f)
                     )
                 )
             )
@@ -446,6 +456,7 @@ fun FloatingGlassNavBar(
     val level = LiquidGlass.effectiveLevel
     val glass = level != GlassLevel.OFF
     val darkGlass = scheme.surface.luminance() < 0.35f
+    val glassBase = LiquidGlass.glassSurface(darkGlass)
     val shape = remember { RoundedCornerShape(percent = 50) }
     val barBlur = remember(level, darkGlass) {
         if (glass) LiquidGlass.blurEffect(if (darkGlass) 26f else 34f) else null
@@ -487,15 +498,16 @@ fun FloatingGlassNavBar(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        scheme.surface.copy(alpha = if (glass) 0.22f else 0.96f),
-                        scheme.surface.copy(alpha = if (glass) 0.14f else 0.96f)
+                        glassBase.copy(alpha = if (glass) 0.30f else 0.96f),
+                        glassBase.copy(alpha = if (glass) 0.20f else 0.96f)
                     )
                 )
             )
             // 描边不放在 modifier 链里：否则会画在磨砂层下方被模糊吃掉，整条胶囊失去边界。
             // 改在内容区最后画一遍，保证它压在所有玻璃层之上。
     ) {
-        // 绘制顺序（自底向上）：磨砂背景 → 白色玻璃着色 → 顶部镜面高光 → 选中胶囊 → 整栏描边 → 图标。
+        // 绘制顺序（自底向上）：磨砂背景 → 灰玻璃着色 → 顶部镜面高光 → 选中胶囊 → 整栏描边 → 图标。
+        // 磨砂需要 backdrop+blur；着色/高光只要玻璃开着就画，保证任何设备上底栏都可见。
         if (glass && backdrop != null && barBlur != null) {
             // 1) 真实采样并模糊身后内容
             Box(
@@ -508,7 +520,9 @@ fun FloatingGlassNavBar(
                         }
                     }
             )
-            // 2) 白色玻璃着色：磨砂白 ≠ 纯白页面，让胶囊即使压在同色背景上也清晰浮现
+        }
+        if (glass) {
+            // 2) 灰玻璃着色：冷灰白 ≠ 纯白页面，让胶囊即使压在同色背景上也清晰浮现
             Box(
                 Modifier
                     .matchParentSize()
@@ -516,14 +530,14 @@ fun FloatingGlassNavBar(
                         drawRect(
                             Brush.verticalGradient(
                                 listOf(
-                                    Color.White.copy(alpha = if (darkGlass) 0.16f else 0.66f),
-                                    Color.White.copy(alpha = if (darkGlass) 0.06f else 0.42f)
+                                    if (darkGlass) Color.White.copy(alpha = 0.16f) else glassBase.copy(alpha = 0.74f),
+                                    if (darkGlass) Color.White.copy(alpha = 0.06f) else glassBase.copy(alpha = 0.60f)
                                 )
                             )
                         )
                     }
             )
-            // 3) 顶部镜面高光
+            // 3) 顶部镜面高光（白高光落在灰底上才看得见）
             Box(
                 Modifier
                     .matchParentSize()
@@ -531,7 +545,7 @@ fun FloatingGlassNavBar(
                         drawRect(
                             Brush.verticalGradient(
                                 listOf(
-                                    Color.White.copy(alpha = if (darkGlass) 0.26f else 0.60f),
+                                    Color.White.copy(alpha = if (darkGlass) 0.26f else 0.62f),
                                     Color.Transparent
                                 ),
                                 startY = 0f,
@@ -892,11 +906,13 @@ fun liquidGlassCardBrush(): Brush {
     val spec = LiquidGlass.cardSpec(level)
     val scheme = MiuixTheme.colorScheme
     return remember(level, scheme) {
+        val dark = scheme.surface.luminance() < 0.35f
+        val glassBase = LiquidGlass.glassSurface(dark)
         if (glass) {
             Brush.verticalGradient(
                 listOf(
-                    scheme.surface.copy(alpha = spec.surfaceTop),
-                    scheme.surface.copy(alpha = spec.surfaceBottom)
+                    glassBase.copy(alpha = spec.surfaceTop),
+                    glassBase.copy(alpha = spec.surfaceBottom)
                 )
             )
         } else {
