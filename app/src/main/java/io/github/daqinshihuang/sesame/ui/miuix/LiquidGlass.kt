@@ -222,8 +222,8 @@ object LiquidGlass {
     /** 卡片参数：标准/增强只差模糊，颜色与描边保持一致 */
     internal fun cardSpec(level: GlassLevel): GlassSpec = when (level) {
         GlassLevel.OFF -> GlassSpec(0.96f, 0.96f, 0f, 0f, 0f, null)
-        GlassLevel.STANDARD -> GlassSpec(0.90f, 0.78f, 0.50f, 0.14f, 0.24f, null)
-        GlassLevel.ENHANCED -> GlassSpec(0.88f, 0.70f, 0.60f, 0.10f, 0.34f, 30f)
+        GlassLevel.STANDARD -> GlassSpec(0.82f, 0.68f, 0.60f, 0.18f, 0.46f, null)
+        GlassLevel.ENHANCED -> GlassSpec(0.72f, 0.56f, 0.70f, 0.14f, 0.58f, 30f)
     }
 
     /**
@@ -447,10 +447,10 @@ fun FloatingGlassNavBar(
     val glass = level != GlassLevel.OFF
     val darkGlass = scheme.surface.luminance() < 0.35f
     val shape = remember { RoundedCornerShape(percent = 50) }
-    val spec = LiquidGlass.navSpec(level)
     val barBlur = remember(level, darkGlass) {
         if (glass) LiquidGlass.blurEffect(if (darkGlass) 26f else 34f) else null
     }
+    val density = LocalDensity.current
 
     // 整条底栏是悬浮玻璃胶囊；选中项胶囊再叠加一层更亮的凸起液玻。
     val canRefract = level == GlassLevel.ENHANCED && GlassSupport.canRefract
@@ -470,7 +470,7 @@ fun FloatingGlassNavBar(
                 offsetInParent = coords.positionInParent()
             }
             .shadow(
-                elevation = if (glass) 16.dp else 6.dp,
+                elevation = if (glass) 20.dp else 6.dp,
                 shape = shape,
                 clip = false,
                 ambientColor = if (darkGlass) Color(0x1E000000) else Color(0x18000000),
@@ -487,31 +487,17 @@ fun FloatingGlassNavBar(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        scheme.surface.copy(alpha = if (glass) spec.surfaceTop + 0.10f else 0.96f),
-                        scheme.surface.copy(alpha = if (glass) spec.surfaceBottom + 0.06f else 0.96f)
+                        scheme.surface.copy(alpha = if (glass) 0.22f else 0.96f),
+                        scheme.surface.copy(alpha = if (glass) 0.14f else 0.96f)
                     )
                 )
             )
-            .border(
-                width = 1.dp,
-                brush = Brush.verticalGradient(
-                    if (glass) {
-                        listOf(
-                            Color.White.copy(alpha = if (darkGlass) 0.42f else 0.72f),
-                            Color.White.copy(alpha = if (darkGlass) 0.10f else 0.16f)
-                        )
-                    } else {
-                        listOf(
-                            scheme.surfaceContainer.copy(alpha = 0.9f),
-                            scheme.surfaceContainer.copy(alpha = 0.9f)
-                        )
-                    }
-                ),
-                shape = shape
-            )
+            // 描边不放在 modifier 链里：否则会画在磨砂层下方被模糊吃掉，整条胶囊失去边界。
+            // 改在内容区最后画一遍，保证它压在所有玻璃层之上。
     ) {
-        // 整条底栏先在胶囊形状内采样并模糊身后内容，图标与选中胶囊叠在其上方。
+        // 绘制顺序（自底向上）：磨砂背景 → 白色玻璃着色 → 顶部镜面高光 → 选中胶囊 → 整栏描边 → 图标。
         if (glass && backdrop != null && barBlur != null) {
+            // 1) 真实采样并模糊身后内容
             Box(
                 Modifier
                     .matchParentSize()
@@ -522,6 +508,7 @@ fun FloatingGlassNavBar(
                         }
                     }
             )
+            // 2) 白色玻璃着色：磨砂白 ≠ 纯白页面，让胶囊即使压在同色背景上也清晰浮现
             Box(
                 Modifier
                     .matchParentSize()
@@ -529,11 +516,26 @@ fun FloatingGlassNavBar(
                         drawRect(
                             Brush.verticalGradient(
                                 listOf(
-                                    Color.White.copy(alpha = if (darkGlass) 0.18f else 0.34f),
+                                    Color.White.copy(alpha = if (darkGlass) 0.16f else 0.66f),
+                                    Color.White.copy(alpha = if (darkGlass) 0.06f else 0.42f)
+                                )
+                            )
+                        )
+                    }
+            )
+            // 3) 顶部镜面高光
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .drawBehind {
+                        drawRect(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = if (darkGlass) 0.26f else 0.60f),
                                     Color.Transparent
                                 ),
                                 startY = 0f,
-                                endY = size.height * 0.62f
+                                endY = size.height * 0.58f
                             )
                         )
                     }
@@ -568,6 +570,35 @@ fun FloatingGlassNavBar(
                 canRefract = canRefract,
             )
         }
+
+        // 4) 整栏描边：画在所有玻璃层之上，边界才清晰
+        Box(
+            Modifier
+                .matchParentSize()
+                .drawBehind {
+                    val strokeW = with(density) { 1.dp.toPx() }
+                    val radius = (minOf(size.width, size.height) - strokeW) * 0.5f
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            if (glass) {
+                                listOf(
+                                    Color.White.copy(alpha = if (darkGlass) 0.52f else 0.88f),
+                                    Color.White.copy(alpha = if (darkGlass) 0.12f else 0.24f)
+                                )
+                            } else {
+                                listOf(
+                                    scheme.surfaceContainer.copy(alpha = 0.9f),
+                                    scheme.surfaceContainer.copy(alpha = 0.9f)
+                                )
+                            }
+                        ),
+                        topLeft = Offset(strokeW / 2f, strokeW / 2f),
+                        size = Size(size.width - strokeW, size.height - strokeW),
+                        cornerRadius = CornerRadius(radius),
+                        style = Stroke(strokeW)
+                    )
+                }
+        )
 
         // tab 行：真实图标 crisp 绘制，不做离屏录制
         Row(
@@ -753,7 +784,7 @@ private fun DropletOverlay(
         Box(
             Modifier
                 .shadow(
-                    elevation = 10.dp,
+                    elevation = 14.dp,
                     shape = shape,
                     clip = false,
                     ambientColor = if (darkGlass) Color(0x14000000) else Color(0x1F000000),
@@ -802,11 +833,13 @@ private fun DropletOverlay(
                     }
 
                     // 静止玻璃膜持续存在，避免按压开始 / 结束时闪变或出现第二颗胶囊。
+                    // 比整条底栏更亮的白玻璃，叠出「凸起、发亮」的选中态。
                     drawRect(
                         Brush.verticalGradient(
                             listOf(
-                                Color.White.copy(alpha = 0.16f * capsuleAlpha * highlightFactor),
-                                accent.copy(alpha = 0.08f * capsuleAlpha)
+                                Color.White.copy(alpha = (if (darkGlass) 0.40f else 0.82f) * capsuleAlpha * highlightFactor),
+                                accent.copy(alpha = 0.10f * capsuleAlpha),
+                                Color.White.copy(alpha = (if (darkGlass) 0.20f else 0.48f) * capsuleAlpha * highlightFactor)
                             )
                         )
                     )
@@ -830,8 +863,8 @@ private fun DropletOverlay(
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             listOf(
-                                Color.White.copy(alpha = (0.55f + 0.20f * p) * capsuleAlpha * borderFactor),
-                                Color.White.copy(alpha = (0.06f + 0.10f * p) * capsuleAlpha * borderFactor)
+                                Color.White.copy(alpha = (0.80f + 0.15f * p) * capsuleAlpha * borderFactor),
+                                Color.White.copy(alpha = (0.12f + 0.12f * p) * capsuleAlpha * borderFactor)
                             )
                         ),
                         topLeft = Offset(strokeW / 2f, strokeW / 2f),

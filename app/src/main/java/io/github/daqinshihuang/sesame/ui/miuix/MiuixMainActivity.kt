@@ -73,7 +73,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -570,6 +572,20 @@ fun HomeTab(activity: MiuixMainActivity) {
                 spotColor = if (darkCard) Color(0x2E000000) else Color(0x1F000000)
             )
             .background(liquidGlassCardBrush(), cardShape)
+            .drawBehind {
+                // 与 GlassCardColumn 一致的顶部柔光：状态卡也有玻璃受光面，不再扁平
+                drawRect(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = if (darkCard) 0.20f else 0.55f),
+                            Color.White.copy(alpha = if (darkCard) 0.05f else 0.06f),
+                            Color.Transparent
+                        ),
+                        startY = 0f,
+                        endY = size.height * 0.55f
+                    )
+                )
+            }
             .border(1.dp, cardBorder, cardShape)
             .padding(16.dp)
     ) {
