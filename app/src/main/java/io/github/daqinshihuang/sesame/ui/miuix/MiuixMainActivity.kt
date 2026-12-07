@@ -558,38 +558,10 @@ fun HomeTab(activity: MiuixMainActivity) {
     val darkCard = scheme.surface.luminance() < 0.35f
     val statusText = if (darkCard) Color(0xFFA5D6A7) else Color(0xFF2E7D32)
     val statusIcon = if (darkCard) Color(0xFF81C784) else Color(0xFF2E7D32)
-    val cardShape = RoundedCornerShape(24.dp)
-    val cardBorder = scheme.onSurface.copy(alpha = if (darkCard) 0.16f else 0.12f)
-
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .shadow(
-                elevation = 12.dp,
-                shape = cardShape,
-                clip = false,
-                ambientColor = if (darkCard) Color(0x1A000000) else Color(0x14000000),
-                spotColor = if (darkCard) Color(0x2E000000) else Color(0x1F000000)
-            )
-            .background(liquidGlassCardBrush(), cardShape)
-            .drawBehind {
-                // 与 GlassCardColumn 一致的顶部柔光：状态卡也有玻璃受光面，不再扁平
-                drawRect(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = if (darkCard) 0.20f else 0.55f),
-                            Color.White.copy(alpha = if (darkCard) 0.05f else 0.06f),
-                            Color.Transparent
-                        ),
-                        startY = 0f,
-                        endY = size.height * 0.55f
-                    )
-                )
-            }
-            .border(1.dp, cardBorder, cardShape)
-            .padding(16.dp)
+    GlassCardColumn(
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Column(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,

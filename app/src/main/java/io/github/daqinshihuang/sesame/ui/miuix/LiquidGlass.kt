@@ -228,12 +228,13 @@ object LiquidGlass {
         if (dark) Color(0xFF1C1D21) else Color(0xFFEFF2F6)
 
     /** 卡片参数：标准/增强只差模糊，颜色与描边保持一致。
-     *  surfaceTop/Bottom 取中等透明度 → 有实体的亮磨砂面板（不发灰、不成鬼影）；
-     *  玻璃灵动感靠顶部漫反射柔光 + 亮唇细线 + 干净亮描边 + 柔和投影，不靠硬光带或暗底带。 */
+     *  surfaceTop/Bottom 取中低透明度 → 清澈、近乎透底的亮玻璃；
+     *  highlight 现在是「铺满整卡的柔和受光」（不再是顶部光带，避免亮块）；
+     *  玻璃边界交给 border（一圈亮边）与柔和投影。 */
     internal fun cardSpec(level: GlassLevel): GlassSpec = when (level) {
         GlassLevel.OFF -> GlassSpec(0.96f, 0.96f, 0f, 0f, 0f, null)
-        GlassLevel.STANDARD -> GlassSpec(0.52f, 0.40f, 0.80f, 0.30f, 0.55f, null)
-        GlassLevel.ENHANCED -> GlassSpec(0.55f, 0.43f, 0.85f, 0.32f, 0.62f, 30f)
+        GlassLevel.STANDARD -> GlassSpec(0.38f, 0.30f, 0.90f, 0.38f, 0.28f, null)
+        GlassLevel.ENHANCED -> GlassSpec(0.40f, 0.32f, 0.92f, 0.40f, 0.30f, 30f)
     }
 
     /**
@@ -311,24 +312,24 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
             .then(
                 if (glass) {
                     Modifier.drawBehind {
-                        // 1) 顶部漫反射柔光：上半部均匀提亮，柔和不突兀（替代 v1.5.5 的硬光带）
+                        // 柔和整体受光：上半部微亮、向下渐隐，铺满整卡高度——
+                        // 关键是 endY = 整卡高度，渐变平缓无硬边，不会在中间截出一块亮白。
                         drawRect(
                             Brush.verticalGradient(
                                 colors = listOf(
                                     Color.White.copy(alpha = spec.highlight),
-                                    Color.White.copy(alpha = spec.highlight * 0.18f),
                                     Color.Transparent
                                 ),
                                 startY = 0f,
-                                endY = size.height * 0.48f
+                                endY = size.height
                             )
                         )
-                        // 2) 顶部亮唇：玻璃上沿一条极细亮线，模拟边缘聚光——灵动感的来源
-                        val lipPx = with(density) { 1.5.dp.toPx() }
+                        // 顶部极细亮唇：玻璃上沿聚光，强化边缘（很薄，不成块）
+                        val lipPx = with(density) { 1.dp.toPx() }
                         drawRect(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = 0.75f),
+                                    Color.White.copy(alpha = 0.55f),
                                     Color.Transparent
                                 ),
                                 startY = 0f,
@@ -351,12 +352,12 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
                                 scheme.primary.copy(alpha = 0.10f)
                             )
                         } else {
-                            // 浅色背景用亮玻璃 rim：顶/侧偏白（接高光），底部略带冷灰，
-                            // 既不融入白底，又比深灰描边更清亮通透。
+                            // 浅色背景用亮玻璃 rim：对角渐变（左上最亮→右下渐柔），
+                            // 勾勒玻璃边缘且不融入白底，比深灰描边清亮。
                             listOf(
                                 Color.White.copy(alpha = spec.borderStrong),
-                                Color(0xFFC9D0DC).copy(alpha = spec.borderWeak * 1.15f),
-                                Color.White.copy(alpha = spec.borderStrong * 0.75f)
+                                Color.White.copy(alpha = spec.borderStrong * 0.55f),
+                                Color(0xFFBFC6D2).copy(alpha = spec.borderWeak)
                             )
                         }
                     } else {
@@ -553,7 +554,7 @@ fun FloatingGlassNavBar(
                         )
                     }
             )
-            // 3) 顶部漫反射柔光：上沿柔和提亮，形成清亮的玻璃受光面（不画暗底带，避免显脏）
+            // 3) 顶部漫反射柔光：铺满整栏高度、平缓渐隐，避免在短底栏上截出亮带
             Box(
                 Modifier
                     .matchParentSize()
@@ -561,11 +562,11 @@ fun FloatingGlassNavBar(
                         drawRect(
                             Brush.verticalGradient(
                                 listOf(
-                                    Color.White.copy(alpha = if (darkGlass) 0.28f else 0.74f),
+                                    Color.White.copy(alpha = if (darkGlass) 0.22f else 0.50f),
                                     Color.Transparent
                                 ),
                                 startY = 0f,
-                                endY = size.height * 0.52f
+                                endY = size.height
                             )
                         )
                     }
