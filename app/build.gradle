@@ -167,8 +167,8 @@ dependencies {
     // Kotlin + Compose（miuix UI 重构基础）
     implementation "org.jetbrains.kotlin:kotlin-stdlib:${kotlinVersion}"
     implementation "androidx.activity:activity-compose:1.13.0"
-    implementation "top.yukonga.miuix.kmp:miuix-ui:0.9.5-rc04"
-    implementation "top.yukonga.miuix.kmp:miuix-preference:0.9.5-rc04"
+    implementation "top.yukonga.miuix.kmp:miuix-ui:0.9.5-rc05"
+    implementation "top.yukonga.miuix.kmp:miuix-preference:0.9.5-rc05"
     implementation "androidx.compose.material:material-icons-extended:1.7.8"
     // 真液态玻璃：背景采样、磨砂、边缘折射、高光与柔和投影
     implementation "io.github.kyant0:backdrop:2.0.2"

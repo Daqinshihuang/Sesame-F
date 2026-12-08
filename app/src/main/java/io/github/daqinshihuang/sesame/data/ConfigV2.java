@@ -1,8 +1,13 @@
 package io.github.daqinshihuang.sesame.data;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.JsonMappingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.Data;
 
+import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectModelField;
 import io.github.daqinshihuang.sesame.data.task.ModelTask;
 import io.github.daqinshihuang.sesame.model.normal.base.BaseModel;
 import io.github.daqinshihuang.sesame.entity.UserEntity;
@@ -357,6 +362,103 @@ public class ConfigV2 {
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    /**
+     * 清空所有账号配置里的黑名单勾选项。直接编辑 JSON，避免逐个 load 账号时把字段默认值、
+     * 当前账号状态或未知配置键意外带进去；仅识别代码中明确命名为黑名单的选择字段。
+     */
+    public static synchronized boolean resetAllBlacklists() {
+        Map<String, Set<String>> targets = new LinkedHashMap<>();
+        for (Map.Entry<String, ModelConfig> modelEntry : Model.getModelConfigMap().entrySet()) {
+            for (ModelField<?> field : modelEntry.getValue().getFields().values()) {
+                String name = field.getName();
+                boolean blacklist = field instanceof SelectModelField
+                        && ((name != null && name.contains("黑名单")) || "dontCollectList".equals(field.getCode()));
+                if (blacklist) {
+                    targets.computeIfAbsent(modelEntry.getKey(), key -> new LinkedHashSet<>()).add(field.getCode());
+                }
+            }
+        }
+        if (targets.isEmpty()) {
+            Log.record("黑名单重置跳过：模型尚未初始化");
+            return false;
+        }
+
+        List<File> files = new ArrayList<>();
+        File defaultFile = FileUtil.getDefaultConfigV2File();
+        if (defaultFile.exists()) {
+            files.add(defaultFile);
+        }
+        File[] accountDirs = FileUtil.CONFIG_DIRECTORY_FILE.listFiles();
+        if (accountDirs != null) {
+            for (File dir : accountDirs) {
+                File config = dir.isDirectory() ? new File(dir, "config_v2.json") : null;
+                if (config != null && config.isFile()) {
+                    files.add(config);
+                }
+            }
+        }
+
+        boolean allSucceeded = true;
+        int clearedItems = 0;
+        int changedFiles = 0;
+        for (File file : files) {
+            try {
+                String json = FileUtil.readFromFile(file);
+                if (StringUtil.isEmpty(json)) {
+                    continue;
+                }
+                JsonNode root = JsonUtil.copyMapper().readTree(json);
+                JsonNode groups = root == null ? null : root.get("modelFieldsMap");
+                if (!(groups instanceof ObjectNode)) {
+                    continue;
+                }
+                boolean fileChanged = false;
+                for (Map.Entry<String, Set<String>> target : targets.entrySet()) {
+                    JsonNode fields = groups.get(target.getKey());
+                    if (!(fields instanceof ObjectNode)) {
+                        continue;
+                    }
+                    for (String fieldCode : target.getValue()) {
+                        JsonNode field = fields.get(fieldCode);
+                        if (!(field instanceof ObjectNode)) {
+                            continue;
+                        }
+                        JsonNode value = field.get("value");
+                        if (value instanceof ArrayNode) {
+                            if (value.size() == 0) {
+                                continue;
+                            }
+                            clearedItems += value.size();
+                            ((ArrayNode) value).removeAll();
+                        } else {
+                            ((ObjectNode) field).putArray("value");
+                        }
+                        fileChanged = true;
+                    }
+                }
+                if (fileChanged) {
+                    String userId = file.equals(defaultFile) ? null : file.getParentFile().getName();
+                    FileUtil.backupConfigV2BeforeWrite(userId);
+                    if (!FileUtil.write2File(JsonUtil.toFormatJsonString(root), file)) {
+                        allSucceeded = false;
+                    } else {
+                        changedFiles++;
+                    }
+                }
+            } catch (Throwable t) {
+                allSucceeded = false;
+                Log.printStackTrace("黑名单重置处理配置失败", t);
+            }
+        }
+        // 磁盘清空后同步当前内存；否则下一次 save 会把旧勾选重新写回。
+        if (changedFiles > 0 && INSTANCE.init) {
+            load(currentUserId);
+        }
+        Log.record("黑名单重置" + (allSucceeded ? "完成" : "部分失败")
+                + "：取消勾选 " + clearedItems + " 项，更新配置 " + changedFiles + " 份");
+        return allSucceeded;
     }
 
     public static synchronized void unload() {

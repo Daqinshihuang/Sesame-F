@@ -7,8 +7,6 @@ import io.github.daqinshihuang.sesame.util.Log;
 
 import io.github.libxposed.service.XposedService;
 import io.github.libxposed.service.XposedServiceHelper;
-import io.github.daqinshihuang.sesame.data.RunType;
-import io.github.daqinshihuang.sesame.data.ViewAppInfo;
 import io.github.daqinshihuang.sesame.ui.HostBridge;
 
 /**
@@ -63,7 +61,7 @@ public class SesameApplication extends Application implements XposedServiceHelpe
 
     @Override
     public void onServiceDied(XposedService service) {
+        // 框架服务断连不等于模块被停用；保留最后已确认状态，由下一次完整探测更新。
         android.util.Log.i("SesameX", "onServiceDied");
-        ViewAppInfo.setRunTypeByCode(RunType.DISABLE.getCode());
     }
 }

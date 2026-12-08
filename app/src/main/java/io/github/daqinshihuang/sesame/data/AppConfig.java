@@ -8,6 +8,7 @@ import io.github.daqinshihuang.sesame.util.JsonUtil;
 import io.github.daqinshihuang.sesame.util.Log;
 
 import java.io.File;
+import java.util.Calendar;
 
 @Data
 public class AppConfig {
@@ -57,6 +58,11 @@ public class AppConfig {
     private Integer logKeepDays = 3;
     /** 日志窗口显示条数上限：查看器初始读多少条、超出丢弃最早多少条，默认 500 */
     private Integer logMaxEntries = 500;
+    /** 黑名单重置：到达指定周期的 00:00 后，清空所有账号配置中的黑名单勾选项 */
+    private Boolean blacklistResetEnabled = false;
+    private Integer blacklistResetDays = 1;
+    /** 下一次执行时间戳；0 表示尚未排期 */
+    private Long blacklistResetNextAt = 0L;
     private Boolean batteryPerm = true;
     /**
      * 夜间网络失败时是否点亮屏幕。
@@ -196,6 +202,33 @@ public class AppConfig {
 
     public Integer getLogMaxEntries() { return logMaxEntries; }
     public void setLogMaxEntries(Integer value) { logMaxEntries = value; }
+
+    public Boolean getBlacklistResetEnabled() { return blacklistResetEnabled; }
+    public void setBlacklistResetEnabled(Boolean value) {
+        blacklistResetEnabled = value;
+        if (!Boolean.TRUE.equals(value)) {
+            blacklistResetNextAt = 0L;
+        }
+    }
+
+    public Integer getBlacklistResetDays() { return blacklistResetDays; }
+    public void setBlacklistResetDays(Integer value) { blacklistResetDays = value; }
+
+    public Long getBlacklistResetNextAt() { return blacklistResetNextAt; }
+    public void setBlacklistResetNextAt(Long value) { blacklistResetNextAt = value; }
+
+    /** 从当前时间重新计算周期后的 00:00；1 天即下一个午夜，最长 30 天。 */
+    public void scheduleBlacklistResetFromNow() {
+        int days = blacklistResetDays == null ? 1 : Math.max(1, Math.min(30, blacklistResetDays));
+        blacklistResetDays = days;
+        Calendar next = Calendar.getInstance();
+        next.add(Calendar.DAY_OF_MONTH, days);
+        next.set(Calendar.HOUR_OF_DAY, 0);
+        next.set(Calendar.MINUTE, 0);
+        next.set(Calendar.SECOND, 0);
+        next.set(Calendar.MILLISECOND, 0);
+        blacklistResetNextAt = next.getTimeInMillis();
+    }
 
     public Boolean getBatteryPerm() { return batteryPerm; }
     public void setBatteryPerm(Boolean value) { batteryPerm = value; }

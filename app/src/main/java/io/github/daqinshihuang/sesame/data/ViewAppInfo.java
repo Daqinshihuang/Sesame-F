@@ -18,7 +18,8 @@ public final class ViewAppInfo {
 
     private static String appVersion = "";
 
-    private static RunType runType = RunType.DISABLE;
+    /** 初始为检测中：框架/宿主尚未回答时不能先误导为「已关闭」 */
+    private static volatile RunType runType = RunType.PACKAGE;
 
     private static Runnable runTypeListener = null;
 
@@ -56,13 +57,15 @@ public final class ViewAppInfo {
         return runType;
     }
 
+    /**
+     * 查询框架报告的模块启用状态。只返回本次探测结果，不改写界面缓存：
+     * 调用方还需给宿主状态回包留出时间，避免 IPC 暂时失败时把「已激活」闪成「已关闭」。
+     * 该方法可能阻塞，禁止在主线程调用。
+     */
     public static RunType checkRunType() {
-        if (runType != null) {
-            return runType;
-        }
         try {
             if (context == null) {
-                return runType = RunType.DISABLE;
+                return RunType.DISABLE;
             }
             ContentResolver contentResolver = context.getContentResolver();
             Uri uri = Uri.parse("content://me.weishu.exposed.CP/");
@@ -76,25 +79,19 @@ public final class ViewAppInfo {
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     context.startActivity(intent);
                 } catch (Throwable e1) {
-                    return runType = RunType.DISABLE;
+                    return RunType.DISABLE;
                 }
             }
             if (result == null) {
                 result = contentResolver.call(uri, "active", null, null);
             }
-
-            if (result == null) {
-                return runType = RunType.DISABLE;
+            if (result != null && result.getBoolean("active", false)) {
+                return RunType.MODEL;
             }
-            if (result.getBoolean("active", false)) {
-                return runType = RunType.MODEL;
-            }
-            return runType = RunType.DISABLE;
         } catch (Throwable t) {
-            // 读不到就按未激活处理，但失败原因必须留痕：用户报「模块未激活」时全靠这一行
             Log.printStackTrace(t);
         }
-        return runType = RunType.DISABLE;
+        return RunType.DISABLE;
     }
 
     public static void setRunTypeByCode(Integer runTypeCode) {

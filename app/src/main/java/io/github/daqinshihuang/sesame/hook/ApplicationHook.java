@@ -1790,7 +1790,34 @@ public class ApplicationHook {
         scheduledExecAt = 0;
     }
 
+    /** 黑名单周期重置：正常由 00:00 闹钟触发，初始化与任务 tick 作为漏闹钟补偿。 */
+    private static void resetBlacklistsIfDue() {
+        try {
+            if (!Boolean.TRUE.equals(AppConfig.INSTANCE.getBlacklistResetEnabled())) {
+                return;
+            }
+            Long nextAt = AppConfig.INSTANCE.getBlacklistResetNextAt();
+            if (nextAt == null || nextAt <= 0) {
+                // 旧配置或手工编辑导致排期缺失时只补排期，不在任意时刻突然清空。
+                AppConfig.INSTANCE.scheduleBlacklistResetFromNow();
+                AppConfig.save();
+                return;
+            }
+            if (System.currentTimeMillis() < nextAt) {
+                return;
+            }
+            if (ConfigV2.resetAllBlacklists()) {
+                AppConfig.INSTANCE.scheduleBlacklistResetFromNow();
+                AppConfig.save();
+                Log.record("下次黑名单重置时间：" + TimeUtil.getTimeStr(AppConfig.INSTANCE.getBlacklistResetNextAt()));
+            }
+        } catch (Throwable t) {
+            Log.printStackTrace("黑名单重置执行失败", t);
+        }
+    }
+
     public static void updateDay() {
+        resetBlacklistsIfDue();
         Calendar nowCalendar = Calendar.getInstance();
         try {
             int nowYear = nowCalendar.get(Calendar.YEAR);
@@ -2389,6 +2416,8 @@ public class ApplicationHook {
                     // 否则请求打在链路空档上，宿主会弹「连接失败，请确认网络设置」
                     new Thread(() -> {
                         try {
+                            // 必须在任务链之前清空，确保 00:00 后这一轮立即使用重置结果。
+                            resetBlacklistsIfDue();
                             acquireWifiLock();
                             awaitNetworkBeforeExec(WAKEUP_NETWORK_WAIT_MS);
                             executeGroup(null);

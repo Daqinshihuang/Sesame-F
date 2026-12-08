@@ -1,5 +1,6 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
+import android.content.Context
 import android.content.Intent
 import io.github.daqinshihuang.sesame.ui.HostBridge
 import android.os.Bundle
@@ -45,6 +46,7 @@ import androidx.compose.ui.window.Dialog
 import io.github.daqinshihuang.sesame.data.ConfigPreload
 import io.github.daqinshihuang.sesame.data.ConfigV2
 import io.github.daqinshihuang.sesame.data.GlobalConfigField
+import io.github.daqinshihuang.sesame.data.ViewAppInfo
 import io.github.daqinshihuang.sesame.data.Model
 import io.github.daqinshihuang.sesame.data.ModelField
 import io.github.daqinshihuang.sesame.data.ModelGroup
@@ -57,11 +59,16 @@ import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectModelField
 import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectOneModelField
 import io.github.daqinshihuang.sesame.entity.IdAndName
 import io.github.daqinshihuang.sesame.entity.KVNode
+import io.github.daqinshihuang.sesame.entity.UserEntity
 import io.github.daqinshihuang.sesame.util.FileUtil
 import io.github.daqinshihuang.sesame.util.JsonUtil
 import io.github.daqinshihuang.sesame.util.Log
 import io.github.daqinshihuang.sesame.util.StringUtil
 import io.github.daqinshihuang.sesame.util.ToastUtil
+import io.github.daqinshihuang.sesame.util.idMap.UserIdMap
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -150,6 +157,33 @@ class MiuixSettingsActivity : MiuixBaseActivity() {
     }
 }
 
+/** 导出文件名：用户名v版本号.MMdd[-当日递增序号]-[用户ID]-config_v2.json */
+private fun configExportFileName(context: Context, userId: String?): String {
+    val user = userId?.let { uid ->
+        UserIdMap.get(uid) ?: try {
+            val body = FileUtil.readFromFile(FileUtil.getSelfIdFile(uid))
+            if (body.isEmpty()) null
+            else JsonUtil.parseObject(body, UserEntity.UserDto::class.java)?.toEntity()
+        } catch (t: Throwable) {
+            Log.printStackTrace(t)
+            null
+        }
+    }
+    val rawName = user?.showName?.takeIf { it.isNotBlank() }
+        ?: user?.account?.takeIf { it.isNotBlank() }
+        ?: "默认"
+    val userName = rawName.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifEmpty { "默认" }
+    val date = SimpleDateFormat("MMdd", Locale.ROOT).format(Date())
+    // 同一天导出多项配置时，从第二份起在日期后添加 -1、-2…，避免重名且保留时间顺序。
+    val prefs = context.getSharedPreferences("config_export_names", Context.MODE_PRIVATE)
+    val sequenceKey = "sequence_$date"
+    val sequence = prefs.getInt(sequenceKey, 0)
+    prefs.edit().putInt(sequenceKey, sequence + 1).apply()
+    val sequenceSuffix = if (sequence == 0) "" else "-$sequence"
+    val accountId = userId ?: "默认"
+    return "${userName}v${ViewAppInfo.getAppVersion()}.$date$sequenceSuffix-[$accountId]-config_v2.json"
+}
+
 @Composable
 fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
     val context = LocalContext.current
@@ -200,7 +234,7 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                 title = "配置设置",
                 onBack = { activity.saveAndFinish() },
                 onImport = { importLauncher.launch("*/*") },
-                onExport = { exportLauncher.launch("[" + (userId ?: "默认") + "]-config_v2.json") },
+                onExport = { exportLauncher.launch(configExportFileName(context, userId)) },
                 onClear = { showDeleteDialog = true }
             )
         },

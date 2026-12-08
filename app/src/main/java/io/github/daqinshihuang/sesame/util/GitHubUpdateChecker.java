@@ -26,7 +26,7 @@ public final class GitHubUpdateChecker {
 
     /** 本仓库的 GitHub 地址；发版改仓库时只改这里 */
     private static final String RELEASES_API =
-            "https://api.github.com/repos/Daqinshihuang/Sesame-F/releases/latest";
+            "https://api.github.com/repos/Daqinshihuang/Sesame-F/releases?per_page=20";
 
     private static final String FALLBACK_RELEASES_URL =
             "https://github.com/Daqinshihuang/Sesame-F/releases/latest";
@@ -49,9 +49,9 @@ public final class GitHubUpdateChecker {
     }
 
     /**
-     * 后台线程检测更新；发现新版时回调（主线程）让界面刷新提示。
+     * 后台线程检测更新；发现新版时回调，调用方负责切到主线程刷新界面。
      *
-     * @param onUpdated 检测到新版后的回调（在主线程执行）；检测失败不回调
+     * @param onUpdated 检测到新版后的回调；检测失败不回调
      */
     public static void checkUpdate(final Runnable onUpdated) {
         final String currentVersion = ViewAppInfo.getAppVersion();
@@ -64,19 +64,31 @@ public final class GitHubUpdateChecker {
                 if (json == null) {
                     return;
                 }
-                JSONObject release = new JSONObject(json);
-                String tag = release.optString("tag_name", "");
-                if (tag.isEmpty()) {
+                JSONArray releases = new JSONArray(json);
+                JSONObject newestRelease = null;
+                String newestVersion = null;
+                for (int i = 0; i < releases.length(); i++) {
+                    JSONObject candidate = releases.optJSONObject(i);
+                    if (candidate == null || candidate.optBoolean("draft", false)) {
+                        continue;
+                    }
+                    String tag = candidate.optString("tag_name", "");
+                    String version = stripV(tag);
+                    if (version.isEmpty() || parseVersion(version) == null) {
+                        continue;
+                    }
+                    // releases/latest 不包含预发布；测试版也要参与比较，且不能依赖接口返回顺序。
+                    if (newestRelease == null || compareVersions(version, newestVersion) > 0) {
+                        newestRelease = candidate;
+                        newestVersion = version;
+                    }
+                }
+                if (newestRelease == null || !isUpdateAvailable(currentVersion, newestVersion)) {
                     return;
                 }
-                String latestVersion = tag.startsWith("v") || tag.startsWith("V")
-                        ? tag.substring(1) : tag;
-                String url = release.optString("html_url", "");
+                String url = newestRelease.optString("html_url", "");
                 latestReleaseUrl = url.isEmpty() ? FALLBACK_RELEASES_URL : url;
-                latestApkUrl = findUniversalApkUrl(release.optJSONArray("assets"));
-                if (!isUpdateAvailable(currentVersion, latestVersion)) {
-                    return;
-                }
+                latestApkUrl = findUniversalApkUrl(newestRelease.optJSONArray("assets"));
                 if (onUpdated != null) {
                     onUpdated.run();
                 }
@@ -115,27 +127,29 @@ public final class GitHubUpdateChecker {
         return fallback;
     }
 
-    /** 当前版本是否落后于最新 Release */
+    /** 当前版本是否落后于最新 Release（含预发布） */
     private static boolean isUpdateAvailable(String currentVersion, String latestVersion) {
-        String current = stripV(currentVersion);
-        String latest = stripV(latestVersion);
-        if (current.isEmpty() || latest.isEmpty()) {
-            return false;
+        return compareVersions(latestVersion, currentVersion) > 0;
+    }
+
+    /** 返回 left 与 right 的版本大小关系；无法解析时返回 0，避免误报更新。 */
+    private static int compareVersions(String leftVersion, String rightVersion) {
+        String left = stripV(leftVersion == null ? "" : leftVersion);
+        String right = stripV(rightVersion == null ? "" : rightVersion);
+        List<Integer> leftParts = parseVersion(left);
+        List<Integer> rightParts = parseVersion(right);
+        if (leftParts == null || rightParts == null) {
+            return 0;
         }
-        List<Integer> currentParts = parseVersion(current);
-        List<Integer> latestParts = parseVersion(latest);
-        if (currentParts == null || latestParts == null) {
-            return false;
-        }
-        int length = Math.max(currentParts.size(), latestParts.size());
+        int length = Math.max(leftParts.size(), rightParts.size());
         for (int i = 0; i < length; i++) {
-            int v1 = i < currentParts.size() ? currentParts.get(i) : 0;
-            int v2 = i < latestParts.size() ? latestParts.get(i) : 0;
-            if (v1 != v2) {
-                return v2 > v1;
+            int leftValue = i < leftParts.size() ? leftParts.get(i) : 0;
+            int rightValue = i < rightParts.size() ? rightParts.get(i) : 0;
+            if (leftValue != rightValue) {
+                return Integer.compare(leftValue, rightValue);
             }
         }
-        return false;
+        return 0;
     }
 
     private static String stripV(String version) {

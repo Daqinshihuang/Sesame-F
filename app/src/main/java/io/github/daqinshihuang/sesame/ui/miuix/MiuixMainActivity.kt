@@ -56,6 +56,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -108,6 +109,7 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.RadioButtonPreference
+import top.yukonga.miuix.kmp.preference.SliderPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import androidx.compose.ui.window.Dialog
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -121,8 +123,8 @@ class MiuixMainActivity : MiuixBaseActivity() {
 
     var runTypeText by mutableStateOf("")
 
-    /** 可观察的激活状态：HomeTab 等页面订阅它，onServiceBind/广播更新时自动重组刷新 */
-    var uiRunType by mutableStateOf<RunType>(RunType.DISABLE)
+    /** 可观察的激活状态：初始检测中，不能先渲染「已关闭」再等晚到的激活回包 */
+    var uiRunType by mutableStateOf<RunType>(RunType.PACKAGE)
     var hasPermission by mutableStateOf(false)
 
     /** 日志分类同时保存在 Activity 与本地 UI 状态中，分页切换和进程重建后都能恢复。 */
@@ -161,21 +163,26 @@ class MiuixMainActivity : MiuixBaseActivity() {
     /** 上次因令牌无效而补配对的时间,防止伪造回包触发频繁配对 */
     private var lastTokenRepairAt = 0L
 
+    /** 探测代际：忽略离开页面或重新进入前台后仍在途的旧框架查询 */
+    private var runTypeProbeGeneration = 0
+
     private lateinit var titleRunner: Runnable
 
     init {
-        /** 激活探测:仅当状态仍为 DISABLE 才显示未激活并周期性重试,避免覆盖晚到的 onServiceBind */
         titleRunner = Runnable {
-            if (ViewAppInfo.getRunType() == RunType.DISABLE) {
-                runTypeProbeTimes++
-                updateSubTitle(RunType.DISABLE)
-                if (runTypeProbeTimes < MAX_RUN_TYPE_PROBE_TIMES) {
-                    sendQueryBroadcast()
-                    handler.postDelayed(titleRunner, 3000)
-                }
-            } else {
+            if (uiRunType == RunType.MODEL) {
                 runTypeProbeTimes = 0
+                return@Runnable
             }
+            runTypeProbeTimes++
+            if (runTypeProbeTimes >= MAX_RUN_TYPE_PROBE_TIMES) {
+                // 连续探测均无激活证据才落定；框架一次 IPC 失败或宿主慢回包不会触发降级闪烁。
+                ViewAppInfo.setRunTypeByCode(RunType.DISABLE.getCode())
+                updateSubTitle(RunType.DISABLE)
+                return@Runnable
+            }
+            sendQueryBroadcast()
+            handler.postDelayed(titleRunner, 3000)
         }
     }
 
@@ -235,7 +242,7 @@ class MiuixMainActivity : MiuixBaseActivity() {
                                 }
                                 HostBridge.ensurePaired(context)
                                 handler.postDelayed({
-                                    if (ViewAppInfo.getRunType() == RunType.DISABLE) {
+                                    if (uiRunType != RunType.MODEL) {
                                         sendQueryBroadcast()
                                     }
                                 }, TOKEN_REPAIR_RETRY_DELAY_MS)
@@ -263,11 +270,12 @@ class MiuixMainActivity : MiuixBaseActivity() {
         // runType 被模块置为 MODEL（onModuleLoaded）时立即刷新界面，无需手动加载配置
         ViewAppInfo.setRunTypeListener {
             runOnUiThread {
-                handler.removeCallbacks(titleRunner)
+                if (ViewAppInfo.getRunType() == RunType.MODEL) {
+                    handler.removeCallbacks(titleRunner)
+                }
                 updateSubTitle(ViewAppInfo.getRunType())
             }
         }
-        ViewAppInfo.checkRunType()
         updateSubTitle(ViewAppInfo.getRunType())
         // GitHub 更新检测：发现新版时在首页横幅正中显示「有新版」
         GitHubUpdateChecker.checkUpdate {
@@ -311,12 +319,28 @@ class MiuixMainActivity : MiuixBaseActivity() {
         checkPermissionAndRefresh()
     }
 
-    /** 回到前台即重新探测，不能沿用上次宿主在线时留下的 MODEL 状态。 */
+    /** 回到前台重新确认；已确认激活时保持原状态，避免宿主尚未回包造成闪变。 */
     private fun probeRunType() {
         handler.removeCallbacks(titleRunner)
+        val generation = ++runTypeProbeGeneration
         runTypeProbeTimes = 0
-        ViewAppInfo.setRunTypeByCode(RunType.DISABLE.getCode())
-        updateSubTitle(RunType.DISABLE)
+        if (uiRunType != RunType.MODEL) {
+            ViewAppInfo.setRunTypeByCode(RunType.PACKAGE.getCode())
+            updateSubTitle(RunType.PACKAGE)
+        }
+        // ContentProvider/框架 IPC 可能阻塞，绝不能占用 Compose 主线程。
+        Thread({
+            val frameworkRunType = ViewAppInfo.checkRunType()
+            runOnUiThread {
+                if (generation != runTypeProbeGeneration) return@runOnUiThread
+                if (frameworkRunType == RunType.MODEL) {
+                    ViewAppInfo.setRunTypeByCode(RunType.MODEL.getCode())
+                    runTypeProbeTimes = 0
+                    handler.removeCallbacks(titleRunner)
+                    updateSubTitle(RunType.MODEL)
+                }
+            }
+        }, "run-type-probe").start()
         sendQueryBroadcast()
         handler.postDelayed(titleRunner, 3000)
     }
@@ -370,7 +394,7 @@ class MiuixMainActivity : MiuixBaseActivity() {
         runTypeText = when (runType) {
             RunType.DISABLE -> ViewAppInfo.getAppTitle() + "【" + getString(R.string.disable) + "】"
             RunType.MODEL -> ViewAppInfo.getAppTitle() + "【" + getString(R.string.activated) + "】"
-            RunType.PACKAGE -> ViewAppInfo.getAppTitle() + "【" + getString(R.string.loading) + "】"
+            RunType.PACKAGE -> ViewAppInfo.getAppTitle() + "【检测中】"
         }
     }
 
@@ -440,6 +464,8 @@ class MiuixMainActivity : MiuixBaseActivity() {
     override fun onDestroy() {
         super.onDestroy()
         handler.removeCallbacks(titleRunner)
+        runTypeProbeGeneration++
+        ViewAppInfo.setRunTypeListener(null)
         try {
             unregisterReceiver(broadcastReceiver)
         } catch (e: Exception) {
@@ -591,7 +617,11 @@ fun HomeTab(activity: MiuixMainActivity) {
                     modifier = Modifier.align(Alignment.CenterStart)
                 )
                 Text(
-                    text = if (activated) "已激活" else "已关闭",
+                    text = when (activity.uiRunType) {
+                        RunType.MODEL -> "已激活"
+                        RunType.PACKAGE -> "检测中"
+                        RunType.DISABLE -> "已关闭"
+                    },
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
                     color = statusText,
@@ -954,6 +984,43 @@ fun LogRetentionSettings(onReloadConfig: () -> Unit) {
                     .fillMaxWidth()
                     .focusRequester(maxEntriesFocus)
                     .padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+        }
+
+        var blacklistReset by remember {
+            mutableStateOf(AppConfig.INSTANCE.blacklistResetEnabled ?: false)
+        }
+        SwitchPreference(
+            title = "黑名单重置",
+            summary = "自动取消勾选所有黑名单（按时间00:00时执行）",
+            checked = blacklistReset,
+            onCheckedChange = { enabled ->
+                blacklistReset = enabled
+                AppConfig.INSTANCE.blacklistResetEnabled = enabled
+                if (enabled) {
+                    AppConfig.INSTANCE.scheduleBlacklistResetFromNow()
+                }
+                AppConfig.save()
+                onReloadConfig()
+            }
+        )
+        if (blacklistReset) {
+            var resetDays by remember {
+                mutableFloatStateOf((AppConfig.INSTANCE.blacklistResetDays ?: 1).toFloat())
+            }
+            SliderPreference(
+                title = "黑名单重置周期",
+                summary = "到达所选周期后的 00:00 执行",
+                value = resetDays,
+                valueRange = 1f..30f,
+                valueText = "${resetDays.roundToInt()} 天",
+                onValueChange = { resetDays = it },
+                onValueChangeFinished = {
+                    AppConfig.INSTANCE.blacklistResetDays = resetDays.roundToInt().coerceIn(1, 30)
+                    AppConfig.INSTANCE.scheduleBlacklistResetFromNow()
+                    AppConfig.save()
+                    onReloadConfig()
+                }
             )
         }
     }
