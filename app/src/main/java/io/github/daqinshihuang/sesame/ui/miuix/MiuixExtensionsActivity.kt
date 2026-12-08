@@ -169,6 +169,7 @@ fun ExtensionsScreen(activity: MiuixExtensionsActivity) {
                                 value = inputText,
                                 onValueChange = { inputText = it },
                                 label = "路径ID",
+                                colors = liquidTextFieldColors(),
                                 modifier = Modifier.fillMaxWidth()
                             )
                             Spacer(Modifier.height(8.dp))

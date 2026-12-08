@@ -889,6 +889,7 @@ fun LogRetentionSettings(onReloadConfig: () -> Unit) {
                     }
                 },
                 label = "",
+                colors = liquidTextFieldColors(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(keepDaysFocus)
@@ -921,6 +922,7 @@ fun LogRetentionSettings(onReloadConfig: () -> Unit) {
                     }
                 },
                 label = "",
+                colors = liquidTextFieldColors(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(maxEntriesFocus)
@@ -1249,6 +1251,7 @@ fun ConfigTab(activity: MiuixMainActivity) {
                 },
                 // 不要 label：它会作为浮动小标题显示在输入框内部（与上方行标题重复）；单位说明放到上面的 summary 里
                 label = "",
+                colors = liquidTextFieldColors(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp)

@@ -297,6 +297,7 @@ private fun ScheduleEditor(
                         value = timesMap[code] ?: "",
                         onValueChange = { timesMap[code] = it },
                         label = "执行时间",
+                        colors = liquidTextFieldColors(),
                         modifier = Modifier
                             .width(150.dp)
                             .padding(start = 8.dp)

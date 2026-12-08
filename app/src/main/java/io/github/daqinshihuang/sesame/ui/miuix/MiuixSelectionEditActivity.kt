@@ -355,10 +355,9 @@ fun SelectionEditContent(
                         .padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextField(
+                    LiquidGlassSearchField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        label = "",
                         modifier = Modifier.weight(1f),
                         leadingIcon = {
                             top.yukonga.miuix.kmp.basic.Icon(
@@ -479,6 +478,7 @@ fun SelectionEditContent(
                                                 dirty = true
                                             },
                                             label = "",
+                                            colors = liquidTextFieldColors(),
                                             modifier = Modifier.fillMaxWidth()
                                         )
                                     }

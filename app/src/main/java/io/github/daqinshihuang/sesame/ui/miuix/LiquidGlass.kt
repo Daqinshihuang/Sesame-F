@@ -1163,15 +1163,9 @@ fun GlassCapsule(
                 )
                 val strokeW = 1.dp.toPx()
                 val radius = (minOf(size.width, size.height) - strokeW) * 0.5f
-                // 上缘白高光、下缘中性灰：白底页面上边缘才完整，不会糊成一片
+                // 与搜索框一致的一整圈中性描边：胶囊轮廓完整，不会只剩一道灰色弧线
                 drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.95f),
-                            Color.White.copy(alpha = if (dark) 0.22f else 0.45f),
-                            Color(0xFF8E9AAB).copy(alpha = if (dark) 0.35f else 0.55f)
-                        )
-                    ),
+                    color = scheme.onSurface.copy(alpha = if (dark) 0.30f else 0.12f),
                     topLeft = Offset(strokeW / 2f, strokeW / 2f),
                     size = Size(size.width - strokeW, size.height - strokeW),
                     cornerRadius = CornerRadius(radius),
@@ -1242,10 +1236,11 @@ internal fun liquidTextFieldColors(): TextFieldColors {
     val fill = scheme.onSurface
         .copy(alpha = if (dark) 0.06f else 0.015f)
         .compositeOver(scheme.surface)
+    // 边框也用中性灰：默认的 primary 会在展开输入时出现一圈蓝色，和玻璃风格冲突
     return TextFieldDefaults.textFieldColors(
         backgroundColor = fill,
         labelColor = scheme.onSurfaceVariantSummary,
-        borderColor = scheme.primary
+        borderColor = scheme.onSurface.copy(alpha = if (dark) 0.30f else 0.12f)
     )
 }
 

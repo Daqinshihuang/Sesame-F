@@ -357,6 +357,7 @@ private fun ActionBar(
                 value = input,
                 onValueChange = onInputChange,
                 label = "请输入「${Agreement.ACCEPT_PHRASE}」",
+                colors = liquidTextFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
 
