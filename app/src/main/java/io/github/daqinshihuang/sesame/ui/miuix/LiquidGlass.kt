@@ -614,18 +614,19 @@ fun FloatingGlassNavBar(
             backdrop = requireNotNull(backdrop),
             shape = { shape },
             effects = {
+                // c001apk 的整栏以柔和磨砂为主；折射只给选中液滴，避免文字被拉成波浪。
                 liquidGlassEffects(
-                    blurRadius = 2.dp,
-                    refract = canRefract,
+                    blurRadius = 10.dp,
+                    refract = false,
                     brightness = 0f,
                     saturation = 0.65f
                 )
             },
             highlight = {
                 Highlight(
-                    width = 1.4.dp,
-                    blurRadius = 0.8.dp,
-                    alpha = if (darkGlass) 0.60f else 1f
+                    width = 0.8.dp,
+                    blurRadius = 0.5.dp,
+                    alpha = if (darkGlass) 0.40f else 0.65f
                 )
             },
             shadow = {
@@ -634,30 +635,24 @@ fun FloatingGlassNavBar(
                     color = Color.Black.copy(alpha = if (darkGlass) 0.26f else 0.14f)
                 )
             },
-            innerShadow = {
-                InnerShadow(
-                    radius = 8.dp,
-                    offset = DpOffset(0.dp, 4.dp),
-                    color = Color.White.copy(alpha = if (darkGlass) 0.08f else 0.18f)
-                )
-            },
             onDrawSurface = {
-                // 无主体填充，仅描边；滚动内容直接透过玻璃主体显示。
-                val strokeW = 0.9.dp.toPx()
+                // 轻薄磨砂层用来压住文字干扰；不再有整栏折射与厚白边。
+                drawRect(Color.White.copy(alpha = if (darkGlass) 0.06f else 0.22f))
+                val strokeW = 0.8.dp.toPx()
                 val radius = size.height * 0.5f
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         if (darkGlass) {
                             listOf(
-                                Color.White.copy(alpha = 0.42f),
-                                Color.White.copy(alpha = 0.10f),
-                                Color.White.copy(alpha = 0.28f)
+                                Color.White.copy(alpha = 0.30f),
+                                Color.White.copy(alpha = 0.08f),
+                                Color.White.copy(alpha = 0.20f)
                             )
                         } else {
                             listOf(
-                                Color.White.copy(alpha = 0.98f),
-                                Color(0xFFB8C4D4).copy(alpha = 0.42f),
-                                Color.White.copy(alpha = 0.82f)
+                                Color.White.copy(alpha = 0.70f),
+                                Color(0xFFB8C4D4).copy(alpha = 0.22f),
+                                Color.White.copy(alpha = 0.55f)
                             )
                         }
                     ),
@@ -955,12 +950,13 @@ private fun DropletOverlay(
             backdrop = requireNotNull(backdrop),
             shape = { shape },
             effects = {
-                // 与整条底栏同档磨砂，避免选中胶囊里出现一块更清晰的异物。
+                // 折射集中在液滴边缘，中心由浅亮玻璃层保持干净。
                 liquidGlassEffects(
-                    blurRadius = 2.dp,
+                    blurRadius = 6.dp,
                     refract = canRefract,
                     brightness = 0f,
-                    saturation = 0.65f
+                    saturation = 0.65f,
+                    refractionScale = 0.55f
                 )
             },
             highlight = {
@@ -983,11 +979,11 @@ private fun DropletOverlay(
                     Brush.verticalGradient(
                         listOf(
                             Color.White.copy(
-                                alpha = (if (darkGlass) 0.10f else 0.22f) * capsuleAlpha * highlightFactor
+                                alpha = (if (darkGlass) 0.18f else 0.46f) * capsuleAlpha * highlightFactor
                             ),
                             Color.Transparent,
                             Color.White.copy(
-                                alpha = (if (darkGlass) 0.04f else 0.05f) * capsuleAlpha * highlightFactor
+                                alpha = (if (darkGlass) 0.08f else 0.18f) * capsuleAlpha * highlightFactor
                             )
                         )
                     )
