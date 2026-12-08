@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Data;
 
 import io.github.daqinshihuang.sesame.data.task.ModelTask;
+import io.github.daqinshihuang.sesame.model.normal.base.BaseModel;
 import io.github.daqinshihuang.sesame.entity.UserEntity;
 import io.github.daqinshihuang.sesame.util.*;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
@@ -261,6 +262,7 @@ public class ConfigV2 {
     public static synchronized ConfigV2 load(String userId) {
         String userName = "";
         File configV2File = null;
+        boolean inheritModuleEnabled = false;
         try {
             if (StringUtil.isEmpty(userId)) {
                 configV2File = FileUtil.getDefaultConfigV2File();
@@ -274,6 +276,13 @@ public class ConfigV2 {
                     userName = userEntity.getShowName();
                 }
             }
+            // 切号时新账号的配置是从「默认」模板复制的，模板里往往还是「模块已关闭」；
+            // 模块总开关是使用者对所有账号的统一意图，新配置直接沿用上一账号的开关，
+            // 否则切号后会立刻提示「芝麻粒已禁用」并停摆，只能强停支付宝再开。
+            boolean freshConfig = !configV2File.exists();
+            inheritModuleEnabled = freshConfig
+                    && currentUserId != null && !currentUserId.equals(userId)
+                    && isModuleEnabled();
             currentUserId = userId;
             Log.record("加载配置: " + userName);
             if (configV2File.exists()) {
@@ -325,9 +334,29 @@ public class ConfigV2 {
         clampAllFields();
         INSTANCE.setInit(true);
         captureBaseline();
+        if (inheritModuleEnabled && configV2File != null) {
+            BaseModel baseModel = Model.getModel(BaseModel.class);
+            if (baseModel != null && !Boolean.TRUE.equals(baseModel.getEnableField().getValue())) {
+                baseModel.getEnableField().setValue(true);
+                String json = INSTANCE.toSaveStr();
+                FileUtil.write2File(json, configV2File);
+                captureBaseline();
+                Log.record("切号沿用模块总开关: 已启用 " + userName);
+            }
+        }
         // 记下本次同步到的文本，供 save() 判断磁盘是否被别的进程改过
         lastSyncedText = configV2File != null && configV2File.exists() ? FileUtil.readFromFile(configV2File) : null;
         return INSTANCE;
+    }
+
+    /** 当前内存里的模块总开关；未初始化或读取失败时按关闭处理 */
+    private static boolean isModuleEnabled() {
+        try {
+            BaseModel baseModel = Model.getModel(BaseModel.class);
+            return baseModel != null && Boolean.TRUE.equals(baseModel.getEnableField().getValue());
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     public static synchronized void unload() {

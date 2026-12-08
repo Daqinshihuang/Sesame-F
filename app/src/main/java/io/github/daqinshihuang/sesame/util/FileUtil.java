@@ -824,51 +824,38 @@ public class FileUtil {
         return cityCodeFile;
     }
     
-    public static File getRuntimeLogFile() {
-        File runtimeLogFile = getFile(LOG_DIRECTORY_FILE, Log.getLogFileName("runtime"));
-        return ensureFileExists(runtimeLogFile);
+    /**
+     * 某类日志的所有分段文件（按文件名升序＝时间升序）。
+     * <p>日志按「1 小时 / 4MB」切段，文件名形如 {@code forest.20261208-201012.345.log}；
+     * 旧版单日文件 {@code forest.2026-12-08.log} 也一并返回，便于过渡期继续查看。
+     */
+    public static List<File> getLogFiles(String prefix) {
+        List<File> result = new ArrayList<>();
+        File[] files = LOG_DIRECTORY_FILE.listFiles();
+        if (files == null) {
+            return result;
+        }
+        String head = prefix + ".";
+        for (File file : files) {
+            String name = file.getName();
+            if (file.isFile() && name.startsWith(head) && name.endsWith(".log")) {
+                result.add(file);
+            }
+        }
+        result.sort(Comparator.comparing(File::getName));
+        return result;
     }
-    
-    public static File getDebugLogFile() {
-        File debugLogFile = getFile(LOG_DIRECTORY_FILE, Log.getLogFileName("debug"));
-        return ensureFileExists(debugLogFile);
+
+    /** 某类日志的最新分段；还没有任何日志时返回 null（不创建空文件） */
+    public static File getLatestLogFile(String prefix) {
+        List<File> files = getLogFiles(prefix);
+        return files.isEmpty() ? null : files.get(files.size() - 1);
     }
-    
-    public static File getForestLogFile() {
-        File forestLogFile = getFile(LOG_DIRECTORY_FILE, Log.getLogFileName("forest"));
-        return ensureFileExists(forestLogFile);
-    }
-    
-    public static File getFarmLogFile() {
-        File farmLogFile = getFile(LOG_DIRECTORY_FILE, Log.getLogFileName("farm"));
-        return ensureFileExists(farmLogFile);
-    }
-    
-    public static File getOtherLogFile() {
-        File otherLogFile = getFile(LOG_DIRECTORY_FILE, Log.getLogFileName("other"));
-        return ensureFileExists(otherLogFile);
-    }
-    
-    public static File getGoldenBeansLogFile() {
-        File goldenBeansLogFile = getFile(LOG_DIRECTORY_FILE, Log.getLogFileName("goldenbeans"));
-        return ensureFileExists(goldenBeansLogFile);
-    }
-    
-    public static File getErrorLogFile() {
-        File errorLogFile = getFile(LOG_DIRECTORY_FILE, Log.getLogFileName("error"));
-        return ensureFileExists(errorLogFile);
-    }
-    
     public static void clearLog() {
         File[] files = LOG_DIRECTORY_FILE.listFiles();
         if (files == null) {
             return;
         }
-        SimpleDateFormat sdf = Log.DATE_FORMAT_THREAD_LOCAL.get();
-        if (sdf == null) {
-            sdf = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault());
-        }
-        String today = sdf.format(new Date());
         // 保留天数：注入进程与模块 App 共用同一份 appConfig.json，未加载时取默认 3 天
         int keepDays = 3;
         try {
@@ -881,32 +868,50 @@ public class FileUtil {
         }
         long cutoffMillis = System.currentTimeMillis() - (long) keepDays * 24 * 60 * 60_000L;
         for (File file : files) {
-            String name = file.getName();
-            if (name.endsWith(today + ".log")) {
-                // 当天文件只清失控的超大文件（>100MB），正常情况保留
-                if (file.length() < 104_857_600) {
-                    continue;
-                }
-            } else {
-                // 文件名里的日期早于保留窗口（keepDays 天前）才删；解析不出日期的旧文件一并删
-                int dot = name.indexOf('.');
-                if (dot > 0) {
-                    try {
-                        Date fileDate = sdf.parse(name.substring(0, dot));
-                        if (fileDate == null || fileDate.getTime() >= cutoffMillis) {
-                            continue;
-                        }
-                    } catch (Throwable ignored) {
-                        // 日期解析失败按过期处理，删除
-                    }
-                }
+            if (!file.isFile()) {
+                continue;
             }
-            try {
-                file.delete();
+            // 单文件失控（旧版单日文件可能涨到几十 MB）时优先清掉
+            if (file.length() >= 104_857_600L) {
+                safeDelete(file);
+                continue;
             }
-            catch (Exception e) {
-                Log.printStackTrace(e);
+            // 分段名 forest.20261208-201012.345.log / 旧名 forest.2026-12-08.log：
+            // 日期在第一个点之后。此前误把前缀当日期解析，导致所有非当天日志被直接删除
+            Date fileDate = parseLogFileDate(file.getName());
+            if (fileDate == null || fileDate.getTime() >= cutoffMillis) {
+                // 解析不出日期的一律不删，避免误删同目录的其它文件
+                continue;
             }
+            safeDelete(file);
+        }
+    }
+
+    private static void safeDelete(File file) {
+        try {
+            file.delete();
+        } catch (Exception e) {
+            Log.printStackTrace(e);
+        }
+    }
+
+    /** 从日志文件名解析起始日期；新命名带毫秒，旧命名只有年月日 */
+    private static Date parseLogFileDate(String name) {
+        int dot = name.indexOf('.');
+        if (dot <= 0 || dot + 1 >= name.length()) {
+            return null;
+        }
+        String stamp = name.substring(dot + 1);
+        if (stamp.endsWith(".log")) {
+            stamp = stamp.substring(0, stamp.length() - 4);
+        }
+        try {
+            if (stamp.length() >= 9 && stamp.charAt(8) == '-') {
+                return new SimpleDateFormat("yyyyMMdd-HHmmss.SSS", Locale.US).parse(stamp);
+            }
+            return new SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(stamp);
+        } catch (Throwable ignored) {
+            return null;
         }
     }
     

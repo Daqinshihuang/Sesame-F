@@ -61,7 +61,6 @@ public class AntOrchard extends ModelTask {
     private SelectModelField orchardSpreadManureSceneList;
     private IntegerModelField orchardSpreadManureCount;
 
-    private BooleanModelField orchardPlantNew;
     private BooleanModelField drawGameCenterAward;
     private BooleanModelField receiveOrchardGameStay;
     private ChoiceModelField driveAnimalType;

@@ -91,7 +91,6 @@ public class AntSports extends ModelTask {
     private BooleanModelField awardspecialActivityReceive;
 
     //private SelectModelField neverLandOptions;
-    private ChoiceModelField energyStrategy;
 
     @Override
     public String getName() {

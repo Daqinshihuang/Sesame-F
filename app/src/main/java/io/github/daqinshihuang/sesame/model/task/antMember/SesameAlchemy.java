@@ -458,7 +458,7 @@ public class SesameAlchemy {
             // 金豆苗收取：调 index 时服务端自动结算，sproutCollectedDelta 为本轮收取量
             int sproutDelta = index.optInt("sproutCollectedDelta", 0);
             if (sproutDelta > 0) {
-                Log.other("炼金金豆🌱金豆苗收取#获得[" + sproutDelta + "金豆]");
+                Log.goldenBeans("炼金金豆🌱金豆苗收取#获得[" + sproutDelta + "金豆]");
             }
 
             if (doTask) {
@@ -549,7 +549,7 @@ public class SesameAlchemy {
                     }
                 }
             }
-            Log.other("炼金金豆🎁每日签到#获得[" + awardCount + "金豆]");
+            Log.goldenBeans("炼金金豆🎁每日签到#获得[" + awardCount + "金豆]");
             return true;
         } catch (Throwable t) {
             Log.i(TAG, "zhimaSign err:");
@@ -591,7 +591,7 @@ public class SesameAlchemy {
                     final String gameChannel = "GOLDENBEAN_ZHIMA";
                     int rightsTimes = task.optInt("rightsTimes", 0);
                     int rightsTimesLimit = Math.max(1, task.optInt("rightsTimesLimit", 1));
-                    Log.other("炼金金豆🎮[" + title + "]状态=" + taskStatus
+                    Log.goldenBeans("炼金金豆🎮[" + title + "]状态=" + taskStatus
                             + " 进度=" + rightsTimes + "/" + rightsTimesLimit
                             + " 奖励=" + task.optString("awardCount"));
                     if ("RECEIVED".equals(taskStatus)) {
@@ -740,7 +740,7 @@ public class SesameAlchemy {
             if (appId == null) {
                 String unknownFlag = "SesameAlchemy::gameUnknown_" + taskId;
                 if (!Status.hasFlagToday(unknownFlag)) {
-                    Log.other("炼金金豆🎮[" + title + "]#暂无已知上报通道，需人工完成一次后才有记录");
+                    Log.goldenBeans("炼金金豆🎮[" + title + "]#暂无已知上报通道，需人工完成一次后才有记录");
                     Status.flagToday(unknownFlag);
                 }
                 return;
@@ -761,7 +761,7 @@ public class SesameAlchemy {
                 Log.i("炼金金豆🎮[" + title + "]#厂商上报失败，渠道=" + gameChannel);
                 return; // 不打标记：换个渠道或下次启动再试
             }
-            Log.other("炼金金豆🎮[" + title + "]#厂商上报 " + done + "/3，渠道=" + gameChannel);
+            Log.goldenBeans("炼金金豆🎮[" + title + "]#厂商上报 " + done + "/3，渠道=" + gameChannel);
             Status.flagToday("SesameAlchemy::game_" + taskId);
         }
         catch (Throwable t) {
@@ -788,7 +788,7 @@ public class SesameAlchemy {
             JSONArray taskList = jo.optJSONArray("taskList");
             if (taskList == null) {
                 // 列表异常时不要静默当成「没进展」，留一行日志便于排查
-                Log.other("炼金金豆🔄回查[" + title + "]#任务列表为空，第" + round + "轮");
+                Log.goldenBeans("炼金金豆🔄回查[" + title + "]#任务列表为空，第" + round + "轮");
                 continue;
             }
             boolean found = false;
@@ -801,7 +801,7 @@ public class SesameAlchemy {
                 String status = task.optString("taskStatus");
                 int times = task.optInt("rightsTimes", 0);
                 int limit = Math.max(1, task.optInt("rightsTimesLimit", 1));
-                Log.other("炼金金豆🔄回查[" + title + "]第" + round + "轮 状态=" + status + " 进度=" + times + "/" + limit);
+                Log.goldenBeans("炼金金豆🔄回查[" + title + "]第" + round + "轮 状态=" + status + " 进度=" + times + "/" + limit);
                 if ("RECEIVED".equals(status)) {
                     return;
                 }
@@ -815,7 +815,7 @@ public class SesameAlchemy {
             }
             if (!found) {
                 // 任务已不在列表里（通常代表当天被处理完），没必要继续查
-                Log.other("炼金金豆🔄回查[" + title + "]#任务已不在列表，停止回查");
+                Log.goldenBeans("炼金金豆🔄回查[" + title + "]#任务已不在列表，停止回查");
                 return;
             }
         }
@@ -847,7 +847,7 @@ public class SesameAlchemy {
             TimeUtil.sleep(500);
             MessageUtil.checkResultCodeAndMarkTaskBlackList("GoldenBeansTaskList", title, jo);
             if (MessageUtil.checkSuccess(TAG, jo)) {
-                Log.other("炼金金豆🧾完成任务[" + title + "]" + progress);
+                Log.goldenBeans("炼金金豆🧾完成任务[" + title + "]" + progress);
                 return true;
             }
         } catch (Throwable t) {
@@ -867,7 +867,7 @@ public class SesameAlchemy {
             MessageUtil.checkResultCodeAndMarkTaskBlackList("GoldenBeansTaskList", title, jo);
             if (MessageUtil.checkSuccess(TAG, jo)) {
                 int recvGot = jo.optInt("incAwardCount", 0);
-                Log.other("炼金金豆🎁领取奖励[" + title + "]#获得[" + recvGot + "金豆]");
+                Log.goldenBeans("炼金金豆🎁领取奖励[" + title + "]#获得[" + recvGot + "金豆]");
                 return true;
             }
         } catch (Throwable t) {
@@ -947,7 +947,7 @@ public class SesameAlchemy {
             }
             int manureCost = jo.optInt("manureCost", 0);
             int newRemainQuota = jo.optInt("remainQuota", -1);
-            Log.other("炼金金豆💰芝麻粒换金豆#消耗[" + manureCost + "芝麻粒]获得[" + beanDelta + "金豆]"
+            Log.goldenBeans("炼金金豆💰芝麻粒换金豆#消耗[" + manureCost + "芝麻粒]获得[" + beanDelta + "金豆]"
                     + (newRemainQuota >= 0 ? "#今日剩余额度[" + newRemainQuota + "]" : ""));
         } catch (Throwable t) {
             Log.i(TAG, "exchangeManure err:");

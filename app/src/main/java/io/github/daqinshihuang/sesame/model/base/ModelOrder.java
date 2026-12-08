@@ -28,6 +28,7 @@ import io.github.daqinshihuang.sesame.model.task.localTheme.LocalTheme;
 import io.github.daqinshihuang.sesame.model.task.luckCard.LuckCardStatus;
 import io.github.daqinshihuang.sesame.model.task.omegakoiTown.OmegakoiTown;
 import io.github.daqinshihuang.sesame.model.task.other.OtherTask;
+import io.github.daqinshihuang.sesame.model.task.friendManage.FriendManage;
 import io.github.daqinshihuang.sesame.model.task.plantingFlowers.PlantingFlowers;
 import io.github.daqinshihuang.sesame.model.task.promoprodRewards.PromoprodRewards;
 import io.github.daqinshihuang.sesame.model.task.protectEcology.ProtectEcology;
@@ -62,6 +63,7 @@ public class ModelOrder {
         clazzList.add(ConsumeGold.class);
         clazzList.add(goldenbeans.class);
         clazzList.add(OtherTask.class);
+        clazzList.add(FriendManage.class);
         clazzList.add(VideoRewards.class);
         clazzList.add(YouthPrivilege.class);
         clazzList.add(DayDaySave.class);

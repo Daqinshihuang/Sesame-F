@@ -1117,8 +1117,8 @@ public class ApplicationHook {
 
                 boolean enableModule = Model.getModel(BaseModel.class).getEnableField().getValue();
                 if (!enableModule) {
-                    Log.record("芝麻粒已禁用");
-                    Toast.show("芝麻粒已禁用");
+                    Log.record("芝麻粒-F已禁用");
+                    Toast.show("芝麻粒-F已禁用");
                     return false;
                 }
                 if (io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getBatteryPerm() && !init && !PermissionUtil.checkBatteryPermissions()) {
@@ -1159,7 +1159,7 @@ public class ApplicationHook {
                         + "，切号间隔：" + AccountSwitchConfig.getAccountSwitchIntervalMinutes() + " 分钟"
                         + "，轮次间隔：" + AccountSwitchConfig.getAccountSwitchRoundIntervalMinutes() + " 分钟"
                         + "，账号数：" + AccountSwitchConfig.getAccountSwitchAccounts().size());
-                Toast.show("芝麻粒加载成功");
+                Toast.show("芝麻粒-F已启用");
                 init = true;
             }
             offline = false;
@@ -1191,7 +1191,7 @@ public class ApplicationHook {
             return true;
         } catch (Throwable th) {
             Log.err(TAG, "startHandler err:", th);
-            Toast.show("芝麻粒加载失败");
+            Toast.show("芝麻粒-F加载失败");
             return false;
         } finally {
             // 无论成功/失败/未登录，都复位守卫，允许后续（如切号）再次触发重载

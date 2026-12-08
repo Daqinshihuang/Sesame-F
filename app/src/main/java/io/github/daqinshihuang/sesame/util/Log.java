@@ -10,6 +10,7 @@ import com.elvishew.xlog.printer.file.backup.NeverBackupStrategy;
 import com.elvishew.xlog.printer.file.clean.NeverCleanStrategy;
 import com.elvishew.xlog.printer.file.naming.FileNameGenerator;
 
+import java.io.File;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -248,8 +249,9 @@ public class Log {
      * <p>运行日志不再双写一份——它只承载流程（模块线程的流程日志由 {@link #beginModule} 决定 tag），
      * 模块结果统一到分类页查看。
      */
-    private static void writeModuleLog(String s, boolean toFile, Logger fileTarget) {
-        if (!toFile) {
+    private static void writeModuleLog(String s, Boolean toFile, Logger fileTarget) {
+        // 开关可能因旧配置里写成 null 而为空：按关闭处理，避免拆箱 NPE 把整条日志吞掉
+        if (!Boolean.TRUE.equals(toFile)) {
             return;
         }
         fileTarget.i(withUser(s));
@@ -472,14 +474,6 @@ public class Log {
         writeError(tag + ", " + msg + "\n" + android.util.Log.getStackTraceString(t));
     }
 
-    public static String getLogFileName(String logName) {
-        SimpleDateFormat sdf = DATE_FORMAT_THREAD_LOCAL.get();
-        if (sdf == null) {
-            sdf = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault());
-        }
-        return logName + "." + sdf.format(new Date()) + ".log";
-    }
-
     public static String getFormatDateTime() {
         SimpleDateFormat simpleDateFormat = DATE_TIME_FORMAT_THREAD_LOCAL.get();
         if (simpleDateFormat == null) {
@@ -517,18 +511,31 @@ public class Log {
         return timeStamp;
     }
 
+    /**
+     * 分类日志的分段文件名生成器。
+     * <p>按「时间 + 大小」双重切段：单段最长 {@link #SEGMENT_ROLL_MS}，或写满
+     * {@link #SEGMENT_MAX_BYTES} 立即切到下一段，避免抓包/运行日志单文件涨到几十 MB，
+     * 上传排查时只需拿最近的几个小文件。文件名带毫秒级起点：
+     * {@code debug.20261208-201012.345.log}，字典序即时间序。
+     */
     public static class CustomDateFileNameGenerator implements FileNameGenerator {
 
-        ThreadLocal<SimpleDateFormat> mLocalDateFormat = new ThreadLocal<SimpleDateFormat>() {
+        /** 单段最长保留时长：1 小时 */
+        private static final long SEGMENT_ROLL_MS = 60 * 60 * 1000L;
 
-            @Override
-            protected SimpleDateFormat initialValue() {
-                return new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault());
-            }
+        /** 单段大小上限：4 MB，达到后立即切段（抓包日志约 25 MB/小时，靠它兜底） */
+        private static final long SEGMENT_MAX_BYTES = 4L * 1024 * 1024;
 
-        };
+        /** 大小检查间隔：每条日志都 stat 一次太浪费，2 秒检查一次足够 */
+        private static final long SIZE_CHECK_INTERVAL_MS = 2_000L;
 
         private final String name;
+        private final SimpleDateFormat fileNameFormat =
+                new SimpleDateFormat("yyyyMMdd-HHmmss.SSS", Locale.US);
+
+        private long segmentStart = 0L;
+        private String currentName;
+        private long lastSizeCheck;
 
         public CustomDateFileNameGenerator(String name) {
             this.name = name;
@@ -539,16 +546,26 @@ public class Log {
             return true;
         }
 
-        /**
-         * Generate a file name which represent a specific date.
-         */
         @Override
-        public String generateFileName(int logLevel, long timestamp) {
-            SimpleDateFormat sdf = mLocalDateFormat.get();
-            if (sdf == null) {
-                sdf = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault());
+        public synchronized String generateFileName(int logLevel, long timestamp) {
+            boolean roll = currentName == null
+                    || timestamp - segmentStart >= SEGMENT_ROLL_MS
+                    || sizeLimitReached(timestamp);
+            if (roll) {
+                // 同一毫秒内连续切段时 +1ms，保证文件名不重复且仍按时间递增
+                segmentStart = currentName == null ? timestamp : Math.max(timestamp, segmentStart + 1);
+                currentName = name + "." + fileNameFormat.format(new Date(segmentStart)) + ".log";
+                lastSizeCheck = timestamp;
             }
-            return name + "." + sdf.format(new Date(timestamp)) + ".log";
+            return currentName;
+        }
+
+        private boolean sizeLimitReached(long now) {
+            if (currentName == null || now - lastSizeCheck < SIZE_CHECK_INTERVAL_MS) {
+                return false;
+            }
+            lastSizeCheck = now;
+            return new File(FileUtil.LOG_DIRECTORY_FILE, currentName).length() >= SEGMENT_MAX_BYTES;
         }
     }
 

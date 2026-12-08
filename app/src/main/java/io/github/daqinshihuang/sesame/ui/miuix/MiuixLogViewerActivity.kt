@@ -95,17 +95,21 @@ enum class LogType(val displayName: String) {
     ERROR("查看异常日志"),
     RUNTIME("查看运行日志");
 
-    /** 每次访问都重新取当日文件,避免跨天后路径过期 */
-    val file: File
+    /** 文件名前缀：日志按「1 小时 / 4MB」切段，形如 forest.20261208-201012.345.log */
+    val prefix: String
         get() = when (this) {
-            FOREST -> FileUtil.getForestLogFile()
-            GOLDENBEANS -> FileUtil.getGoldenBeansLogFile()
-            FARM -> FileUtil.getFarmLogFile()
-            OTHER -> FileUtil.getOtherLogFile()
-            DEBUG -> FileUtil.getDebugLogFile()
-            ERROR -> FileUtil.getErrorLogFile()
-            RUNTIME -> FileUtil.getRuntimeLogFile()
+            FOREST -> "forest"
+            GOLDENBEANS -> "goldenbeans"
+            FARM -> "farm"
+            OTHER -> "other"
+            DEBUG -> "debug"
+            ERROR -> "error"
+            RUNTIME -> "runtime"
         }
+
+    /** 当前保留窗口内的所有分段，按时间升序；每次访问都重新列目录，跨天/切段后自动跟上 */
+    val files: List<File>
+        get() = FileUtil.getLogFiles(prefix)
 
     companion object {
         /** 一级页跳转时携带的 extra key,值为 LogType.name */
@@ -216,20 +220,22 @@ private data class RuntimeAnchors(
  * 开始标记都能作为锚点,使森林/庄园/金豆/其他记录也能按统一执行周期正确划分轮次。
  */
 private fun readRuntimeAnchors(): RuntimeAnchors {
-    val file = LogType.RUNTIME.file
-    if (!file.exists()) return RuntimeAnchors(emptyList(), emptyList())
+    val files = LogType.RUNTIME.files
+    if (files.isEmpty()) return RuntimeAnchors(emptyList(), emptyList())
     val runStarts = mutableListOf<String>()
     val initStarts = mutableListOf<String>()
     try {
-        file.forEachLine(Charsets.UTF_8) { line ->
-            val m = TIME_REGEX.find(line) ?: return@forEachLine
-            val tag = m.groupValues[2].takeIf { it.isNotEmpty() }
-            val body = m.groupValues[3]
-            val time = m.groupValues[1].takeIf { it.isNotEmpty() } ?: return@forEachLine
-            if (tag == "RUNTIME") {
-                when {
-                    RUN_START_REGEX.containsMatchIn(body) -> runStarts.add(time)
-                    INIT_START_REGEX.containsMatchIn(body) -> initStarts.add(time)
+        for (file in recentLogFiles(files, tailReadBytes())) {
+            file.forEachLine(Charsets.UTF_8) { line ->
+                val m = TIME_REGEX.find(line) ?: return@forEachLine
+                val tag = m.groupValues[2].takeIf { it.isNotEmpty() }
+                val body = m.groupValues[3]
+                val time = m.groupValues[1].takeIf { it.isNotEmpty() } ?: return@forEachLine
+                if (tag == "RUNTIME") {
+                    when {
+                        RUN_START_REGEX.containsMatchIn(body) -> runStarts.add(time)
+                        INIT_START_REGEX.containsMatchIn(body) -> initStarts.add(time)
+                    }
                 }
             }
         }
@@ -237,6 +243,19 @@ private fun readRuntimeAnchors(): RuntimeAnchors {
         // 读取失败时退化为无锚点(各页按单条显示)
     }
     return RuntimeAnchors(runStarts.sorted(), initStarts.sorted())
+}
+
+/** 从最新分段往前取，累计字节不超过预算的若干文件（按时间升序返回） */
+private fun recentLogFiles(files: List<File>, budget: Long): List<File> {
+    if (files.isEmpty()) return emptyList()
+    val picked = mutableListOf<File>()
+    var used = 0L
+    for (file in files.asReversed()) {
+        picked.add(file)
+        used += if (file.exists()) file.length() else 0L
+        if (used >= budget) break
+    }
+    return picked.asReversed()
 }
 
 /**
@@ -433,7 +452,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
         // 中间的空列表显示「加载中」而不是「(空)」
         var lastParts: List<List<LogEntry>> = emptyList()
         val (firstParts, anchors) = withContext(Dispatchers.IO) {
-            currentTab.types.map { readers.getValue(it).poll(it.file) } to readRuntimeAnchors()
+            currentTab.types.map { readers.getValue(it).poll(it.files) } to readRuntimeAnchors()
         }
         lastParts = firstParts
         entries = mergeLogParts(firstParts)
@@ -445,7 +464,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                 continue
             }
             val parts = withContext(Dispatchers.IO) {
-                currentTab.types.map { readers.getValue(it).poll(it.file) }
+                currentTab.types.map { readers.getValue(it).poll(it.files) }
             }
             // 无新增时各读取器返回原实例:据此跳过重组(否则每秒都要重建整份列表)
             if (parts.indices.all { parts[it] === lastParts.getOrNull(it) }) {
@@ -640,20 +659,31 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                         },
                         onBack = onBack,
                         onExport = {
-                            val exported = currentTab.types.mapNotNull { FileUtil.exportFile(it.file) }
-                            if (exported.isNotEmpty() && exported.size == currentTab.types.size) {
-                                val tip = if (exported.size == 1) "已导出: " + exported.first().path
-                                else "已导出 " + exported.size + " 个文件"
-                                ToastUtil.show(context, tip)
+                            // 导出当前能看到的全部分段（总量受读取预算约束），分段后仍是若干小文件
+                            val targets = currentTab.types.flatMap { recentLogFiles(it.files, tailReadBytes()) }
+                            if (targets.isEmpty()) {
+                                ToastUtil.show(context, "暂无可导出的日志")
                             } else {
-                                ToastUtil.show(context, "导出失败")
+                                val exported = targets.mapNotNull { FileUtil.exportFile(it) }
+                                if (exported.size == targets.size) {
+                                    val tip = if (exported.size == 1) "已导出: " + exported.first().path
+                                    else "已导出 " + exported.size + " 个文件"
+                                    ToastUtil.show(context, tip)
+                                } else {
+                                    ToastUtil.show(context, "导出失败")
+                                }
                             }
                         },
                         onClear = {
                             var ok = true
-                            currentTab.types.forEach { if (!FileUtil.clearFile(it.file)) ok = false }
+                            val targets = currentTab.types.flatMap { it.files }
+                            targets.forEach { if (!FileUtil.clearFile(it)) ok = false }
                             if (ok) {
-                                entries = mergeLogParts(currentTab.types.map { readers.getValue(it).reload(it.file) })
+                                entries = mergeLogParts(
+                                    currentTab.types.map {
+                                        readers.getValue(it).reload(it.files)
+                                    }
+                                )
                                 searchQuery = ""
                                 selectedTag = null
                                 ToastUtil.show(context, "已清空")
@@ -661,19 +691,23 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                         },
                         onShare = if (currentTab == LogTab.RUNTIME) {
                             {
-                                val file = currentTab.types.first().file
-                                val uri = FileProvider.getUriForFile(
-                                    context,
-                                    "${context.packageName}.fileprovider",
-                                    file
-                                )
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_STREAM, uri)
-                                    putExtra(Intent.EXTRA_SUBJECT, file.name)
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                val file = FileUtil.getLatestLogFile("runtime")
+                                if (file == null) {
+                                    ToastUtil.show(context, "暂无可分享的日志")
+                                } else {
+                                    val uri = FileProvider.getUriForFile(
+                                        context,
+                                        "${context.packageName}.fileprovider",
+                                        file
+                                    )
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_STREAM, uri)
+                                        putExtra(Intent.EXTRA_SUBJECT, file.name)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    activity.startActivity(Intent.createChooser(shareIntent, "分享日志"))
                                 }
-                                activity.startActivity(Intent.createChooser(shareIntent, "分享日志"))
                             }
                         } else null
                     )
@@ -1123,60 +1157,65 @@ private val TIME_REGEX = Regex("^(\\d{2}:\\d{2}:\\d{2}\\.\\d{3})\\s+(?:(\\w+):\\
 private class LogTailReader {
     private val entries = ArrayDeque<LogEntry>()
 
-    /** 已解析到的文件偏移,下次从这里继续读 */
-    private var consumed = 0L
+    /** 每个分段已解析到的偏移，下次从这里继续读 */
+    private val consumedByFile = mutableMapOf<File, Long>()
 
     /** 尚无换行的尾部残行:写入方可能只写了一半,留到下次与新增内容拼接 */
     private var pending = ""
     private var lineNumber = 0
-    private var initialized = false
-    private var currentFile: File? = null
+    private var currentFiles: List<File> = emptyList()
     private var snapshot: List<LogEntry> = emptyList()
 
     /** 读取新增内容并返回条目快照;无新增时返回上一次的同一个实例 */
-    fun poll(target: File): List<LogEntry> {
-        // 文件可能正好被注入进程轮转/清空：读失败不能把异常抛进 LaunchedEffect，
+    fun poll(targets: List<File>): List<LogEntry> {
+        // 分段文件可能正好被清空、轮转或删除：读失败不能把异常抛进 LaunchedEffect，
         // 否则切换分类时偶发一次 FileNotFound 就会整页闪退。
         return try {
-            pollOnce(target)
+            pollOnce(targets.filter { it.exists() })
         } catch (t: Throwable) {
             snapshot
         }
     }
 
-    private fun pollOnce(target: File): List<LogEntry> {
-        if (target != currentFile) {
-            // 跨天等导致目标文件变化:重新整份加载
-            currentFile = target
-            initialized = false
-        }
-        val length = if (target.exists()) target.length() else 0L
-        if (!initialized || length < consumed) {
-            // 首次打开,或文件被清空/轮转:整份重读尾部
+    private fun pollOnce(targets: List<File>): List<LogEntry> {
+        if (targets != currentFiles) {
+            // 新分段出现或旧分段被清理：整份重读（总量受 tailReadBytes 限制）
+            currentFiles = targets
             reset()
-            loadTail(target)
-            initialized = true
+            loadTail(targets)
+            return publish()
+        }
+        val last = targets.lastOrNull() ?: return snapshot
+        val consumed = consumedByFile[last] ?: 0L
+        val length = last.length()
+        if (length < consumed) {
+            // 当前分段被清空:整份重读
+            reset()
+            loadTail(targets)
             return publish()
         }
         if (length == consumed) {
             return snapshot
         }
-        val appended = readAppended(target) ?: return snapshot
-        consumed += appended.first
+        val appended = readAppended(last, consumed) ?: return snapshot
+        consumedByFile[last] = consumed + appended.first
         appendLines(pending + appended.second)
         pending = ""
         return publish()
     }
 
     /** 强制整份重读(如日志被清空后) */
-    fun reload(target: File): List<LogEntry> {
-        initialized = false
-        return poll(target)
+    fun reload(targets: List<File>): List<LogEntry> {
+        val existing = targets.filter { it.exists() }
+        reset()
+        currentFiles = existing
+        loadTail(existing)
+        return publish()
     }
 
     private fun reset() {
         entries.clear()
-        consumed = 0L
+        consumedByFile.clear()
         pending = ""
         lineNumber = 0
     }
@@ -1186,17 +1225,49 @@ private class LogTailReader {
         return snapshot
     }
 
-    /** 整份读取文件尾部,并把「还没写完的最后一行」留作 pending */
-    private fun loadTail(target: File) {
-        val text = readTailText(target, tailReadBytes())
-        val cut = text.lastIndexOf('\n')
-        if (cut < 0) {
-            pending = text
-        } else {
-            appendLines(text.substring(0, cut + 1))
-            pending = text.substring(cut + 1)
+    /**
+     * 整份读取选中分段的尾部，并把「还没写完的最后一行」留作 pending。
+     * <p>从最新分段往前取，累计不超过 tailReadBytes；升级前遗留的超大单日文件只读尾部。
+     */
+    private fun loadTail(targets: List<File>) {
+        if (targets.isEmpty()) {
+            return
         }
-        consumed = if (target.exists()) target.length() else 0L
+        val budget = tailReadBytes()
+        val picked = mutableListOf<File>()
+        var used = 0L
+        for (file in targets.asReversed()) {
+            val length = try { file.length() } catch (t: Throwable) { 0L }
+            picked.add(file)
+            used += length
+            if (used >= budget) {
+                break
+            }
+        }
+        val ordered = picked.asReversed()
+        for ((index, file) in ordered.withIndex()) {
+            val text = try {
+                if (index == 0 && file.length() > budget) {
+                    // 单个分段异常大（旧版单日文件）：只读尾部并丢掉可能不完整的第一行
+                    readTailText(file, budget)
+                } else {
+                    FileUtil.readFromFile(file)
+                }
+            } catch (t: Throwable) {
+                ""
+            }
+            consumedByFile[file] = try { file.length() } catch (t: Throwable) { 0L }
+            if (text.isEmpty()) {
+                continue
+            }
+            val cut = text.lastIndexOf('\n')
+            if (cut < 0) {
+                pending += text
+            } else {
+                appendLines(pending + text.substring(0, cut + 1))
+                pending = text.substring(cut + 1)
+            }
+        }
     }
 
     /**
@@ -1205,15 +1276,15 @@ private class LogTailReader {
      * <p>只取到最后一个换行为止:换行字节不会出现在多字节序列中间,这样既不会把半个字符
      * 解成乱码,也不会丢掉「写到一半的那一行」。
      */
-    private fun readAppended(target: File): Pair<Long, String>? {
+    private fun readAppended(target: File, from: Long): Pair<Long, String>? {
         return try {
             RandomAccessFile(target, "r").use { raf ->
                 val length = raf.length()
-                if (length <= consumed) {
+                if (length <= from) {
                     return null
                 }
-                raf.seek(consumed)
-                val bytes = ByteArray((length - consumed).toInt())
+                raf.seek(from)
+                val bytes = ByteArray((length - from).toInt())
                 raf.readFully(bytes)
                 val newline = bytes.lastIndexOf('\n'.code.toByte())
                 if (newline < 0) {
