@@ -131,7 +131,7 @@ internal data class GlassSpec(
 /** 卡片圆角：全项目统一，改这一处即可全局对齐 */
 val GlassCardShape = RoundedCornerShape(24.dp)
 
-/** 主页面共享的背景采样层；日志等独立页面没有提供时自动使用降级玻璃。 */
+/** 卡片专用的独立背景采样源，避免消费卡片自身所在的 LayerBackdrop。 */
 internal val LocalLiquidGlassBackdrop = compositionLocalOf<Backdrop?> { null }
 
 object LiquidGlass {
