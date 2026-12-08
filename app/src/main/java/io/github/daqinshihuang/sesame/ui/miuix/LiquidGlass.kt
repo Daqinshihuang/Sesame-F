@@ -68,8 +68,8 @@ import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.BackdropEffectScope
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.colorControls
 import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
 import io.github.daqinshihuang.sesame.ui.glass.DropletBarState
@@ -87,8 +87,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * 液态玻璃：Kyant0/AndroidLiquidGlass 提供真实背景采样、磨砂、折射、高光与投影，
  * 本项目保留统一的卡片容器和底栏拖拽手势。
  *
- * - Android 12+：vibrancy + blur，卡片与底栏都能透出真实背景；
- * - Android 13+ 增强档：额外启用 lens 边缘折射、厚度和色散；
+ * - Android 12+：背景中性化 + blur，避免页面底色在玻璃内产生色偏；
+ * - Android 13+ 增强档：额外启用 lens 边缘折射与厚度，不启用色散彩边；
  * - 低版本、独立页面或关闭玻璃时，静默降级为原模拟圆角样式。
  */
 /**
@@ -292,7 +292,8 @@ object LiquidGlass {
 
 /** 库要求的固定顺序：颜色滤镜 → 背景模糊 → 边缘折射。 */
 private fun BackdropEffectScope.liquidGlassEffects(blurRadius: Dp, refract: Boolean) {
-    vibrancy()
+    // Monet/页面底色进入玻璃前先中性化，避免被磨砂与折射放大成蓝紫或发黄异色。
+    colorControls(saturation = 0f)
     blur(blurRadius.toPx())
     if (refract && GlassSupport.canRefract) {
         val refractionHeight = LiquidGlass.refraction.dp.dp.toPx()
@@ -300,7 +301,7 @@ private fun BackdropEffectScope.liquidGlassEffects(blurRadius: Dp, refract: Bool
             refractionHeight = refractionHeight,
             refractionAmount = refractionHeight * 2f,
             depthEffect = true,
-            chromaticAberration = true
+            chromaticAberration = false
         )
     }
 }
@@ -330,7 +331,7 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
             shape = { shape },
             effects = {
                 liquidGlassEffects(
-                    blurRadius = if (dark) 5.dp else 7.dp,
+                    blurRadius = 5.dp,
                     refract = level == GlassLevel.ENHANCED
                 )
             },
@@ -344,7 +345,7 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
             shadow = {
                 Shadow(
                     radius = 22.dp,
-                    color = Color.Black.copy(alpha = if (dark) 0.24f else 0.13f)
+                    color = Color.Black.copy(alpha = if (dark) 0.24f else 0.16f)
                 )
             },
             onDrawSurface = {
@@ -355,15 +356,15 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
                     brush = Brush.verticalGradient(
                         if (dark) {
                             listOf(
-                                Color.White.copy(alpha = 0.12f),
-                                glassBase.copy(alpha = 0.28f),
-                                glassBase.copy(alpha = 0.36f)
+                                Color.White.copy(alpha = 0.08f),
+                                glassBase.copy(alpha = 0.12f),
+                                glassBase.copy(alpha = 0.18f)
                             )
                         } else {
                             listOf(
-                                Color.White.copy(alpha = 0.44f),
-                                Color.White.copy(alpha = 0.16f),
-                                glassBase.copy(alpha = 0.26f)
+                                Color.White.copy(alpha = 0.22f),
+                                Color.White.copy(alpha = 0.035f),
+                                Color.White.copy(alpha = 0.08f)
                             )
                         }
                     ),
@@ -381,7 +382,7 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
                         } else {
                             listOf(
                                 Color.White.copy(alpha = 0.95f),
-                                Color(0xFFB8C4D4).copy(alpha = 0.45f),
+                                Color(0xFFB8C4D4).copy(alpha = 0.55f),
                                 Color.White.copy(alpha = 0.75f)
                             )
                         }
@@ -611,7 +612,7 @@ fun FloatingGlassNavBar(
             shape = { shape },
             effects = {
                 liquidGlassEffects(
-                    blurRadius = if (darkGlass) 6.dp else 8.dp,
+                    blurRadius = 5.dp,
                     refract = canRefract
                 )
             },
@@ -634,15 +635,15 @@ fun FloatingGlassNavBar(
                     Brush.verticalGradient(
                         if (darkGlass) {
                             listOf(
-                                Color.White.copy(alpha = 0.12f),
-                                glassBase.copy(alpha = 0.20f),
-                                Color.Black.copy(alpha = 0.08f)
+                                Color.White.copy(alpha = 0.06f),
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.03f)
                             )
                         } else {
                             listOf(
-                                Color.White.copy(alpha = 0.20f),
-                                glassBase.copy(alpha = 0.06f),
-                                Color(0xFFDCE5EF).copy(alpha = 0.12f)
+                                Color.White.copy(alpha = 0.08f),
+                                Color.Transparent,
+                                Color.White.copy(alpha = 0.025f)
                             )
                         }
                     )
@@ -938,7 +939,7 @@ private fun DropletOverlay(
             effects = {
                 // 与整条底栏同档磨砂，避免选中胶囊里出现一块更清晰的异物。
                 liquidGlassEffects(
-                    blurRadius = if (darkGlass) 6.dp else 8.dp,
+                    blurRadius = 5.dp,
                     refract = canRefract
                 )
             },
@@ -962,11 +963,11 @@ private fun DropletOverlay(
                     Brush.verticalGradient(
                         listOf(
                             Color.White.copy(
-                                alpha = (if (darkGlass) 0.24f else 0.58f) * capsuleAlpha * highlightFactor
+                                alpha = (if (darkGlass) 0.24f else 0.34f) * capsuleAlpha * highlightFactor
                             ),
-                            accent.copy(alpha = 0.06f * capsuleAlpha),
+                            accent.copy(alpha = 0.02f * capsuleAlpha),
                             Color.White.copy(
-                                alpha = (if (darkGlass) 0.14f else 0.32f) * capsuleAlpha * highlightFactor
+                                alpha = (if (darkGlass) 0.14f else 0.12f) * capsuleAlpha * highlightFactor
                             )
                         )
                     )
