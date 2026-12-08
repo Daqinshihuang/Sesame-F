@@ -339,10 +339,10 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
             shape = { shape },
             effects = {
                 liquidGlassEffects(
-                    blurRadius = 5.dp,
+                    blurRadius = 2.dp,
                     refract = level == GlassLevel.ENHANCED,
-                    brightness = 0.04f,
-                    saturation = 0.35f,
+                    brightness = 0f,
+                    saturation = 0.65f,
                     refractionScale = 1.4f
                 )
             },
@@ -372,26 +372,7 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
             },
             onDrawSurface = {
                 val radius = 24.dp.toPx()
-                val corner = CornerRadius(radius)
-                // 半透明表面只负责可读性；背景模糊、厚度与折射全部由真实 backdrop 产生。
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        if (dark) {
-                            listOf(
-                                Color.White.copy(alpha = 0.10f),
-                                glassBase.copy(alpha = 0.10f),
-                                glassBase.copy(alpha = 0.14f)
-                            )
-                        } else {
-                            listOf(
-                                Color.White.copy(alpha = 0.18f),
-                                Color.White.copy(alpha = 0.02f),
-                                Color.White.copy(alpha = 0.05f)
-                            )
-                        }
-                    ),
-                    cornerRadius = corner
-                )
+                // 主体不再铺任何白色或灰色，只保留透明采样、折射与轮廓光。
                 val strokeW = 1.dp.toPx()
                 drawRoundRect(
                     brush = Brush.verticalGradient(
@@ -634,10 +615,10 @@ fun FloatingGlassNavBar(
             shape = { shape },
             effects = {
                 liquidGlassEffects(
-                    blurRadius = 4.dp,
+                    blurRadius = 2.dp,
                     refract = canRefract,
-                    brightness = 0.10f,
-                    saturation = 0.35f
+                    brightness = 0f,
+                    saturation = 0.65f
                 )
             },
             highlight = {
@@ -657,27 +638,33 @@ fun FloatingGlassNavBar(
                 InnerShadow(
                     radius = 8.dp,
                     offset = DpOffset(0.dp, 4.dp),
-                    color = Color.White.copy(alpha = if (darkGlass) 0.12f else 0.30f)
+                    color = Color.White.copy(alpha = if (darkGlass) 0.08f else 0.18f)
                 )
             },
             onDrawSurface = {
-                // 只加一层薄霜，滚动内容、折射边缘和底部厚度仍清楚可见。
-                drawRect(
-                    Brush.verticalGradient(
+                // 无主体填充，仅描边；滚动内容直接透过玻璃主体显示。
+                val strokeW = 0.9.dp.toPx()
+                val radius = size.height * 0.5f
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
                         if (darkGlass) {
                             listOf(
-                                Color.White.copy(alpha = 0.08f),
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.02f)
+                                Color.White.copy(alpha = 0.42f),
+                                Color.White.copy(alpha = 0.10f),
+                                Color.White.copy(alpha = 0.28f)
                             )
                         } else {
                             listOf(
-                                Color.White.copy(alpha = 0.18f),
-                                Color.Transparent,
-                                Color.White.copy(alpha = 0.04f)
+                                Color.White.copy(alpha = 0.98f),
+                                Color(0xFFB8C4D4).copy(alpha = 0.42f),
+                                Color.White.copy(alpha = 0.82f)
                             )
                         }
-                    )
+                    ),
+                    topLeft = Offset(strokeW / 2f, strokeW / 2f),
+                    size = Size(size.width - strokeW, size.height - strokeW),
+                    cornerRadius = CornerRadius(radius),
+                    style = Stroke(strokeW)
                 )
             }
         )
@@ -970,10 +957,10 @@ private fun DropletOverlay(
             effects = {
                 // 与整条底栏同档磨砂，避免选中胶囊里出现一块更清晰的异物。
                 liquidGlassEffects(
-                    blurRadius = 4.dp,
+                    blurRadius = 2.dp,
                     refract = canRefract,
-                    brightness = 0.10f,
-                    saturation = 0.35f
+                    brightness = 0f,
+                    saturation = 0.65f
                 )
             },
             highlight = {
@@ -996,11 +983,11 @@ private fun DropletOverlay(
                     Brush.verticalGradient(
                         listOf(
                             Color.White.copy(
-                                alpha = (if (darkGlass) 0.24f else 0.46f) * capsuleAlpha * highlightFactor
+                                alpha = (if (darkGlass) 0.10f else 0.22f) * capsuleAlpha * highlightFactor
                             ),
-                            accent.copy(alpha = 0.02f * capsuleAlpha),
+                            Color.Transparent,
                             Color.White.copy(
-                                alpha = (if (darkGlass) 0.14f else 0.16f) * capsuleAlpha * highlightFactor
+                                alpha = (if (darkGlass) 0.04f else 0.05f) * capsuleAlpha * highlightFactor
                             )
                         )
                     )
