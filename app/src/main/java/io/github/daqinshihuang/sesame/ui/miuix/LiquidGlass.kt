@@ -348,31 +348,76 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
             },
             highlight = {
                 Highlight(
-                    width = 1.4.dp,
-                    blurRadius = 1.dp,
-                    alpha = if (dark) 0.55f else 1f
+                    width = 1.8.dp,
+                    blurRadius = 1.2.dp,
+                    alpha = if (dark) 0.60f else 1f
                 )
             },
             shadow = {
                 Shadow(
-                    radius = 22.dp,
-                    color = Color.Black.copy(alpha = if (dark) 0.24f else 0.16f)
+                    radius = 30.dp,
+                    offset = DpOffset(0.dp, 10.dp),
+                    color = Color.Black.copy(alpha = if (dark) 0.30f else 0.20f)
                 )
             },
             innerShadow = {
                 InnerShadow(
-                    radius = 18.dp,
-                    offset = DpOffset(0.dp, (-12).dp),
+                    radius = 22.dp,
+                    offset = DpOffset(0.dp, (-14).dp),
                     color = if (dark) {
                         Color.Black.copy(alpha = 0.32f)
                     } else {
-                        Color(0xFF8C9AAF).copy(alpha = 0.20f)
+                        Color(0xFF8C9AAF).copy(alpha = 0.24f)
                     }
                 )
             },
             onDrawSurface = {
                 val radius = 24.dp.toPx()
-                // 主体不再铺任何白色或灰色，只保留透明采样、折射与轮廓光。
+                val corner = CornerRadius(radius)
+                // 中央偏上的柔光 + 四周暗边形成凸面；不是平面白底，文字下仍是透明背景。
+                if (dark) {
+                    drawRoundRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.16f),
+                                Color.White.copy(alpha = 0.04f),
+                                Color.Black.copy(alpha = 0.20f)
+                            ),
+                            center = Offset(size.width * 0.28f, size.height * 0.18f),
+                            radius = maxOf(size.width, size.height) * 0.9f
+                        ),
+                        cornerRadius = corner
+                    )
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            listOf(Color.White.copy(alpha = 0.10f), Color.Transparent, Color.Black.copy(alpha = 0.12f))
+                        ),
+                        cornerRadius = corner
+                    )
+                } else {
+                    drawRoundRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.30f),
+                                Color.White.copy(alpha = 0.10f),
+                                Color(0xFFAAB7C6).copy(alpha = 0.12f)
+                            ),
+                            center = Offset(size.width * 0.28f, size.height * 0.18f),
+                            radius = maxOf(size.width, size.height) * 0.9f
+                        ),
+                        cornerRadius = corner
+                    )
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.16f),
+                                Color.Transparent,
+                                Color(0xFF8C9AAF).copy(alpha = 0.08f)
+                            )
+                        ),
+                        cornerRadius = corner
+                    )
+                }
                 val strokeW = 1.dp.toPx()
                 drawRoundRect(
                     brush = Brush.verticalGradient(
@@ -616,7 +661,7 @@ fun FloatingGlassNavBar(
             effects = {
                 // c001apk 的整栏以柔和磨砂为主；折射只给选中液滴，避免文字被拉成波浪。
                 liquidGlassEffects(
-                    blurRadius = 10.dp,
+                    blurRadius = 4.dp,
                     refract = false,
                     brightness = 0f,
                     saturation = 0.65f
@@ -637,7 +682,7 @@ fun FloatingGlassNavBar(
             },
             onDrawSurface = {
                 // 轻薄磨砂层用来压住文字干扰；不再有整栏折射与厚白边。
-                drawRect(Color.White.copy(alpha = if (darkGlass) 0.06f else 0.22f))
+                drawRect(Color.White.copy(alpha = if (darkGlass) 0.02f else 0.05f))
                 val strokeW = 0.8.dp.toPx()
                 val radius = size.height * 0.5f
                 drawRoundRect(
@@ -952,11 +997,11 @@ private fun DropletOverlay(
             effects = {
                 // 折射集中在液滴边缘，中心由浅亮玻璃层保持干净。
                 liquidGlassEffects(
-                    blurRadius = 6.dp,
+                    blurRadius = 3.dp,
                     refract = canRefract,
                     brightness = 0f,
                     saturation = 0.65f,
-                    refractionScale = 0.55f
+                    refractionScale = 0.20f
                 )
             },
             highlight = {
@@ -979,11 +1024,11 @@ private fun DropletOverlay(
                     Brush.verticalGradient(
                         listOf(
                             Color.White.copy(
-                                alpha = (if (darkGlass) 0.18f else 0.46f) * capsuleAlpha * highlightFactor
+                                alpha = (if (darkGlass) 0.12f else 0.28f) * capsuleAlpha * highlightFactor
                             ),
                             Color.Transparent,
                             Color.White.copy(
-                                alpha = (if (darkGlass) 0.08f else 0.18f) * capsuleAlpha * highlightFactor
+                                alpha = (if (darkGlass) 0.04f else 0.06f) * capsuleAlpha * highlightFactor
                             )
                         )
                     )
