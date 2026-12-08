@@ -661,17 +661,17 @@ fun FloatingGlassNavBar(
             effects = {
                 // c001apk 的整栏以柔和磨砂为主；折射只给选中液滴，避免文字被拉成波浪。
                 liquidGlassEffects(
-                    blurRadius = 4.dp,
+                    blurRadius = 3.dp,
                     refract = false,
-                    brightness = 0f,
+                    brightness = 0.06f,
                     saturation = 0.65f
                 )
             },
             highlight = {
                 Highlight(
-                    width = 0.8.dp,
-                    blurRadius = 0.5.dp,
-                    alpha = if (darkGlass) 0.40f else 0.65f
+                    width = 1.dp,
+                    blurRadius = 0.6.dp,
+                    alpha = if (darkGlass) 0.50f else 0.90f
                 )
             },
             shadow = {
@@ -682,7 +682,18 @@ fun FloatingGlassNavBar(
             },
             onDrawSurface = {
                 // 轻薄磨砂层用来压住文字干扰；不再有整栏折射与厚白边。
-                drawRect(Color.White.copy(alpha = if (darkGlass) 0.02f else 0.05f))
+                drawRect(Color.White.copy(alpha = if (darkGlass) 0.03f else 0.06f))
+                // 顶部一层短促的玻璃高光：只提亮上缘，不覆盖中下部，文字依然清晰透出。
+                drawRect(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = if (darkGlass) 0.10f else 0.18f),
+                            Color.Transparent
+                        ),
+                        startY = 0f,
+                        endY = size.height * 0.55f
+                    )
+                )
                 val strokeW = 0.8.dp.toPx()
                 val radius = size.height * 0.5f
                 drawRoundRect(
