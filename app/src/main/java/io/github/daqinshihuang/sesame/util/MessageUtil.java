@@ -222,8 +222,9 @@ public class MessageUtil {
         try {
             String memo = jo.getString(errorMessageField);
             // 森林封禁提示一旦出现，立刻进入本轮封禁跳过模式，并由森林日志统一输出醒目提示。
+            boolean forestRestrict = memo.contains(TaskCommon.FOREST_RESTRICT_NOTICE);
             TaskCommon.checkForestRestrict(memo);
-            if (TaskCommon.isForestRestricted()) {
+            if (forestRestrict) {
                 return;
             }
             // 已领取/已完结这类幂等应答不是故障：不打印、不落分类文件

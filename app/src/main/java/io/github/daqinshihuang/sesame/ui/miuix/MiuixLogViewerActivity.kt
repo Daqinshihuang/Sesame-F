@@ -610,7 +610,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                         state = listState,
                         reverseLayout = true,
                         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.Top,
                         contentPadding = PaddingValues(top = 8.dp + headerDp, bottom = 8.dp + listBottomPad)
                     ) {
                         itemsIndexed(
@@ -908,7 +908,7 @@ private enum class LogEntryTone { NORMAL, MUTED, ERROR }
 
 /** 按正文关键词把日志分成普通/中性/错误三档，用于时间轴圆点和错误高亮。 */
 private fun logEntryTone(body: String): LogEntryTone = when {
-    body.contains("封禁") || body.contains("失败") || body.contains("错误") ||
+    body.contains("封禁") || body.contains("暂时无法使用蚂蚁森林") || body.contains("失败") || body.contains("错误") ||
             body.contains("异常") || body.contains("崩溃") || body.contains("🚫") -> LogEntryTone.ERROR
     body.contains("比赛") || body.contains("情况") || body.contains("VS") || body.contains("跳过") -> LogEntryTone.MUTED
     else -> LogEntryTone.NORMAL
@@ -931,24 +931,26 @@ fun LogTimelineRow(entry: LogEntry, showTag: Boolean = false) {
             .padding(vertical = 5.dp),
         verticalAlignment = Alignment.Top
     ) {
-        Box(Modifier.width(66.dp), contentAlignment = Alignment.CenterEnd) {
+        Box(Modifier.width(60.dp), contentAlignment = Alignment.CenterEnd) {
             Text(
-                text = entry.time ?: "",
-                fontSize = 13.sp,
+                text = entry.time?.substringBefore('.') ?: "",
+                fontSize = 11.sp,
+                maxLines = 1,
+                softWrap = false,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary
             )
         }
         Box(Modifier.width(22.dp).fillMaxHeight()) {
             Box(
                 Modifier
-                    .width(2.dp)
+                    .width(3.dp)
                     .fillMaxHeight()
-                    .background(Color(0xFFDADADA))
+                    .background(Color(0xFFD0D0D0))
                     .align(Alignment.Center)
             )
             Box(
                 Modifier
-                    .size(10.dp)
+                    .size(12.dp)
                     .background(dotColor, CircleShape)
                     .align(Alignment.Center)
             )
@@ -963,10 +965,9 @@ fun LogTimelineRow(entry: LogEntry, showTag: Boolean = false) {
             }
             Text(
                 text = entry.body,
-                fontSize = 15.sp,
-                lineHeight = 21.sp,
-                color = if (tone == LogEntryTone.ERROR) MiuixTheme.colorScheme.onBackground
-                else MiuixTheme.colorScheme.onBackground
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                color = MiuixTheme.colorScheme.onBackground
             )
         }
     }
@@ -989,8 +990,9 @@ private fun LogQuickScrollbar(listState: LazyListState, itemCount: Int, modifier
             .pointerInput(itemCount, trackHeightPx) {
                 suspend fun scrollTo(y: Float) {
                     if (itemCount <= 1 || trackHeightPx <= 0) return
-                    val index = (y / trackHeightPx * itemCount).toInt().coerceIn(0, itemCount - 1)
-                    listState.scrollToItem(index)
+                    val reverseIndex = (y / trackHeightPx * itemCount).toInt().coerceIn(0, itemCount - 1)
+                    // reverseLayout 下列表索引与视觉时间方向相反：上方旧时间，下方最新时间
+                    listState.scrollToItem(itemCount - 1 - reverseIndex)
                 }
                 detectDragGestures(
                     onDragStart = { offset -> scope.launch { scrollTo(offset.y) } },
@@ -1008,7 +1010,7 @@ private fun LogQuickScrollbar(listState: LazyListState, itemCount: Int, modifier
             val first = listState.firstVisibleItemIndex +
                     if (viewport > 0) listState.firstVisibleItemScrollOffset.toFloat() / viewport else 0f
             val thumbHeight = (size.height / itemCount).coerceAtLeast(40.dp.toPx())
-            val progress = if (itemCount <= 1) 0f else (first / (itemCount - 1)).coerceIn(0f, 1f)
+            val progress = if (itemCount <= 1) 0f else (1f - first / (itemCount - 1)).coerceIn(0f, 1f)
             val top = progress * (size.height - thumbHeight)
             drawRoundRect(
                 color = Color.Black.copy(alpha = 0.28f),

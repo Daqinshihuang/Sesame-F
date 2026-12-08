@@ -163,6 +163,9 @@ final class AntForestEnergy {
 
     /** 1V1 能量挑战收取 */
     void collectPkEnergy() {
+        if (io.github.daqinshihuang.sesame.model.base.TaskCommon.skipForestActionIfRestricted("收能量")) {
+            return;
+        }
         try {
             JSONObject pkObject = new JSONObject(AntForestRpcCall.queryTopEnergyChallengeRanking());
             if (!MessageUtil.checkResultCode(TAG + "获取PK排行榜失败:", pkObject)) {
@@ -181,6 +184,9 @@ final class AntForestEnergy {
                 }
                 List<String> pkIdList = new ArrayList<>();
                 for (int pos = 20; pos < totalData.length(); pos++) {
+                    if (io.github.daqinshihuang.sesame.model.base.TaskCommon.isForestRestricted()) {
+                        break;
+                    }
                     JSONObject pkFriend = totalData.getJSONObject(pos);
                     String userId = pkFriend.getString("userId");
                     if (Objects.equals(userId, host.selfId)) {
@@ -215,7 +221,12 @@ final class AntForestEnergy {
         JSONObject userHomeObject = null;
         try {
             long start = System.currentTimeMillis();
-            userHomeObject = new JSONObject(AntForestRpcCall.queryHomePage());
+            String response = AntForestRpcCall.queryHomePage();
+            io.github.daqinshihuang.sesame.model.base.TaskCommon.checkForestRestrict(response);
+            if (io.github.daqinshihuang.sesame.model.base.TaskCommon.isForestRestricted()) {
+                return null;
+            }
+            userHomeObject = new JSONObject(response);
             long end = System.currentTimeMillis();
             long serverTime = userHomeObject.getLong("now");
             // 对时偏差只反映本机时钟，喂给 offsetTimeMath 即可，不写日志
@@ -248,7 +259,12 @@ final class AntForestEnergy {
         JSONObject userHomeObject = null;
         try {
             long start = System.currentTimeMillis();
-            userHomeObject = new JSONObject(AntForestRpcCall.queryFriendHomePage(userId));
+            String response = AntForestRpcCall.queryFriendHomePage(userId);
+            io.github.daqinshihuang.sesame.model.base.TaskCommon.checkForestRestrict(response);
+            if (io.github.daqinshihuang.sesame.model.base.TaskCommon.isForestRestricted()) {
+                return null;
+            }
+            userHomeObject = new JSONObject(response);
             long end = System.currentTimeMillis();
             long serverTime = userHomeObject.getLong("now");
             AntForestV2.offsetTimeMath.nextInteger((int) ((start + end) / 2 - serverTime));
@@ -289,7 +305,7 @@ final class AntForestEnergy {
     }
 
     JSONObject collectFriendEnergy(String userId, String getType) {
-        if (AntForestV2.hasErrorWait) {
+        if (AntForestV2.hasErrorWait || io.github.daqinshihuang.sesame.model.base.TaskCommon.skipForestActionIfRestricted("收能量")) {
             return null;
         }
         try {
@@ -470,6 +486,9 @@ final class AntForestEnergy {
     }
 
     void collectFriendsEnergy(List<String> idList, String getType) {
+        if (io.github.daqinshihuang.sesame.model.base.TaskCommon.skipForestActionIfRestricted("收能量")) {
+            return;
+        }
         try {
             if (AntForestV2.hasErrorWait) {
                 return;
@@ -481,7 +500,7 @@ final class AntForestEnergy {
     }
 
     void collectFriendsEnergy(JSONObject friendsObject, String getType) {
-        if (AntForestV2.hasErrorWait) {
+        if (AntForestV2.hasErrorWait || io.github.daqinshihuang.sesame.model.base.TaskCommon.skipForestActionIfRestricted("收能量")) {
             return;
         }
         try {
@@ -490,6 +509,9 @@ final class AntForestEnergy {
                 return;
             }
             for (int i = 0, len = jaFriendRanking.length(); i < len; i++) {
+                if (io.github.daqinshihuang.sesame.model.base.TaskCommon.isForestRestricted()) {
+                    break;
+                }
                 try {
                     JSONObject friendObject = jaFriendRanking.getJSONObject(i);
                     String userId = friendObject.getString("userId");
@@ -674,7 +696,15 @@ final class AntForestEnergy {
                     startTime = System.currentTimeMillis();
                     host.collectEnergyLockLimit.setForce(startTime);
                 }
+                // 延迟/排队可能跨越首次封禁回包，必须在真正发送前再检查一次，避免并发线程继续偷能量。
+                if (io.github.daqinshihuang.sesame.model.base.TaskCommon.isForestRestricted()) {
+                    return;
+                }
                 ApplicationHook.requestObject(rpcEntity, 0, 0);
+                io.github.daqinshihuang.sesame.model.base.TaskCommon.checkForestRestrict(rpcEntity.getResponseString());
+                if (io.github.daqinshihuang.sesame.model.base.TaskCommon.isForestRestricted()) {
+                    return;
+                }
                 long spendTime = System.currentTimeMillis() - startTime;
                 if (host.balanceNetworkDelay.getValue()) {
                     host.delayTimeMath.nextInteger((int) (spendTime / 3));
