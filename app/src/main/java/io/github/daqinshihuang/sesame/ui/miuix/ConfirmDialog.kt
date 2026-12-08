@@ -1,6 +1,7 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.runtime.Composable
@@ -27,10 +29,14 @@ fun ConfirmDialog(
     onDismiss: () -> Unit
 ) {
     Dialog(onDismissRequest = onDismiss) {
+        val shape = RoundedCornerShape(16.dp)
         Box(
             Modifier
                 .fillMaxWidth()
-                .background(MiuixTheme.colorScheme.surface, RoundedCornerShape(16.dp))
+                .shadow(20.dp, shape, clip = false)
+                .background(MiuixTheme.colorScheme.surface, shape)
+                // 加深边缘：白底弹窗加一层中性描边，边界才完整
+                .border(1.dp, MiuixTheme.colorScheme.onSurface.copy(alpha = 0.12f), shape)
                 .padding(16.dp)
         ) {
             Column {

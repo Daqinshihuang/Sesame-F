@@ -291,7 +291,12 @@ private fun BackdropEffectScope.liquidGlassEffects(
  * 统一的卡片容器。所有页面经由 [CardColumn] 走到这里，因此开关一处生效、全局一致。
  */
 @Composable
-fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+fun GlassCardColumn(
+    modifier: Modifier = Modifier,
+    /** 列表行等会被 LazyColumn 按项裁剪的场景传 false：投影画在项外会被裁掉，只剩暗色残边 */
+    showShadow: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit
+) {
     val context = LocalContext.current
     LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
 
@@ -326,71 +331,53 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
                     alpha = if (dark) 0.60f else 1f
                 )
             },
-            shadow = {
-                Shadow(
-                    radius = 30.dp,
-                    offset = DpOffset(0.dp, 10.dp),
-                    color = Color.Black.copy(alpha = if (dark) 0.30f else 0.20f)
-                )
+            shadow = if (showShadow) {
+                {
+                    Shadow(
+                        radius = 18.dp,
+                        offset = DpOffset(0.dp, 6.dp),
+                        color = Color.Black.copy(alpha = if (dark) 0.24f else 0.10f)
+                    )
+                }
+            } else {
+                null
             },
-            innerShadow = {
-                InnerShadow(
-                    radius = 22.dp,
-                    offset = DpOffset(0.dp, (-14).dp),
-                    color = if (dark) {
-                        Color.Black.copy(alpha = 0.32f)
-                    } else {
-                        Color(0xFF8C9AAF).copy(alpha = 0.24f)
-                    }
-                )
+            innerShadow = if (dark) {
+                {
+                    InnerShadow(
+                        radius = 14.dp,
+                        offset = DpOffset(0.dp, (-8).dp),
+                        color = Color.Black.copy(alpha = 0.18f)
+                    )
+                }
+            } else {
+                // 浅色卡片不做内阴影：大卡片上会压出一条灰色云雾，看着像不明暗块
+                null
             },
             onDrawSurface = {
                 val radius = 24.dp.toPx()
                 val corner = CornerRadius(radius)
-                // 中央偏上的柔光 + 四周暗边形成凸面；不是平面白底，文字下仍是透明背景。
-                if (dark) {
-                    drawRoundRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.16f),
-                                Color.White.copy(alpha = 0.04f),
-                                Color.Black.copy(alpha = 0.20f)
-                            ),
-                            center = Offset(size.width * 0.28f, size.height * 0.18f),
-                            radius = maxOf(size.width, size.height) * 0.9f
-                        ),
-                        cornerRadius = corner
-                    )
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            listOf(Color.White.copy(alpha = 0.10f), Color.Transparent, Color.Black.copy(alpha = 0.12f))
-                        ),
-                        cornerRadius = corner
-                    )
-                } else {
-                    drawRoundRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.30f),
-                                Color.White.copy(alpha = 0.10f),
-                                Color(0xFFAAB7C6).copy(alpha = 0.12f)
-                            ),
-                            center = Offset(size.width * 0.28f, size.height * 0.18f),
-                            radius = maxOf(size.width, size.height) * 0.9f
-                        ),
-                        cornerRadius = corner
-                    )
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
+                // 只用自上而下的一层极淡白高光：不再用径向渐变，
+                // 否则在长卡片上会形成一大片从左上到右下的灰色云雾。
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        if (dark) {
                             listOf(
-                                Color.White.copy(alpha = 0.16f),
+                                Color.White.copy(alpha = 0.10f),
                                 Color.Transparent,
-                                Color(0xFF8C9AAF).copy(alpha = 0.08f)
+                                Color.Black.copy(alpha = 0.10f)
                             )
-                        ),
-                        cornerRadius = corner
-                    )
-                }
+                        } else {
+                            listOf(
+                                Color.White.copy(alpha = 0.20f),
+                                Color.White.copy(alpha = 0.06f),
+                                Color.White.copy(alpha = 0.02f)
+                            )
+                        }
+                    ),
+                    cornerRadius = corner
+                )
+                // 描边：上缘白高光、下缘中性灰，边界完整且比纯白更清晰
                 val strokeW = 1.dp.toPx()
                 drawRoundRect(
                     brush = Brush.verticalGradient(
@@ -403,8 +390,8 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
                         } else {
                             listOf(
                                 Color.White.copy(alpha = 0.95f),
-                                Color(0xFFB8C4D4).copy(alpha = 0.55f),
-                                Color.White.copy(alpha = 0.75f)
+                                Color(0xFFC3CBD8).copy(alpha = 0.55f),
+                                Color.White.copy(alpha = 0.72f)
                             )
                         }
                     ),
@@ -1162,12 +1149,7 @@ fun GlassCapsule(
                     alpha = if (dark) 0.55f else 1f
                 )
             },
-            shadow = {
-                Shadow(
-                    radius = 14.dp,
-                    color = Color.Black.copy(alpha = if (dark) 0.20f else 0.14f)
-                )
-            },
+            // 不画投影：分类/标签胶囊间距很小，投影会被行边界裁掉，在周围留下一圈暗色残留
             onDrawSurface = {
                 // 浅亮玻璃面：上缘更亮、下缘收暗，中间留空让身后文字透出
                 drawRect(
@@ -1181,11 +1163,13 @@ fun GlassCapsule(
                 )
                 val strokeW = 1.dp.toPx()
                 val radius = (minOf(size.width, size.height) - strokeW) * 0.5f
+                // 上缘白高光、下缘中性灰：白底页面上边缘才完整，不会糊成一片
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         listOf(
-                            Color.White.copy(alpha = 0.90f),
-                            Color.White.copy(alpha = if (dark) 0.18f else 0.28f)
+                            Color.White.copy(alpha = 0.95f),
+                            Color.White.copy(alpha = if (dark) 0.22f else 0.45f),
+                            Color(0xFF8E9AAB).copy(alpha = if (dark) 0.35f else 0.55f)
                         )
                     ),
                     topLeft = Offset(strokeW / 2f, strokeW / 2f),

@@ -17,6 +17,7 @@ import io.github.daqinshihuang.sesame.ui.glass.GlassSupport
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -65,6 +66,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -1428,10 +1430,13 @@ fun SettingsTab(activity: MiuixMainActivity) {
 
     if (showGlassLevelDialog) {
         Dialog(onDismissRequest = { showGlassLevelDialog = false }) {
+            val dialogShape = RoundedCornerShape(16.dp)
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .background(MiuixTheme.colorScheme.surface, RoundedCornerShape(16.dp))
+                    .shadow(20.dp, dialogShape, clip = false)
+                    .background(MiuixTheme.colorScheme.surface, dialogShape)
+                    .border(1.dp, MiuixTheme.colorScheme.onSurface.copy(alpha = 0.12f), dialogShape)
                     .padding(vertical = 8.dp)
             ) {
                 Column(Modifier.fillMaxWidth()) {
@@ -1495,8 +1500,12 @@ fun BooleanSwitch(title: String, checked: Boolean, summary: String? = null, onCh
 }
 
 @Composable
-fun CardColumn(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+fun CardColumn(
+    modifier: Modifier = Modifier,
+    showShadow: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit
+) {
     // 统一走液态玻璃容器：玻璃开关在此读取一次，全 App 卡片同状态；
     // 关闭或设备不支持时，内部自动降级为普通半透明圆角卡片。
-    GlassCardColumn(modifier = modifier, content = content)
+    GlassCardColumn(modifier = modifier, showShadow = showShadow, content = content)
 }

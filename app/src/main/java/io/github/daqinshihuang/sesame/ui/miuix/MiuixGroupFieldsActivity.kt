@@ -328,7 +328,8 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                 items(sections.size) { index ->
                     val (title, fields) = sections[index]
                     title?.let { SmallTitle(text = it) }
-                    CardColumn {
+                    // 卡片按 LazyColumn 的分项裁剪，投影画到项外会被裁掉只剩暗边，因此不画投影
+                    CardColumn(showShadow = false) {
                         fields.forEach { fieldRow ->
                             key(fieldRow.key) {
                                 GroupFieldRow(

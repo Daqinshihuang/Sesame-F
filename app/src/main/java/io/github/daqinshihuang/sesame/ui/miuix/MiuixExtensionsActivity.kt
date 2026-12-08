@@ -3,6 +3,7 @@ package io.github.daqinshihuang.sesame.ui.miuix
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -147,10 +149,14 @@ fun ExtensionsScreen(activity: MiuixExtensionsActivity) {
 
             if (inputMode != null) {
                 Dialog(onDismissRequest = { inputMode = null }) {
+                    val dialogShape = RoundedCornerShape(16.dp)
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .background(MiuixTheme.colorScheme.surface, RoundedCornerShape(16.dp))
+                            .shadow(20.dp, dialogShape, clip = false)
+                            .background(MiuixTheme.colorScheme.surface, dialogShape)
+                            // 与确认框一致：加深边缘，避免白底弹窗边界发虚
+                            .border(1.dp, MiuixTheme.colorScheme.onSurface.copy(alpha = 0.12f), dialogShape)
                             .padding(16.dp)
                     ) {
                         Column {

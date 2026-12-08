@@ -289,8 +289,8 @@ private fun SortChip(label: String, selected: Boolean, ascending: Boolean, onCli
 /** 好友行：点一下打开该好友的支付宝主页，具体流程见 openFriendProfile()。 */
 @Composable
 private fun FriendRow(fw: FriendWatch, onClick: () -> Unit) {
-    // 列表行也走统一玻璃卡片，与首页/设置页同观感
-    GlassCardColumn {
+    // 列表行也走统一玻璃卡片；不画投影，避免 LazyColumn 按项裁剪后留下暗色残边
+    GlassCardColumn(showShadow = false) {
         Row(
             Modifier
                 .fillMaxWidth()
