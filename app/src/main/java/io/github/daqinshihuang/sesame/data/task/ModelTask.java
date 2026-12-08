@@ -312,6 +312,8 @@ public abstract class ModelTask extends Model {
     public static void startAllTask(Boolean force) {
         // 整轮开始：清零本轮收取能量。单分组执行（startGroupTask）不算整轮，故不在此清零
         NotificationUtil.startRound();
+        // 每轮开始重置森林封禁跳过态：上一轮检测到封禁，不影响下一轮重新尝试
+        io.github.daqinshihuang.sesame.model.base.TaskCommon.resetForestRestrict();
         // 自动触发备份配置文件
         if (!Status.hasFlagToday("Config::backup")) {
             FileUtil.backupConfigV2WithRolling(UserIdMap.getCurrentUid());
@@ -371,6 +373,7 @@ public abstract class ModelTask extends Model {
         }
         // 手动执行分组也算新一轮：先清零本轮收取能量，再起跑
         NotificationUtil.startRound();
+        io.github.daqinshihuang.sesame.model.base.TaskCommon.resetForestRestrict();
         int count = 0;
         for (Model model : targets) {
             if (((ModelTask) model).startTask(false)) {

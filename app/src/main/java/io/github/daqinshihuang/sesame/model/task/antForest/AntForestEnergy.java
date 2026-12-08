@@ -304,6 +304,9 @@ final class AntForestEnergy {
     }
 
     JSONObject collectUserEnergy(String userId, JSONObject userHomeObject, String getType) {
+        if (io.github.daqinshihuang.sesame.model.base.TaskCommon.skipForestActionIfRestricted("收能量")) {
+            return userHomeObject;
+        }
         try {
             if (!MessageUtil.checkResultCode(TAG, userHomeObject)) {
                 return userHomeObject;
@@ -640,6 +643,9 @@ final class AntForestEnergy {
 
     void collectEnergy(CollectEnergyEntity collectEnergyEntity, Boolean joinThread, String username) {
         if (AntForestV2.hasErrorWait) {
+            return;
+        }
+        if (io.github.daqinshihuang.sesame.model.base.TaskCommon.skipForestActionIfRestricted("收能量")) {
             return;
         }
         Runnable runnable = () -> {
@@ -1038,6 +1044,9 @@ final class AntForestEnergy {
                         Log.i("终止[" + userName + "]蹲点收取任务, 任务ID[" + getId() + "]");
                         return;
                     }
+                }
+                if (io.github.daqinshihuang.sesame.model.base.TaskCommon.skipForestActionIfRestricted("蹲点收取")) {
+                    return;
                 }
                 Log.record("执行蹲点收取[" + userName + "]" + "时差[" + averageInteger + "]ms" + "提前[" + host.advanceTimeInt + "]ms");
                 collectEnergy(new CollectEnergyEntity(userId, null, AntForestRpcCall.getCollectEnergyRpcEntity(null, userId, bubbleId)), userName);

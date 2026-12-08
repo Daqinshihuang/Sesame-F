@@ -332,6 +332,9 @@ public class FriendWatch extends IdAndName {
     public static List<FriendWatch> getList(String userId) {
         ArrayList<FriendWatch> list = new ArrayList<>();
         if (StringUtil.isEmpty(userId)) {
+            userId = resolveAvailableUserId();
+        }
+        if (StringUtil.isEmpty(userId)) {
             return list;
         }
         try {
@@ -421,5 +424,25 @@ public class FriendWatch extends IdAndName {
             Log.err(TAG, "FriendWatch getList: ", t);
         }
         return list;
+    }
+
+    /**
+     * UI 进程可能没有当前账号上下文（例如从“设置 - 功能”直接打开好友统计）。
+     * 此时退回第一个存在 friendWatch.json 的账号，避免页面空白、看起来像功能未生效。
+     */
+    private static String resolveAvailableUserId() {
+        try {
+            java.io.File configDir = new java.io.File(FileUtil.MAIN_DIRECTORY_FILE, "config");
+            java.io.File[] accountDirs = configDir.listFiles(java.io.File::isDirectory);
+            if (accountDirs != null) {
+                for (java.io.File accountDir : accountDirs) {
+                    if (new java.io.File(accountDir, "friendWatch.json").exists()) {
+                        return accountDir.getName();
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
     }
 }

@@ -40,6 +40,9 @@ final class AntForestWater {
     }
 
     void waterFriendEnergy() {
+        if (io.github.daqinshihuang.sesame.model.base.TaskCommon.skipForestActionIfRestricted("好友浇水")) {
+            return;
+        }
         String taskUid = UserIdMap.getCurrentUid();
         int waterEnergy = AntForestV2.WaterFriendType.waterEnergy[host.waterFriendType.getValue()];
         if (waterEnergy == 0) {
@@ -84,6 +87,9 @@ final class AntForestWater {
 
     KVNode<Integer, Boolean> returnFriendWater(String userId, String bizNo, int count, int waterEnergy) {
         if (bizNo == null || bizNo.isEmpty()) {
+            return new KVNode<>(0, true);
+        }
+        if (io.github.daqinshihuang.sesame.model.base.TaskCommon.skipForestActionIfRestricted("返水")) {
             return new KVNode<>(0, true);
         }
         int wateredTimes = 0;

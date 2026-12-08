@@ -39,6 +39,8 @@ public class AppConfig {
     private Boolean enableGoldenBeansLog = true;
     private Boolean enableFarmLog = true;
     private Boolean enableOtherLog = true;
+    /** 信息记录：模块概况、统计摘要等信息单独成页，默认开启。 */
+    private Boolean enableInfoLog = true;
     /**
      * 抓包记录。
      * <p>同时充当 /debugHandler（PC 调用任意 RPC）的门禁：两者都是调试专用、默认关闭，
@@ -187,6 +189,9 @@ public class AppConfig {
 
     public Boolean getEnableOtherLog() { return enableOtherLog; }
     public void setEnableOtherLog(Boolean value) { enableOtherLog = value; }
+
+    public Boolean getEnableInfoLog() { return enableInfoLog; }
+    public void setEnableInfoLog(Boolean value) { enableInfoLog = value; }
 
     public Boolean getEnableDebugLog() { return enableDebugLog; }
     public void setEnableDebugLog(Boolean value) { enableDebugLog = value; }

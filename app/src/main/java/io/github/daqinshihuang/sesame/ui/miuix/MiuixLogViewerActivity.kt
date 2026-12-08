@@ -9,11 +9,15 @@ import androidx.lifecycle.Lifecycle
 import java.io.RandomAccessFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
@@ -25,10 +29,12 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -40,6 +46,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -54,6 +61,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,8 +70,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -91,6 +103,7 @@ enum class LogType(val displayName: String) {
     FARM("庄园记录"),
     GOLDENBEANS("金豆记录"),
     OTHER("其他记录"),
+    INFO("信息记录"),
     DEBUG("抓包记录"),
     ERROR("查看异常日志"),
     RUNTIME("查看运行日志");
@@ -102,6 +115,7 @@ enum class LogType(val displayName: String) {
             GOLDENBEANS -> "goldenbeans"
             FARM -> "farm"
             OTHER -> "other"
+            INFO -> "info"
             DEBUG -> "debug"
             ERROR -> "error"
             RUNTIME -> "runtime"
@@ -128,6 +142,7 @@ enum class LogTab(val label: String, val types: List<LogType>) {
     FARM("庄园", listOf(LogType.FARM)),
     GOLDENBEANS("金豆", listOf(LogType.GOLDENBEANS)),
     OTHER("其他", listOf(LogType.OTHER)),
+    INFO("信息", listOf(LogType.INFO)),
     DEBUG("抓包", listOf(LogType.DEBUG)),
     ERROR("异常", listOf(LogType.ERROR)),
     RUNTIME("运行", listOf(LogType.RUNTIME));
@@ -139,6 +154,7 @@ enum class LogTab(val label: String, val types: List<LogType>) {
             GOLDENBEANS -> AppConfig.INSTANCE.enableGoldenBeansLog ?: true
             FARM -> AppConfig.INSTANCE.enableFarmLog ?: true
             OTHER -> AppConfig.INSTANCE.enableOtherLog ?: true
+            INFO -> AppConfig.INSTANCE.enableInfoLog ?: true
             DEBUG -> AppConfig.INSTANCE.enableDebugLog ?: false
             ERROR -> AppConfig.INSTANCE.enableViewErrorLog ?: true
             RUNTIME -> AppConfig.INSTANCE.enableViewRuntimeLog ?: true
@@ -521,6 +537,12 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
         val matchTag = selectedTag == null || e.tag == selectedTag
         matchSearch && matchTag
     }
+    // 按轮模式用聚合后的轮次列表,按条模式用原始单条列表；右侧快速滚轮也基于该列表
+    val displayList: List<Any> = if (viewMode == LogViewMode.BY_RUN) {
+        filteredRuns.asReversed()
+    } else {
+        filteredEntries.asReversed()
+    }
 
     // Runtime 页面:统计各 tag 出现次数,用于 Chip 显示
     val tagCounts = remember(entries) {
@@ -584,12 +606,6 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                         )
                     }
                 } else {
-                    // 按轮模式用聚合后的轮次列表,按条模式用原始单条列表
-                    val displayList: List<Any> = if (viewMode == LogViewMode.BY_RUN) {
-                        filteredRuns.asReversed()
-                    } else {
-                        filteredEntries.asReversed()
-                    }
                     LazyColumn(
                         state = listState,
                         reverseLayout = true,
@@ -630,6 +646,18 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                     }
                 }
             }
+            // ── 右侧快速滑动滚轮：仅在当前列表可滚动时显示，点击/拖动可快速跳转 ──
+            if (displayList.size > 1) {
+                LogQuickScrollbar(
+                    listState = listState,
+                    itemCount = displayList.size,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(top = headerDp + 8.dp, bottom = listBottomPad + 10.dp, end = 3.dp)
+                        .width(12.dp)
+                        .fillMaxHeight()
+                )
+            }
             // ── 上层：沉浸式玻璃头（顶栏 + 分类条 + 搜索 + tag 过滤）──
             GlassSurface(
                 backdrop = if (glassActive) logBackdrop else null,
@@ -640,7 +668,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
             ) {
                 Column(Modifier.fillMaxWidth()) {
                     LogTopBar(
-                        title = "日志",
+                        title = currentTab.label + "记录",
                         statusBars = !embedded,
                         transparentBackground = true,
                         actions = {
@@ -795,6 +823,14 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                             }
                         )
                     }
+                    if (filteredEntries.isNotEmpty()) {
+                        Text(
+                            text = "共 ${entries.size} 条 · 仅显示最近 ${entries.size.coerceAtMost(maxLogEntries)} 条",
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
+                            fontSize = 12.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        )
+                    }
                     // ── Runtime 过滤条:按条/按轮两种模式下都提供 tag 过滤 ──
                     if (currentTab == LogTab.RUNTIME && tagCounts.isNotEmpty()) {
                         val tags = tagCounts.keys.sorted()
@@ -868,39 +904,117 @@ private fun TagChip(label: String, count: Int, selected: Boolean, onClick: () ->
     }
 }
 
-/** 单条日志卡片:标题(TAG)+ 右上时间戳 + 下方正文 */
+private enum class LogEntryTone { NORMAL, MUTED, ERROR }
+
+/** 按正文关键词把日志分成普通/中性/错误三档，用于时间轴圆点和错误高亮。 */
+private fun logEntryTone(body: String): LogEntryTone = when {
+    body.contains("封禁") || body.contains("失败") || body.contains("错误") ||
+            body.contains("异常") || body.contains("崩溃") || body.contains("🚫") -> LogEntryTone.ERROR
+    body.contains("比赛") || body.contains("情况") || body.contains("VS") || body.contains("跳过") -> LogEntryTone.MUTED
+    else -> LogEntryTone.NORMAL
+}
+
+/** 参照 GR 的记录页：左侧时间 + 中间圆点竖线 + 右侧正文；封禁/失败等错误行会整行淡红高亮。 */
 @Composable
-fun LogEntryCard(entry: LogEntry) {
-    Column(
-        Modifier
+fun LogTimelineRow(entry: LogEntry, showTag: Boolean = false) {
+    val tone = logEntryTone(entry.body)
+    val dotColor = when (tone) {
+        LogEntryTone.ERROR -> Color(0xFFFF3B30)
+        LogEntryTone.MUTED -> Color(0xFFB8B8B8)
+        else -> Color(0xFF34C759)
+    }
+    Row(
+        modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(liquidGlassCardBrush())
-            .padding(12.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (tone == LogEntryTone.ERROR) Color(0x16FF3B30) else Color.Transparent)
+            .padding(vertical = 5.dp),
+        verticalAlignment = Alignment.Top
     ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = entry.tag ?: "日志",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = MiuixTheme.colorScheme.primary
-            )
+        Box(Modifier.width(66.dp), contentAlignment = Alignment.CenterEnd) {
             Text(
                 text = entry.time ?: "",
-                fontSize = 12.sp,
+                fontSize = 13.sp,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary
             )
         }
-        if (entry.body.isNotBlank()) {
-            Spacer(Modifier.height(4.dp))
+        Box(Modifier.width(22.dp).fillMaxHeight()) {
+            Box(
+                Modifier
+                    .width(2.dp)
+                    .fillMaxHeight()
+                    .background(Color(0xFFDADADA))
+                    .align(Alignment.Center)
+            )
+            Box(
+                Modifier
+                    .size(10.dp)
+                    .background(dotColor, CircleShape)
+                    .align(Alignment.Center)
+            )
+        }
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            if (showTag && !entry.tag.isNullOrBlank()) {
+                Text(
+                    text = entry.tag + ":",
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.primary
+                )
+            }
             Text(
                 text = entry.body,
-                fontSize = 13.sp,
-                color = MiuixTheme.colorScheme.onBackground
+                fontSize = 15.sp,
+                lineHeight = 21.sp,
+                color = if (tone == LogEntryTone.ERROR) MiuixTheme.colorScheme.onBackground
+                else MiuixTheme.colorScheme.onBackground
+            )
+        }
+    }
+}
+
+/** 单条日志卡片沿用统一时间轴格式。 */
+@Composable
+fun LogEntryCard(entry: LogEntry) {
+    LogTimelineRow(entry)
+}
+
+/** 右侧快速滑动滚轮：点击/拖动快速跳转日志位置。 */
+@Composable
+private fun LogQuickScrollbar(listState: LazyListState, itemCount: Int, modifier: Modifier = Modifier) {
+    val scope = rememberCoroutineScope()
+    var trackHeightPx by remember { mutableIntStateOf(0) }
+    Box(
+        modifier
+            .onSizeChanged { trackHeightPx = it.height }
+            .pointerInput(itemCount, trackHeightPx) {
+                suspend fun scrollTo(y: Float) {
+                    if (itemCount <= 1 || trackHeightPx <= 0) return
+                    val index = (y / trackHeightPx * itemCount).toInt().coerceIn(0, itemCount - 1)
+                    listState.scrollToItem(index)
+                }
+                detectDragGestures(
+                    onDragStart = { offset -> scope.launch { scrollTo(offset.y) } },
+                    onDrag = { change, _ ->
+                        change.consume()
+                        scope.launch { scrollTo(change.position.y) }
+                    }
+                )
+            }
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            drawRoundRect(color = Color.Black.copy(alpha = 0.06f), cornerRadius = CornerRadius(6.dp.toPx()))
+            val layout = listState.layoutInfo
+            val viewport = layout.viewportEndOffset - layout.viewportStartOffset
+            val first = listState.firstVisibleItemIndex +
+                    if (viewport > 0) listState.firstVisibleItemScrollOffset.toFloat() / viewport else 0f
+            val thumbHeight = (size.height / itemCount).coerceAtLeast(40.dp.toPx())
+            val progress = if (itemCount <= 1) 0f else (first / (itemCount - 1)).coerceIn(0f, 1f)
+            val top = progress * (size.height - thumbHeight)
+            drawRoundRect(
+                color = Color.Black.copy(alpha = 0.28f),
+                topLeft = Offset(0f, top),
+                size = Size(size.width, thumbHeight),
+                cornerRadius = CornerRadius(6.dp.toPx())
             )
         }
     }
@@ -964,18 +1078,11 @@ fun RunEntryCard(
         }
         if (expanded) {
             Spacer(Modifier.height(6.dp))
-            val text = shown.joinToString("\n") { e ->
-                buildString {
-                    if (e.time != null) append(e.time).append(" ")
-                    if (e.tag != null) append(e.tag).append(": ")
-                    append(e.body)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                for (entry in shown) {
+                    LogTimelineRow(entry, showTag = true)
                 }
             }
-            Text(
-                text = text,
-                fontSize = 12.sp,
-                color = MiuixTheme.colorScheme.onBackground
-            )
         }
     }
 }

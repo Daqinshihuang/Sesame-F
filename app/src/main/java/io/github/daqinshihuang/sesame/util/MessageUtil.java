@@ -15,6 +15,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import io.github.daqinshihuang.sesame.data.ConfigV2;
 import io.github.daqinshihuang.sesame.data.ModelFields;
+import io.github.daqinshihuang.sesame.model.base.TaskCommon;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectModelField;
 import io.github.daqinshihuang.sesame.model.task.antMember.AntMember;
 import io.github.daqinshihuang.sesame.util.idMap.AutoBlackListMap;
@@ -220,6 +221,11 @@ public class MessageUtil {
     public static void printErrorMessage(String tag, JSONObject jo, String errorMessageField) {
         try {
             String memo = jo.getString(errorMessageField);
+            // 森林封禁提示一旦出现，立刻进入本轮封禁跳过模式，并由森林日志统一输出醒目提示。
+            TaskCommon.checkForestRestrict(memo);
+            if (TaskCommon.isForestRestricted()) {
+                return;
+            }
             // 已领取/已完结这类幂等应答不是故障：不打印、不落分类文件
             if (isAlreadyDone(jo)) {
                 return;

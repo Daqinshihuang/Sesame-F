@@ -871,6 +871,14 @@ fun LogRecordSettings(
             onReloadConfig()
             if (!it) FileUtil.clearLog("other")
         }
+        var info by remember { mutableStateOf(AppConfig.INSTANCE.enableInfoLog ?: true) }
+        LogSwitchRow("信息记录", info, onClick = { onOpenLog(LogType.INFO) }) {
+            info = it
+            AppConfig.INSTANCE.enableInfoLog = it
+            AppConfig.save()
+            onReloadConfig()
+            if (!it) FileUtil.clearLog("info")
+        }
         var debug by remember { mutableStateOf(AppConfig.INSTANCE.enableDebugLog ?: false) }
         LogSwitchRow(
             "抓包记录", debug,

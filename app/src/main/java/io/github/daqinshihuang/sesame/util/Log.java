@@ -175,6 +175,15 @@ public class Log {
                     .flattener(new PatternFlattener("{d HH:mm:ss.SSS} {t}: {m}"))
                     .build()).build();
 
+    /** 信息记录：模块一轮结束时的摘要、统计概况等单独落到 info 文件。 */
+    private static final Logger infoLogger = XLog.tag("INFO").printers(
+            new FilePrinter.Builder(FileUtil.LOG_DIRECTORY_FILE.getPath())
+                    .fileNameGenerator(new CustomDateFileNameGenerator("info"))
+                    .backupStrategy(new NeverBackupStrategy())
+                    .cleanStrategy(new NeverCleanStrategy())
+                    .flattener(new PatternFlattener("{d HH:mm:ss.SSS} {t}: {m}"))
+                    .build()).build();
+
     private static final Logger errorLogger = XLog.tag("ERROR").printers(
             new FilePrinter.Builder(FileUtil.LOG_DIRECTORY_FILE.getPath())
                     .fileNameGenerator(new CustomDateFileNameGenerator("error"))
@@ -257,6 +266,13 @@ public class Log {
         fileTarget.i(withUser(s));
     }
 
+    private static void writeInfo(String s) {
+        if (!io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableInfoLog()) {
+            return;
+        }
+        infoLogger.i(withUser(s));
+    }
+
     /** 本线程在「代际作废」期间被静音的错误日志条数 */
     private static final ThreadLocal<Integer> staleLogDropped = ThreadLocal.withInitial(() -> 0);
 
@@ -307,11 +323,11 @@ public class Log {
 
     /**
      * 信息记录：模块一轮结束时输出的一行概况（如「游戏中心🎮[账号1]金币:120;今日签到:已签」）。
-     * <p>只写运行日志，不写模块分类文件——它是汇总行，不属于某个模块的「动作记录」，
-     * 写进分类文件会污染动作计数（模块汇总会误判本轮有操作）。
+     * <p>运行日志保留过程副本，同时单独写到「信息记录」文件，便于在日志页其他记录后集中查看。
      */
     public static void info(String s) {
         runtimeWrite(s);
+        writeInfo(s);
     }
 
     /**
@@ -371,6 +387,8 @@ public class Log {
 
     public static void forest(String s) {
         countModuleLog();
+        // 森林日志里出现封禁提示时，立即触发本轮封禁跳过策略；无论森林记录开关是否开启都要检测。
+        io.github.daqinshihuang.sesame.model.base.TaskCommon.checkForestRestrict(s);
         writeModuleLog(s, io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableForestLog(), forestLogger);
     }
 
