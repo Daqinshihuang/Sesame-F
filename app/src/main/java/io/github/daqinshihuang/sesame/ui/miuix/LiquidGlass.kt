@@ -120,14 +120,12 @@ enum class GlassRefraction(val code: Int, val dp: Int, val label: String) {
     }
 }
 
-/** 某一档位的视觉参数；卡片与底栏共用同一套来源，避免不同页面观感漂移 */
+/** 降级卡片的视觉参数；所有页面共用同一套来源，避免观感漂移 */
 internal data class GlassSpec(
     val surfaceTop: Float,
     val surfaceBottom: Float,
     val borderStrong: Float,
-    val borderWeak: Float,
-    val highlight: Float,
-    val blurRadius: Float?
+    val borderWeak: Float
 )
 
 /** 卡片圆角：全项目统一，改这一处即可全局对齐 */
@@ -237,38 +235,11 @@ object LiquidGlass {
     internal fun glassSurface(dark: Boolean): Color =
         if (dark) Color(0xFF1C1D21) else Color(0xFFEFF2F6)
 
-    /**
-     * 不透明磨砂玻璃底色（专用于卡片填充）。
-     *
-     * 为什么必须不透明：卡片用 `.shadow(clip=false)` 把投影画在卡片**背后**，若卡片填充是
-     * 半透明的，投影的暗部就会透过填充渗进卡片中心，形成暗块、并在边缘晕成水平色带——
-     * 这正是前几版挥之不去的「中间色块/条纹」的真凶（alpha 越低越明显，v1.5.8 最重）。
-     * 卡片背后是纯白页面、没有任何内容需要透出，所以不透明不损失视觉效果；
-     * 玻璃感完全交给：不透明磨砂底 + 顶部柔光 + 亮边 rim + 柔和投影（与底栏同思路，
-     * 底栏因有不透明模糊底垫底，从未出现 banding）。浅色取比 glassSurface 更亮的冷白，避免发灰。
-     */
-    internal fun glassFill(dark: Boolean): Color =
-        if (dark) Color(0xFF202126) else Color(0xFFF7FAFD)
-
-    /** 卡片参数：标准/增强只差模糊，描边保持一致。
-     *  surfaceTop/surfaceBottom 故意取相等 → 列表行用的 liquidGlassCardBrush 为纯色，
-     *  不走任何渐变，避免设备 GPU 上的渐变条带(banding)；描边参数(border*)与 GlassCardColumn 共用。
-     *  （GlassCardColumn 卡片本身也只用纯色透底填充 + 亮边描边 + 投影，不叠加内部渐变。） */
+    /** 降级卡片参数：surfaceTop/Bottom 故意取相等，列表行填充为纯色，避免 GPU 渐变条带。 */
     internal fun cardSpec(level: GlassLevel): GlassSpec = when (level) {
-        GlassLevel.OFF -> GlassSpec(0.96f, 0.96f, 0f, 0f, 0f, null)
-        GlassLevel.STANDARD -> GlassSpec(0.34f, 0.34f, 0.98f, 0.50f, 0.32f, null)
-        GlassLevel.ENHANCED -> GlassSpec(0.36f, 0.36f, 1.00f, 0.55f, 0.34f, 30f)
-    }
-
-    /**
-     * 底栏表面色会画在页面快照「之上」：既保留透视，又提供足够的亮度和白色反射。
-     */
-    internal fun navSpec(level: GlassLevel): GlassSpec = when (level) {
-        GlassLevel.OFF -> GlassSpec(0.96f, 0.96f, 0f, 0f, 0f, null)
-        // 表面色罩只画一遍（见 FloatingGlassNavBar），因此这里把 surfaceTop/Bottom 压到最低，
-        // 让身后滚动内容几乎原样透出；玻璃质感完全交给磨砂、白色描边与顶部镜面高光。
-        GlassLevel.STANDARD -> GlassSpec(0.12f, 0.06f, 0.85f, 0.30f, 0.55f, 30f)
-        GlassLevel.ENHANCED -> GlassSpec(0.06f, 0.03f, 1.00f, 0.42f, 0.72f, 30f)
+        GlassLevel.OFF -> GlassSpec(0.96f, 0.96f, 0f, 0f)
+        GlassLevel.STANDARD -> GlassSpec(0.34f, 0.34f, 0.98f, 0.50f)
+        GlassLevel.ENHANCED -> GlassSpec(0.36f, 0.36f, 1.00f, 0.55f)
     }
 
     /** 仅在支持时返回模糊效果；调用方需判空 */
