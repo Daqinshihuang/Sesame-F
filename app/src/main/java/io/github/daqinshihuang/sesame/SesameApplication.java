@@ -30,9 +30,28 @@ public class SesameApplication extends Application implements XposedServiceHelpe
     @Override
     public void onCreate() {
         super.onCreate();
+        installCrashLogger();
         XposedServiceHelper.registerListener(this);
         // 首次启动先配对：此时宿主多半没在跑，进前台时 MiuixMainActivity 会再试一次
         HostBridge.ensurePaired(this);
+    }
+
+    /**
+     * 把未捕获异常写进错误日志后再交回系统处理。
+     * <p>此前界面进程崩溃不会有任何堆栈落盘，用户只看到闪退，排查完全无从下手。
+     */
+    private static void installCrashLogger() {
+        final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
+            try {
+                Log.printStackTrace("AppCrash", throwable);
+            } catch (Throwable ignored) {
+                // 崩溃处理本身不能再抛异常
+            }
+            if (previous != null) {
+                previous.uncaughtException(thread, throwable);
+            }
+        });
     }
 
     @Override

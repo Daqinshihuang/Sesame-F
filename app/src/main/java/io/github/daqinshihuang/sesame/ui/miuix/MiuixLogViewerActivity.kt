@@ -349,9 +349,13 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
     // HorizontalPager 远处分页会完全销毁组合，主 Activity 持有并持久化当前分类；
     // 独立二级日志页仍只使用本地状态。
     val retainedTab = if (embedded) (activity as? MiuixMainActivity)?.selectedLogTab else null
-    var currentTab by rememberSaveable {
-        mutableStateOf(retainedTab?.takeIf { it.enabled } ?: initialTab)
+    // 只持久化分类名（String）：枚举直接交给 rememberSaveable 在部分 ROM/R8 组合下
+    // 恢复时会因 Bundle 反序列化失败导致切换分类即闪退。
+    var currentTabName by rememberSaveable {
+        mutableStateOf((retainedTab?.takeIf { it.enabled } ?: initialTab).name)
     }
+    val currentTab = LogTab.entries.firstOrNull { it.name == currentTabName && it.enabled }
+        ?: LogTab.enabledEntries.firstOrNull() ?: LogTab.RUNTIME
     LaunchedEffect(currentTab, embedded) {
         if (embedded) (activity as? MiuixMainActivity)?.updateSelectedLogTab(currentTab)
     }
@@ -370,7 +374,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
     }
     LaunchedEffect(switchVersion) {
         if (!currentTab.enabled) {
-            currentTab = LogTab.enabledEntries.firstOrNull() ?: LogTab.RUNTIME
+            currentTabName = (LogTab.enabledEntries.firstOrNull() ?: LogTab.RUNTIME).name
         }
     }
     // 每个文件一个增量读取器:只在文件真有新增时解析新增部分,避免运行日志每秒整份重读重解析
@@ -700,7 +704,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                             val selected = tab == currentTab
                             val onSelect = {
                                 if (tab != currentTab) {
-                                    currentTab = tab
+                                    currentTabName = tab.name
                                     searchQuery = ""
                                     selectedTag = null
                                 }
@@ -1055,7 +1059,19 @@ private const val TAIL_BYTES_CEILING = 8 * 1024 * 1024L
 
 /** 日志查看时最多展示的条目数：由「日志设置 | 显示条数」配置，未配置时默认 500 */
 private val maxLogEntries: Int
-    get() = AppConfig.INSTANCE.logMaxEntries ?: 500
+    get() = (AppConfig.INSTANCE.logMaxEntries ?: 500).coerceAtLeast(1)
+
+/**
+ * 单条日志正文最多保留的字符数。
+ * 抓包/运行日志里偶有整行几百 KB 甚至 MB 级的原始报文，按原文交给 Compose 排版会直接
+ * OOM/ANR（切换分类时最明显），这里截断并显式标注，保证任何一条日志都不再拖垮页面。
+ */
+private const val MAX_ENTRY_BODY_CHARS = 8 * 1024
+
+private fun capEntryBody(body: String): String =
+    if (body.length <= MAX_ENTRY_BODY_CHARS) body
+    else body.take(MAX_ENTRY_BODY_CHARS) +
+        "…（已截断 " + (body.length - MAX_ENTRY_BODY_CHARS) + " 字符）"
 
 /**
  * 按当前显示条数估算需要读取的尾部字节数(每条按 1KB 估)。
@@ -1119,6 +1135,16 @@ private class LogTailReader {
 
     /** 读取新增内容并返回条目快照;无新增时返回上一次的同一个实例 */
     fun poll(target: File): List<LogEntry> {
+        // 文件可能正好被注入进程轮转/清空：读失败不能把异常抛进 LaunchedEffect，
+        // 否则切换分类时偶发一次 FileNotFound 就会整页闪退。
+        return try {
+            pollOnce(target)
+        } catch (t: Throwable) {
+            snapshot
+        }
+    }
+
+    private fun pollOnce(target: File): List<LogEntry> {
         if (target != currentFile) {
             // 跨天等导致目标文件变化:重新整份加载
             currentFile = target
@@ -1218,14 +1244,17 @@ private class LogTailReader {
                         lineNumber = lineNumber,
                         time = match.groupValues[1],
                         tag = match.groupValues[2].takeIf { it.isNotEmpty() },
-                        body = match.groupValues[3]
+                        body = capEntryBody(match.groupValues[3])
                     )
                 )
             } else if (entries.isNotEmpty()) {
                 val last = entries.removeLast()
-                entries.addLast(last.copy(body = last.body + "\n" + line))
+                // 续行同样要封顶：超长报文被截断后不再继续拼接，避免 n² 复制与内存膨胀
+                val merged = if (last.body.length >= MAX_ENTRY_BODY_CHARS) last.body
+                else capEntryBody(last.body + "\n" + line)
+                entries.addLast(last.copy(body = merged))
             } else {
-                entries.addLast(LogEntry(lineNumber, null, null, line))
+                entries.addLast(LogEntry(lineNumber, null, null, capEntryBody(line)))
             }
             // 超出上限时丢弃最早的条目,保证内存占用可控
             while (entries.size > maxLogEntries) {

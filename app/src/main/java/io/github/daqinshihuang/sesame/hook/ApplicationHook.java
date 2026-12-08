@@ -131,13 +131,13 @@ public class ApplicationHook {
     private static final int SHELL_UID = 2000;
 
     /** App → 宿主：请求配对。无校验（回包定向且幂等），第三方触发也拿不到令牌 */
-    public static final String ACTION_PAIR_REQUEST = HOST_PACKAGE_NAME + ".sesame.pair.request";
+    public static final String ACTION_PAIR_REQUEST = HOST_PACKAGE_NAME + ".sesame_f.pair.request";
     /** 宿主 → App：配对回包，带令牌与 challenge，必须 setPackage 定向 */
     public static final String ACTION_PAIR_RESULT = MODULE_PACKAGE_NAME + ".pair.result";
     /** 系统代发：定时唤醒。靠 alarm_nonce 校验，不依赖发送方 uid */
-    public static final String ACTION_ALARM_EXECUTE = HOST_PACKAGE_NAME + ".sesame.alarm.execute";
+    public static final String ACTION_ALARM_EXECUTE = HOST_PACKAGE_NAME + ".sesame_f.alarm.execute";
     /** App → 宿主：带令牌的受控通道（restart/reloadConfig/execute/status/openProfile） */
-    public static final String ACTION_CONTROL = HOST_PACKAGE_NAME + ".sesame.control";
+    public static final String ACTION_CONTROL = HOST_PACKAGE_NAME + ".sesame_f.control";
     /** 宿主 → App：control 的 status 回包，必须 setPackage 定向 */
     public static final String ACTION_STATUS_REPLY = MODULE_PACKAGE_NAME + ".status";
     /** 宿主 → App：账号列表同步结果回包，必须 setPackage 定向 */

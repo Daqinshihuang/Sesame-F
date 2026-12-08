@@ -137,6 +137,16 @@ public class AntMember extends BaseAntMember {
     private BooleanModelField AutoWelfareFundTaskList;
     private SelectModelField WelfareFundTaskList;
 
+    /** 商家服务：签到 / 开门打卡 */
+    private BooleanModelField merchantSignIn;
+    private BooleanModelField merchantKMDK;
+
+    /** 蚂蚁保障：安心豆签到、兑换与保障金领取 */
+    private BooleanModelField insBeanSignIn;
+    private BooleanModelField insBeanExchangeBubbleBoost;
+    private BooleanModelField insBeanExchangeGoldenTicket;
+    private BooleanModelField insGainSumInsured;
+
 
 
     @Override
@@ -179,6 +189,12 @@ public class AntMember extends BaseAntMember {
         modelFields.addField(welfareFundTask = new BooleanModelField("welfareFundTask", "福利金 | 任务", true).setDependsOn("welfareFund"));
         modelFields.addField(AutoWelfareFundTaskList = new BooleanModelField("AutoWelfareFundTaskList", "福利金任务 | 自动黑名单", true).setDependsOn("welfareFundTask"));
         modelFields.addField(WelfareFundTaskList = new SelectModelField("WelfareFundTaskList", "福利金任务 | 黑名单列表", new LinkedHashSet<>(), AlipayWelfareFundTaskList::getList).setDependsOn("AutoWelfareFundTaskList"));
+        modelFields.addField(merchantSignIn = new BooleanModelField("merchantSignIn", "商家服务 | 签到", false));
+        modelFields.addField(merchantKMDK = new BooleanModelField("merchantKMDK", "商家服务 | 开门打卡", false));
+        modelFields.addField(insBeanSignIn = new BooleanModelField("insBeanSignIn", "蚂蚁保障 | 安心豆签到", false));
+        modelFields.addField(insBeanExchangeBubbleBoost = new BooleanModelField("insBeanExchangeBubbleBoost", "蚂蚁保障 | 安心豆兑换时光加速器", false));
+        modelFields.addField(insBeanExchangeGoldenTicket = new BooleanModelField("insBeanExchangeGoldenTicket", "蚂蚁保障 | 安心豆兑换黄金票", false));
+        modelFields.addField(insGainSumInsured = new BooleanModelField("insGainSumInsured", "蚂蚁保障 | 保障金领取", false));
         return modelFields;
     }
     
@@ -296,6 +312,35 @@ public class AntMember extends BaseAntMember {
             } else if (sesameAlchemyGoldBeanGame.getValue()) {
                 // 仅开启「芝麻信用 | 金豆夺宝游戏」时，单独跑一次炼金金豆链路（含 ZHIMA 小游戏上报与领取）
                 SesameAlchemy.runGoldenBeanOnly();
+            }
+            // 商家服务：签到 / 开门打卡
+            if (merchantSignIn.getValue() || merchantKMDK.getValue()) {
+                if (MerchantService.transcodeCheck()) {
+                    if (merchantSignIn.getValue()) {
+                        MerchantService.taskListQueryV2();
+                    }
+                    if (merchantKMDK.getValue()) {
+                        MerchantService.merchantKMDK();
+                    }
+                }
+            }
+            // 蚂蚁保障：安心豆签到/兑换、保障金领取
+            if (insBeanSignIn.getValue() || insBeanExchangeBubbleBoost.getValue()
+                    || insBeanExchangeGoldenTicket.getValue() || insGainSumInsured.getValue()) {
+                Set<String> insuranceTasks = new HashSet<>();
+                if (insBeanSignIn.getValue()) {
+                    insuranceTasks.add("beanSignIn");
+                }
+                if (insBeanExchangeBubbleBoost.getValue()) {
+                    insuranceTasks.add("beanExchangeBubbleBoost");
+                }
+                if (insBeanExchangeGoldenTicket.getValue()) {
+                    insuranceTasks.add("beanExchangeGoldenTicket");
+                }
+                if (insGainSumInsured.getValue()) {
+                    insuranceTasks.add("gainSumInsured");
+                }
+                AntInsurance.executeTask(insuranceTasks);
             }
             if (welfareFund.getValue()) {
                 WelfareFund.run(welfareFundSign.getValue(), welfareFundTask.getValue(),

@@ -12,6 +12,7 @@ import android.provider.Settings
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import io.github.daqinshihuang.sesame.ui.HostBridge
 import io.github.daqinshihuang.sesame.ui.glass.GlassSupport
 import androidx.core.content.ContextCompat
@@ -157,6 +158,9 @@ class MiuixMainActivity : MiuixBaseActivity() {
     /** 激活探测已重试次数,上限见 MAX_RUN_TYPE_PROBE_TIMES */
     private var runTypeProbeTimes = 0
 
+    /** 上次因令牌无效而补配对的时间,防止伪造回包触发频繁配对 */
+    private var lastTokenRepairAt = 0L
+
     private lateinit var titleRunner: Runnable
 
     init {
@@ -181,6 +185,12 @@ class MiuixMainActivity : MiuixBaseActivity() {
 
         /** 最多探测次数:每次间隔 3 秒,共约 15 秒,覆盖 XposedService 冷启动绑定晚于 Activity 的情况 */
         private const val MAX_RUN_TYPE_PROBE_TIMES = 5
+
+        /** 令牌无效时补配对的最小间隔,避免回包被伪造时频繁配对 */
+        private const val TOKEN_REPAIR_INTERVAL_MS = 10_000L
+
+        /** 补配对后延迟再查状态,给配对回包留出落盘时间 */
+        private const val TOKEN_REPAIR_RETRY_DELAY_MS = 1_200L
 
 
         /**
@@ -211,8 +221,25 @@ class MiuixMainActivity : MiuixBaseActivity() {
                     "io.github.daqinshihuang.sesame.status" -> {
                         // 回包必须带本机已配对的令牌：缺失或对不上就是别人伪造的探活，忽略
                         val token = intent.getStringExtra("token")
-                        if (token == null || token != HostBridge.getToken(context)) {
+                        val localToken = HostBridge.getToken(context)
+                        if (token == null || token != localToken) {
                             Log.i("status reply without valid token, ignored")
+                            // 能收到回包说明模块侧确实在运行；令牌缺失通常是首次启动时宿主还没起来，
+                            // 令牌对不上则是宿主重置过令牌（如清数据/重装）。补一次配对再查，
+                            // 否则会出现「模块已启用却一直显示已关闭」，只能靠重进界面恢复。
+                            val now = SystemClock.elapsedRealtime()
+                            if (now - lastTokenRepairAt > TOKEN_REPAIR_INTERVAL_MS) {
+                                lastTokenRepairAt = now
+                                if (localToken != null) {
+                                    HostBridge.clearToken(context)
+                                }
+                                HostBridge.ensurePaired(context)
+                                handler.postDelayed({
+                                    if (ViewAppInfo.getRunType() == RunType.DISABLE) {
+                                        sendQueryBroadcast()
+                                    }
+                                }, TOKEN_REPAIR_RETRY_DELAY_MS)
+                            }
                             return
                         }
                         // 模块已被 LSPosed 启用并注入支付宝，标记为已激活
