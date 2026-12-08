@@ -243,7 +243,7 @@ class MiuixMainActivity : MiuixBaseActivity() {
         }
         ViewAppInfo.checkRunType()
         updateSubTitle(ViewAppInfo.getRunType())
-        // GitHub 更新检测：发现新版时置位 hasUpdate，首页版本号后提示「有新版」
+        // GitHub 更新检测：发现新版时在首页横幅正中显示「有新版」
         GitHubUpdateChecker.checkUpdate {
             runOnUiThread { hasUpdateState.value = true }
         }
@@ -555,23 +555,46 @@ fun HomeTab(activity: MiuixMainActivity) {
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            // 标题与状态分居两端；「有新版」放在正中间，检测到更新才出现。
+            Box(Modifier.fillMaxWidth()) {
                 Text(
                     text = "芝麻粒-F",
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
-                    color = statusText
+                    color = statusText,
+                    modifier = Modifier.align(Alignment.CenterStart)
                 )
                 Text(
                     text = if (activated) "已激活" else "已关闭",
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
-                    color = statusText
+                    color = statusText,
+                    modifier = Modifier.align(Alignment.CenterEnd)
                 )
+                if (hasUpdateState.value) {
+                    Text(
+                        text = "🔔 有新版",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = statusText,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .background(
+                                statusText.copy(alpha = if (darkCard) 0.20f else 0.12f),
+                                RoundedCornerShape(percent = 50)
+                            )
+                            .clickable {
+                                // 检测成功时 GitHubUpdateChecker 已填好 Release 地址
+                                val url = GitHubUpdateChecker.getLatestReleaseUrl()
+                                try {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                } catch (e: Exception) {
+                                    Log.debug("open release: " + e)
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
             }
             Spacer(Modifier.height(12.dp))
             Row(
@@ -582,8 +605,7 @@ fun HomeTab(activity: MiuixMainActivity) {
                 // 版本和 API 共用同一左边线，不随右侧图标有无而偏移。
                 Column {
                     Text(
-                        text = "$version (${io.github.daqinshihuang.sesame.BuildConfig.VERSION_CODE})"
-                            + (if (hasUpdateState.value) ViewAppInfo.UPDATE_SUFFIX else ""),
+                        text = "$version (${io.github.daqinshihuang.sesame.BuildConfig.VERSION_CODE})",
                         style = MiuixTheme.textStyles.body2,
                         color = statusText
                     )

@@ -17,8 +17,8 @@ import java.util.List;
 /**
  * GitHub 更新检测（同步自上游 Sesame-GR v2.0.3）。
  * <p>拉取本仓库（Daqinshihuang/Sesame-F）的最新 Release，与当前版本号比较：
- * 有新版时 {@link ViewAppInfo#setHasUpdate(boolean)} 置位，界面版本号后面提示「有新版」，
- * 「新版下载」直接打开最新通用版 APK 的下载地址，「最近更新」打开最新 Release 页面。
+ * 有新版时回调界面，在首页横幅正中显示「有新版」，「新版下载」直接打开最新通用版 APK
+ * 的下载地址，「最近更新」打开最新 Release 页面。
  * <p>版本号形如 {@code 2.1.0-pre.12}：{@code -pre.N} 视为正式版之前的预发布段，
  * 预发布之间按 N 递增比较（pre.11 &lt; pre.12），任何预发布都小于同号正式版。
  */
@@ -77,7 +77,6 @@ public final class GitHubUpdateChecker {
                 if (!isUpdateAvailable(currentVersion, latestVersion)) {
                     return;
                 }
-                ViewAppInfo.setHasUpdate(true);
                 if (onUpdated != null) {
                     onUpdated.run();
                 }
