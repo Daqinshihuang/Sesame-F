@@ -69,8 +69,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
@@ -919,73 +917,42 @@ fun LogRecordSettings(
 fun LogRetentionSettings(onReloadConfig: () -> Unit) {
     SmallTitle(text = "留存")
     CardColumn {
-        // 保留天数：一级界面没有整数控件，用 ArrowPreference 展开输入框，输入即保存
-        var keepDays by remember { mutableStateOf((AppConfig.INSTANCE.logKeepDays ?: 3).toString()) }
-        var keepDaysExpanded by remember { mutableStateOf(false) }
-        val keepDaysFocus = remember { FocusRequester() }
-        LaunchedEffect(keepDaysExpanded) {
-            // 展开即聚焦并弹输入法，省去再点一次输入框
-            if (keepDaysExpanded) keepDaysFocus.requestFocus()
+        var keepDays by remember {
+            mutableFloatStateOf((AppConfig.INSTANCE.logKeepDays ?: 3).coerceIn(1, 30).toFloat())
         }
-        ArrowPreference(
+        SliderPreference(
             title = "日志保留天数",
-            summary = "超过 ${AppConfig.INSTANCE.logKeepDays ?: 3} 天的日志自动清理",
-            onClick = { keepDaysExpanded = !keepDaysExpanded }
+            summary = "超过 ${keepDays.roundToInt()} 天的日志自动清理",
+            value = keepDays,
+            valueRange = 1f..30f,
+            valueText = "${keepDays.roundToInt()} 天",
+            onValueChange = { keepDays = it },
+            onValueChangeFinished = {
+                val value = keepDays.roundToInt().coerceIn(1, 30)
+                keepDays = value.toFloat()
+                AppConfig.INSTANCE.logKeepDays = value
+                AppConfig.save()
+                onReloadConfig()
+            }
         )
-        if (keepDaysExpanded) {
-            top.yukonga.miuix.kmp.basic.TextField(
-                value = keepDays,
-                onValueChange = { text ->
-                    val filtered = text.filter { it.isDigit() }
-                    keepDays = filtered
-                    filtered.toIntOrNull()?.let { value ->
-                        val clamped = value.coerceIn(1, 30)
-                        AppConfig.INSTANCE.logKeepDays = clamped
-                        AppConfig.save()
-                        onReloadConfig()
-                    }
-                },
-                label = "",
-                colors = liquidTextFieldColors(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(keepDaysFocus)
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            )
+        var maxEntries by remember {
+            mutableFloatStateOf((AppConfig.INSTANCE.logMaxEntries ?: 500).coerceIn(50, 10000).toFloat())
         }
-        // 日志窗口显示条数：同样的展开输入模式
-        var maxEntries by remember { mutableStateOf((AppConfig.INSTANCE.logMaxEntries ?: 500).toString()) }
-        var maxEntriesExpanded by remember { mutableStateOf(false) }
-        val maxEntriesFocus = remember { FocusRequester() }
-        LaunchedEffect(maxEntriesExpanded) {
-            if (maxEntriesExpanded) maxEntriesFocus.requestFocus()
-        }
-        ArrowPreference(
+        SliderPreference(
             title = "日志窗口显示条数",
-            summary = "当前 ${AppConfig.INSTANCE.logMaxEntries ?: 500} 条（改后重新打开日志生效）",
-            onClick = { maxEntriesExpanded = !maxEntriesExpanded }
+            summary = "改后重新打开日志生效",
+            value = maxEntries,
+            valueRange = 50f..10000f,
+            valueText = "${maxEntries.roundToInt()} 条",
+            onValueChange = { maxEntries = it },
+            onValueChangeFinished = {
+                val value = maxEntries.roundToInt().coerceIn(50, 10000)
+                maxEntries = value.toFloat()
+                AppConfig.INSTANCE.logMaxEntries = value
+                AppConfig.save()
+                onReloadConfig()
+            }
         )
-        if (maxEntriesExpanded) {
-            top.yukonga.miuix.kmp.basic.TextField(
-                value = maxEntries,
-                onValueChange = { text ->
-                    val filtered = text.filter { it.isDigit() }
-                    maxEntries = filtered
-                    filtered.toIntOrNull()?.let { value ->
-                        val clamped = value.coerceIn(50, 10000)
-                        AppConfig.INSTANCE.logMaxEntries = clamped
-                        AppConfig.save()
-                        onReloadConfig()
-                    }
-                },
-                label = "",
-                colors = liquidTextFieldColors(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(maxEntriesFocus)
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            )
-        }
 
         var blacklistReset by remember {
             mutableStateOf(AppConfig.INSTANCE.blacklistResetEnabled ?: false)
@@ -1322,35 +1289,26 @@ fun ConfigTab(activity: MiuixMainActivity) {
             showToast = it
             activity.broadcastReloadConfig()
         }
-        // 气泡纵向偏移：一级界面没有整数控件，用 ArrowPreference 展开输入框，输入即保存
-        var toastOffsetY by remember { mutableStateOf((AppConfig.INSTANCE.toastOffsetY ?: 0).toString()) }
-        var offsetExpanded by remember { mutableStateOf(false) }
-        ArrowPreference(
-            title = "气泡纵向偏移",
-            summary = if (toastOffsetY.isEmpty()) "0 px（正数向下）" else "$toastOffsetY px（正数向下）",
-            onClick = { offsetExpanded = !offsetExpanded }
-        )
-        if (offsetExpanded) {
-            top.yukonga.miuix.kmp.basic.TextField(
-                value = toastOffsetY,
-                onValueChange = { text ->
-                    // 只接受整数（允许开头一个负号），改完立刻写回并让注入进程重载
-                    val filtered = text.filterIndexed { index, c -> c.isDigit() || (c == '-' && index == 0) }
-                    toastOffsetY = filtered
-                    filtered.toIntOrNull()?.let { value ->
-                        AppConfig.INSTANCE.toastOffsetY = value
-                        AppConfig.save()
-                        activity.broadcastReloadConfig()
-                    }
-                },
-                // 不要 label：它会作为浮动小标题显示在输入框内部（与上方行标题重复）；单位说明放到上面的 summary 里
-                label = "",
-                colors = liquidTextFieldColors(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            )
+        val initialToastOffset = remember { AppConfig.INSTANCE.toastOffsetY ?: 0 }
+        var toastOffsetY by remember { mutableFloatStateOf(initialToastOffset.toFloat()) }
+        val toastOffsetRange = remember {
+            minOf(-1000, initialToastOffset).toFloat()..maxOf(1000, initialToastOffset).toFloat()
         }
+        SliderPreference(
+            title = "气泡纵向偏移",
+            summary = "正数向下，负数向上",
+            value = toastOffsetY,
+            valueRange = toastOffsetRange,
+            valueText = "${toastOffsetY.roundToInt()} px",
+            onValueChange = { toastOffsetY = it },
+            onValueChangeFinished = {
+                val value = toastOffsetY.roundToInt()
+                toastOffsetY = value.toFloat()
+                AppConfig.INSTANCE.toastOffsetY = value
+                AppConfig.save()
+                activity.broadcastReloadConfig()
+            }
+        )
         var enableOnGoing by remember { mutableStateOf(AppConfig.INSTANCE.enableOnGoing ?: false) }
         BooleanSwitch("开启状态栏禁删", enableOnGoing) {
             AppConfig.INSTANCE.enableOnGoing = it

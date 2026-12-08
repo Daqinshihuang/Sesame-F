@@ -449,55 +449,35 @@ private fun FieldItemBody(
         }
 
         field.type in listOf("INTEGER", "MULTIPLY_INTEGER") -> {
-            val context = LocalContext.current
             val imf = field as? IntegerModelField
-            val maxLimit = imf?.maxLimit
             val lowerLimit = imf?.minLimit
-            val current = (field as? IntegerModelField.MultiplyIntegerModelField)?.getConfigValue()?.toInt() ?: (field.value as? Int ?: 0)
-            val limitHint = when {
-                lowerLimit == null && maxLimit == null -> ""
-                lowerLimit != null && lowerLimit < 0 -> "（-1 表示按最大额度）"
-                lowerLimit != null && maxLimit != null -> "（${lowerLimit}~${maxLimit}）"
-                maxLimit != null -> "（上限 ${maxLimit}）"
-                else -> "（下限 ${lowerLimit}）"
+            val maxLimit = imf?.maxLimit
+            val current = (field as? IntegerModelField.MultiplyIntegerModelField)?.getConfigValue()?.toInt()
+                ?: (field.value as? Int ?: 0)
+            // 未声明边界的数值项同样使用滑块；给出通用可调区间，并容纳已有的较大配置值。
+            val rangeStart = lowerLimit ?: minOf(0, current)
+            val rangeEnd = maxLimit ?: maxOf(0, current, rangeStart + 1000)
+            var sliderValue by remember(field.code, refreshKey) {
+                mutableFloatStateOf(current.coerceIn(rangeStart, rangeEnd).toFloat())
             }
-            if (expandedFieldKey != fieldKey) {
-                expanded = false
-                expandedFieldKey = null
-            }
-            ArrowPreference(
+            SliderPreference(
                 title = field.name ?: "",
-                summary = if (limitHint.isEmpty()) current.toString() else "$current$limitHint",
-                onClick = {
-                    expanded = !expanded
-                    expandedFieldKey = fieldKey
+                summary = if (lowerLimit != null && lowerLimit < 0) "-1 表示按最大额度" else null,
+                value = sliderValue,
+                valueRange = rangeStart.toFloat()..rangeEnd.toFloat(),
+                valueText = sliderValue.roundToInt().toString(),
+                onValueChange = { sliderValue = it },
+                onValueChangeFinished = {
+                    val value = sliderValue.roundToInt().coerceIn(rangeStart, rangeEnd)
+                    sliderValue = value.toFloat()
+                    if (globalField != null) {
+                        applyGlobal(value.toString())
+                    } else {
+                        field.setConfigValue(value.toString())
+                        onFieldChanged?.invoke()
+                    }
                 }
             )
-            if (expanded) {
-                var text by remember { mutableStateOf(current.toString()) }
-                Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp).padding(horizontal = 16.dp)) {
-                    TextField(
-                        value = text,
-                        onValueChange = { input ->
-                            val filtered = input.filterIndexed { index, c -> c.isDigit() || (c == '-' && index == 0) }
-                            text = filtered
-                            val parsed = filtered.toIntOrNull()
-                            val belowMin = lowerLimit != null && (parsed == null || parsed < lowerLimit)
-                            val aboveMax = maxLimit != null && (parsed == null || parsed > maxLimit)
-                            if (!belowMin && !aboveMax) {
-                                if (globalField != null) {
-                                    applyGlobal(parsed.toString())
-                                } else {
-                                    field.setConfigValue(parsed.toString())
-                                }
-                                onFieldChanged?.invoke()
-                            }
-                        },
-                        label = "",
-                        colors = liquidTextFieldColors(),
-                    )
-                }
-            }
         }
 
         field.type in listOf("STRING", "TEXT") -> {

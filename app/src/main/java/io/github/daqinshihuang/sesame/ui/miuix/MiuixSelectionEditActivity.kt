@@ -59,7 +59,6 @@ import io.github.daqinshihuang.sesame.util.MessageUtil
 import io.github.daqinshihuang.sesame.util.ToastUtil
 import io.github.daqinshihuang.sesame.util.idMap.CooperationIdMap
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.preference.CheckboxPreference
 import top.yukonga.miuix.kmp.preference.RadioButtonPreference
@@ -148,10 +147,8 @@ fun SelectionEditContent(
     val withCount = liveField.type == "SELECT_AND_COUNT"
     // withCount 字段的新勾选项默认值取字段数值下限（合种浇水=0、浇水好友=1）；非 withCount 维持 1 不变，避免影响其它列表
     val defaultCount = if (withCount) ((liveField as? SelectAndCountModelField)?.valueRangeMin?.toInt() ?: 1) else 1
-    // 合种浇水两列表用数值输入框而非滑块
-    val useInputBox = liveField.code == "cooperateWaterList" || liveField.code == "cooperateWaterTotalLimitList"
     // 合种列表的候选项来自宿主进程查到的合种数据，App 进程拿不到，需要手动触发刷新
-    val isCooperateList = useInputBox
+    val isCooperateList = liveField.code == "cooperateWaterList" || liveField.code == "cooperateWaterTotalLimitList"
 
     @Suppress("UNCHECKED_CAST")
     val smf = when {
@@ -457,48 +454,25 @@ fun SelectionEditContent(
                         }
                         if (withCount && isChecked) {
                             key(opt.id) {
-                                if (useInputBox) {
-                                    var text by remember(opt.id) { mutableStateOf((counts[opt.id] ?: defaultCount).toString()) }
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 4.dp)
-                                    ) {
-                                        Text(
-                                            "数量(克)",
-                                            fontSize = 14.sp,
-                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                        )
-                                        TextField(
-                                            value = text,
-                                            onValueChange = { input ->
-                                                val filtered = input.filter { it.isDigit() }
-                                                text = filtered
-                                                counts = counts + (opt.id to (filtered.toIntOrNull() ?: 0))
-                                                dirty = true
-                                            },
-                                            label = "",
-                                            colors = liquidTextFieldColors(),
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                    }
-                                } else {
-                                    var sliderValue by remember(opt.id) { mutableFloatStateOf((counts[opt.id] ?: defaultCount).toFloat()) }
-                                    SliderPreference(
-                                        title = "数量",
-                                        value = sliderValue,
-                                        valueRange = run {
-                                            val f = liveField as? SelectAndCountModelField
-                                            (f?.valueRangeMin ?: 0f)..(f?.valueRangeMax ?: 100f)
-                                        },
-                                        valueText = sliderValue.roundToInt().toString(),
-                                        onValueChange = { sliderValue = it },
-                                        onValueChangeFinished = {
-                                            counts = counts + (opt.id to sliderValue.roundToInt())
-                                            dirty = true
-                                        }
-                                    )
+                                var sliderValue by remember(opt.id) {
+                                    mutableFloatStateOf((counts[opt.id] ?: defaultCount).toFloat())
                                 }
+                                SliderPreference(
+                                    title = if (isCooperateList) "数量（克）" else "数量",
+                                    value = sliderValue,
+                                    valueRange = run {
+                                        val f = liveField as? SelectAndCountModelField
+                                        (f?.valueRangeMin ?: 0f)..(f?.valueRangeMax ?: 100f)
+                                    },
+                                    valueText = if (isCooperateList) "${sliderValue.roundToInt()} 克" else sliderValue.roundToInt().toString(),
+                                    onValueChange = { sliderValue = it },
+                                    onValueChangeFinished = {
+                                        val value = sliderValue.roundToInt()
+                                        sliderValue = value.toFloat()
+                                        counts = counts + (opt.id to value)
+                                        dirty = true
+                                    }
+                                )
                             }
                         }
                     }
