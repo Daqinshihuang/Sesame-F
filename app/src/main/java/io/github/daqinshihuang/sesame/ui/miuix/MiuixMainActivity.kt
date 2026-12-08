@@ -58,6 +58,7 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -73,15 +74,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -89,9 +86,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import io.github.daqinshihuang.sesame.R
 import io.github.daqinshihuang.sesame.data.Agreement
 import io.github.daqinshihuang.sesame.data.AppConfig
@@ -195,24 +193,6 @@ class MiuixMainActivity : MiuixBaseActivity() {
         /** 最多探测次数:每次间隔 3 秒,共约 15 秒,覆盖 XposedService 冷启动绑定晚于 Activity 的情况 */
         private const val MAX_RUN_TYPE_PROBE_TIMES = 5
 
-
-        /**
-         * 新版下载：打开最新 Release 里通用版 APK 的下载地址（交给系统浏览器，
-         * WebView 无法下载文件）；检测还没跑完或没拿到地址时退回打开 Release 页面。
-         */
-        fun openLatestApk(context: Context) {
-            val apk = GitHubUpdateChecker.getLatestApkUrl()
-            val release = GitHubUpdateChecker.getLatestReleaseUrl()
-            openUrl(context, apk ?: release ?: "https://github.com/Daqinshihuang/Sesame-F/releases/latest")
-        }
-
-        private fun openUrl(context: Context, url: String) {
-            try {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-            } catch (e: Exception) {
-                ToastUtil.show(context, "打开失败: $url")
-            }
-        }
 
         /**
          * 设备显示名:优先读 ro.product.marketname。
@@ -458,15 +438,18 @@ fun MainScreen(activity: MiuixMainActivity) {
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
 
-    // 页面内容录制图层：供底部悬浮玻璃栏采样「身后的画面」做模糊
-    val backdropLayer = rememberGraphicsLayer()
     LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
     val floatingNav = LiquidGlass.floatingNavEnabled
     // 底栏沉浸后内容会延伸到系统导航栏下方，滚动区域末尾补上导航栏高度，避免最后一行被按键永久遮住
     val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    // 悬浮底栏 + 液态玻璃（标准或增强）时录制内容做 backdrop；
-    // 标准档在 API 31/32 也能用 RenderEffect 磨砂，不再只有增强档才通透
-    val useGlassBackdrop = floatingNav && LiquidGlass.effectiveLevel != GlassLevel.OFF
+    val pageBackground = MiuixTheme.colorScheme.surface
+    // AndroidLiquidGlass 统一采样页面：卡片与悬浮底栏都从这一层复制真实背景，
+    // 底色先进入快照，避免折射采到透明黑。底栏仍是内容层的兄弟节点，不会录进快照。
+    val contentBackdrop = rememberLayerBackdrop {
+        drawRect(pageBackground)
+        drawContent()
+    }
+    val useGlassBackdrop = LiquidGlass.effectiveLevel != GlassLevel.OFF && LiquidGlass.supported
 
     Scaffold(
         bottomBar = {
@@ -493,84 +476,72 @@ fun MainScreen(activity: MiuixMainActivity) {
                 }
             }
         },
-        containerColor = MiuixTheme.colorScheme.surface,
+        containerColor = pageBackground,
         // 底部不再预留系统导航栏的高度：内容与页面底色一直铺到屏幕底部，
         // 三键导航栏透明悬浮在内容之上，滚动时内容从按键下方穿过。
         contentWindowInsets = WindowInsets.safeDrawing.only(
             WindowInsetsSides.Top + WindowInsetsSides.Horizontal
         )
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            // 录制层只包住内容，底栏作为兄弟节点叠在上方，避免把底栏自身录进快照
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    // 快照必须包含不透明底色；否则透明像素会把底栏黑影透进来，
-                    // 折射时也会采到透明黑，整片玻璃因此发暗。
-                    .background(MiuixTheme.colorScheme.surface)
-                    .drawWithContent {
-                        // 可见内容直接绘制，避免部分机型把离屏快照作为前景时裁掉左侧文字/卡片边缘。
-                        drawContent()
-                        if (useGlassBackdrop) {
-                            // 另录一份仅供底栏采样，不再把快照重新铺回前景。
-                            backdropLayer.record(
-                                density = this@drawWithContent,
-                                layoutDirection = layoutDirection,
-                                size = IntSize(size.width.toInt(), size.height.toInt())
-                            ) {
-                                this@drawWithContent.drawContent()
+        CompositionLocalProvider(LocalLiquidGlassBackdrop provides contentBackdrop) {
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (useGlassBackdrop) Modifier.layerBackdrop(contentBackdrop)
+                            else Modifier.background(pageBackground)
+                        )
+                ) {
+                    if (selectedTab == 1) {
+                        // 日志 tab：直接全屏嵌入日志查看页（横向分类条 + 日志列表），
+                        // 自管理滚动，不套外层 verticalScroll；embedded 模式不再重复预留状态栏
+                        LogScreen(
+                            activity, LogType.RUNTIME, embedded = true,
+                            // 底部留出悬浮底栏高度，最后一行日志不被遮住；滚动时内容从底栏下方穿过
+                            bottomInset = (if (floatingNav) 88.dp else 12.dp) + navBarInset
+                        )
+                    } else {
+                        Column(
+                            Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                                // 悬浮底栏时留出高度，最后一项不会被永久遮住；
+                                // 滚动过程中内容从底栏下方穿过，形成玻璃透视区
+                                .padding(bottom = (if (floatingNav) 88.dp else 12.dp) + navBarInset)
+                        ) {
+                            when (selectedTab) {
+                                0 -> HomeTab(activity)
+                                2 -> ConfigTab(activity)
+                                3 -> SettingsTab(activity)
                             }
                         }
                     }
-            ) {
-                if (selectedTab == 1) {
-                    // 日志 tab：直接全屏嵌入日志查看页（横向分类条 + 日志列表），
-                    // 自管理滚动，不套外层 verticalScroll；embedded 模式不再重复预留状态栏
-                    LogScreen(
-                        activity, LogType.RUNTIME, embedded = true,
-                        // 底部留出悬浮底栏高度，最后一行日志不被遮住；滚动时内容从底栏下方穿过
-                        bottomInset = (if (floatingNav) 88.dp else 12.dp) + navBarInset
-                    )
-                } else {
-                    Column(
-                        Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
-                            // 悬浮底栏时留出高度，最后一项不会被永久遮住；
-                            // 滚动过程中内容从底栏下方穿过，形成玻璃透视区
-                            .padding(bottom = (if (floatingNav) 88.dp else 12.dp) + navBarInset)
-                    ) {
-                        when (selectedTab) {
-                            0 -> HomeTab(activity)
-                            2 -> ConfigTab(activity)
-                            3 -> SettingsTab(activity)
-                        }
-                    }
                 }
-            }
 
-            if (floatingNav) {
-                FloatingGlassNavBar(
-                    backdrop = if (useGlassBackdrop) backdropLayer else null,
-                    items = listOf(
-                        GlassNavItem(Icons.Filled.Home, "首页"),
-                        GlassNavItem(Icons.Filled.Description, "日志"),
-                        GlassNavItem(Icons.Filled.Tune, "配置"),
-                        GlassNavItem(Icons.Filled.Settings, "设置")
-                    ),
-                    selectedIndex = selectedTab,
-                    onSelect = { tab ->
-                        selectedTab = tab
-                        // 切回首页时刷新数据统计，避免停留在旧值
-                        if (tab == 0) activity.refreshStatistics()
-                    },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(horizontal = 16.dp)
-                        // 内容已铺到屏幕底部，这里上移一个系统导航栏高度，避免和悬浮的三键按键重叠
-                        .padding(bottom = 12.dp + navBarInset)
-                )
+                if (floatingNav) {
+                    FloatingGlassNavBar(
+                        backdrop = if (useGlassBackdrop) contentBackdrop else null,
+                        items = listOf(
+                            GlassNavItem(Icons.Filled.Home, "首页"),
+                            GlassNavItem(Icons.Filled.Description, "日志"),
+                            GlassNavItem(Icons.Filled.Tune, "配置"),
+                            GlassNavItem(Icons.Filled.Settings, "设置")
+                        ),
+                        selectedIndex = selectedTab,
+                        onSelect = { tab ->
+                            selectedTab = tab
+                            // 切回首页时刷新数据统计，避免停留在旧值
+                            if (tab == 0) activity.refreshStatistics()
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 16.dp)
+                            // 内容已铺到屏幕底部，这里上移一个系统导航栏高度，避免和悬浮的三键按键重叠
+                            .padding(bottom = 12.dp + navBarInset)
+                    )
+                }
             }
         }
     }
@@ -1455,11 +1426,6 @@ fun SettingsTab(activity: MiuixMainActivity) {
 
     SmallTitle(text = "关于")
     CardColumn {
-        ArrowPreference(
-            title = "新版下载",
-            summary = "打开最新通用版 APK 的下载地址",
-            onClick = { MiuixMainActivity.openLatestApk(context) }
-        )
         ArrowPreference(
             title = "关于应用",
             onClick = { context.startActivity(Intent(context, MiuixAboutActivity::class.java)) }
