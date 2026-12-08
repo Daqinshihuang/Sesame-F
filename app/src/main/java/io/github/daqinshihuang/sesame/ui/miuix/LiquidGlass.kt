@@ -61,6 +61,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -71,6 +72,7 @@ import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.colorControls
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
 import io.github.daqinshihuang.sesame.ui.glass.DropletBarState
 import io.github.daqinshihuang.sesame.ui.glass.GlassSpringSpec
@@ -291,12 +293,18 @@ object LiquidGlass {
 }
 
 /** 库要求的固定顺序：颜色滤镜 → 背景模糊 → 边缘折射。 */
-private fun BackdropEffectScope.liquidGlassEffects(blurRadius: Dp, refract: Boolean) {
-    // Monet/页面底色进入玻璃前先中性化，避免被磨砂与折射放大成蓝紫或发黄异色。
-    colorControls(saturation = 0f)
+private fun BackdropEffectScope.liquidGlassEffects(
+    blurRadius: Dp,
+    refract: Boolean,
+    brightness: Float,
+    saturation: Float,
+    refractionScale: Float = 1f
+) {
+    // 降低页面底色色偏，同时提亮暗色内容被模糊后形成的灰云，保留玻璃后的层次。
+    colorControls(brightness = brightness, saturation = saturation)
     blur(blurRadius.toPx())
     if (refract && GlassSupport.canRefract) {
-        val refractionHeight = LiquidGlass.refraction.dp.dp.toPx()
+        val refractionHeight = LiquidGlass.refraction.dp.dp.toPx() * refractionScale
         lens(
             refractionHeight = refractionHeight,
             refractionAmount = refractionHeight * 2f,
@@ -332,20 +340,34 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
             effects = {
                 liquidGlassEffects(
                     blurRadius = 5.dp,
-                    refract = level == GlassLevel.ENHANCED
+                    refract = level == GlassLevel.ENHANCED,
+                    brightness = 0.04f,
+                    saturation = 0.35f,
+                    refractionScale = 1.4f
                 )
             },
             highlight = {
                 Highlight(
-                    width = 1.dp,
-                    blurRadius = 1.5.dp,
-                    alpha = if (dark) 0.45f else 0.90f
+                    width = 1.4.dp,
+                    blurRadius = 1.dp,
+                    alpha = if (dark) 0.55f else 1f
                 )
             },
             shadow = {
                 Shadow(
                     radius = 22.dp,
                     color = Color.Black.copy(alpha = if (dark) 0.24f else 0.16f)
+                )
+            },
+            innerShadow = {
+                InnerShadow(
+                    radius = 18.dp,
+                    offset = DpOffset(0.dp, (-12).dp),
+                    color = if (dark) {
+                        Color.Black.copy(alpha = 0.32f)
+                    } else {
+                        Color(0xFF8C9AAF).copy(alpha = 0.20f)
+                    }
                 )
             },
             onDrawSurface = {
@@ -356,15 +378,15 @@ fun GlassCardColumn(modifier: Modifier = Modifier, content: @Composable ColumnSc
                     brush = Brush.verticalGradient(
                         if (dark) {
                             listOf(
-                                Color.White.copy(alpha = 0.08f),
-                                glassBase.copy(alpha = 0.12f),
-                                glassBase.copy(alpha = 0.18f)
+                                Color.White.copy(alpha = 0.10f),
+                                glassBase.copy(alpha = 0.10f),
+                                glassBase.copy(alpha = 0.14f)
                             )
                         } else {
                             listOf(
-                                Color.White.copy(alpha = 0.22f),
-                                Color.White.copy(alpha = 0.035f),
-                                Color.White.copy(alpha = 0.08f)
+                                Color.White.copy(alpha = 0.18f),
+                                Color.White.copy(alpha = 0.02f),
+                                Color.White.copy(alpha = 0.05f)
                             )
                         }
                     ),
@@ -612,15 +634,17 @@ fun FloatingGlassNavBar(
             shape = { shape },
             effects = {
                 liquidGlassEffects(
-                    blurRadius = 5.dp,
-                    refract = canRefract
+                    blurRadius = 4.dp,
+                    refract = canRefract,
+                    brightness = 0.10f,
+                    saturation = 0.35f
                 )
             },
             highlight = {
                 Highlight(
-                    width = 1.dp,
-                    blurRadius = 1.dp,
-                    alpha = if (darkGlass) 0.50f else 0.85f
+                    width = 1.4.dp,
+                    blurRadius = 0.8.dp,
+                    alpha = if (darkGlass) 0.60f else 1f
                 )
             },
             shadow = {
@@ -629,21 +653,28 @@ fun FloatingGlassNavBar(
                     color = Color.Black.copy(alpha = if (darkGlass) 0.26f else 0.14f)
                 )
             },
+            innerShadow = {
+                InnerShadow(
+                    radius = 8.dp,
+                    offset = DpOffset(0.dp, 4.dp),
+                    color = Color.White.copy(alpha = if (darkGlass) 0.12f else 0.30f)
+                )
+            },
             onDrawSurface = {
                 // 只加一层薄霜，滚动内容、折射边缘和底部厚度仍清楚可见。
                 drawRect(
                     Brush.verticalGradient(
                         if (darkGlass) {
                             listOf(
-                                Color.White.copy(alpha = 0.06f),
+                                Color.White.copy(alpha = 0.08f),
                                 Color.Transparent,
-                                Color.Black.copy(alpha = 0.03f)
+                                Color.Black.copy(alpha = 0.02f)
                             )
                         } else {
                             listOf(
-                                Color.White.copy(alpha = 0.08f),
+                                Color.White.copy(alpha = 0.18f),
                                 Color.Transparent,
-                                Color.White.copy(alpha = 0.025f)
+                                Color.White.copy(alpha = 0.04f)
                             )
                         }
                     )
@@ -939,15 +970,17 @@ private fun DropletOverlay(
             effects = {
                 // 与整条底栏同档磨砂，避免选中胶囊里出现一块更清晰的异物。
                 liquidGlassEffects(
-                    blurRadius = 5.dp,
-                    refract = canRefract
+                    blurRadius = 4.dp,
+                    refract = canRefract,
+                    brightness = 0.10f,
+                    saturation = 0.35f
                 )
             },
             highlight = {
                 Highlight(
-                    width = 1.dp,
-                    blurRadius = 1.dp,
-                    alpha = if (darkGlass) 0.45f else 0.90f
+                    width = 1.2.dp,
+                    blurRadius = 0.8.dp,
+                    alpha = if (darkGlass) 0.55f else 1f
                 )
             },
             shadow = {
@@ -963,11 +996,11 @@ private fun DropletOverlay(
                     Brush.verticalGradient(
                         listOf(
                             Color.White.copy(
-                                alpha = (if (darkGlass) 0.24f else 0.34f) * capsuleAlpha * highlightFactor
+                                alpha = (if (darkGlass) 0.24f else 0.46f) * capsuleAlpha * highlightFactor
                             ),
                             accent.copy(alpha = 0.02f * capsuleAlpha),
                             Color.White.copy(
-                                alpha = (if (darkGlass) 0.14f else 0.12f) * capsuleAlpha * highlightFactor
+                                alpha = (if (darkGlass) 0.14f else 0.16f) * capsuleAlpha * highlightFactor
                             )
                         )
                     )
