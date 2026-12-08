@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -1115,6 +1117,104 @@ private fun DropletOverlay(
                 .then(dropletModifier)
         )
     }
+}
+
+/**
+ * 独立液玻胶囊：分类标签、排序芯片等选中态统一使用。
+ *
+ * 观感与底栏选中液滴一致——背景磨砂 + 边缘轻微折射 + 亮边 + 柔和投影 + 浅亮玻璃面，
+ * 但不参与底栏的拖拽/缩放。设备不支持真玻璃（无采样源、Android 12 以下）时
+ * 降级为半透明白胶囊 + 细描边。
+ */
+@Composable
+fun GlassCapsule(
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+    content: @Composable RowScope.() -> Unit
+) {
+    val context = LocalContext.current
+    LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
+    val level = LiquidGlass.effectiveLevel
+    val backdrop = LocalLiquidGlassBackdrop.current
+    val scheme = MiuixTheme.colorScheme
+    val dark = scheme.surface.luminance() < 0.35f
+    val realGlass = level != GlassLevel.OFF && backdrop != null && LiquidGlass.supported
+    val canRefract = level == GlassLevel.ENHANCED && GlassSupport.canRefract
+    val shape = remember { RoundedCornerShape(percent = 50) }
+
+    val capsuleModifier = if (realGlass) {
+        Modifier.drawBackdrop(
+            backdrop = requireNotNull(backdrop),
+            shape = { shape },
+            effects = {
+                liquidGlassEffects(
+                    blurRadius = 3.dp,
+                    refract = canRefract,
+                    brightness = 0f,
+                    saturation = 0.65f,
+                    refractionScale = 0.20f
+                )
+            },
+            highlight = {
+                Highlight(
+                    width = 1.2.dp,
+                    blurRadius = 0.8.dp,
+                    alpha = if (dark) 0.55f else 1f
+                )
+            },
+            shadow = {
+                Shadow(
+                    radius = 14.dp,
+                    color = Color.Black.copy(alpha = if (dark) 0.20f else 0.14f)
+                )
+            },
+            onDrawSurface = {
+                // 浅亮玻璃面：上缘更亮、下缘收暗，中间留空让身后文字透出
+                drawRect(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = if (dark) 0.12f else 0.26f),
+                            Color.Transparent,
+                            Color.White.copy(alpha = if (dark) 0.04f else 0.06f)
+                        )
+                    )
+                )
+                val strokeW = 1.dp.toPx()
+                val radius = (minOf(size.width, size.height) - strokeW) * 0.5f
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.90f),
+                            Color.White.copy(alpha = if (dark) 0.18f else 0.28f)
+                        )
+                    ),
+                    topLeft = Offset(strokeW / 2f, strokeW / 2f),
+                    size = Size(size.width - strokeW, size.height - strokeW),
+                    cornerRadius = CornerRadius(radius),
+                    style = Stroke(strokeW)
+                )
+            }
+        )
+    } else {
+        Modifier
+            .shadow(
+                elevation = 6.dp,
+                shape = shape,
+                clip = false,
+                ambientColor = Color(0x14000000),
+                spotColor = Color(0x20000000)
+            )
+            .clip(shape)
+            .background(Color.White.copy(alpha = if (dark) 0.10f else 0.55f), shape)
+            .border(1.dp, Color.White.copy(alpha = if (dark) 0.18f else 0.65f), shape)
+    }
+
+    Row(
+        modifier = modifier.then(capsuleModifier).padding(contentPadding),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        content = content
+    )
 }
 
 /**

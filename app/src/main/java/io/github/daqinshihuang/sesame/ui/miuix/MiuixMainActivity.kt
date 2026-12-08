@@ -46,8 +46,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.animation.core.Animatable
@@ -100,7 +98,6 @@ import io.github.daqinshihuang.sesame.util.Statistics.TimeType
 import io.github.daqinshihuang.sesame.util.ToastUtil
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -779,45 +776,48 @@ private fun StatisticsGrid(statistics: Statistics) {
 }
 
 @Composable
-fun LogRecordSettings(activity: MiuixMainActivity) {
-    SmallTitle(text = "日志")
+fun LogRecordSettings(
+    onReloadConfig: () -> Unit,
+    onOpenLog: (LogType) -> Unit
+) {
+    val context = LocalContext.current
     CardColumn {
         var forest by remember { mutableStateOf(AppConfig.INSTANCE.enableForestLog ?: true) }
-        LogSwitchRow("森林记录", forest, onClick = { openLog(activity, LogType.FOREST) }) {
+        LogSwitchRow("森林记录", forest, onClick = { onOpenLog(LogType.FOREST) }) {
             forest = it
             AppConfig.INSTANCE.enableForestLog = it
             AppConfig.save()
-            activity.broadcastReloadConfig()
+            onReloadConfig()
             if (!it) FileUtil.clearLog("forest")
         }
         var farm by remember { mutableStateOf(AppConfig.INSTANCE.enableFarmLog ?: true) }
-        LogSwitchRow("庄园记录", farm, onClick = { openLog(activity, LogType.FARM) }) {
+        LogSwitchRow("庄园记录", farm, onClick = { onOpenLog(LogType.FARM) }) {
             farm = it
             AppConfig.INSTANCE.enableFarmLog = it
             AppConfig.save()
-            activity.broadcastReloadConfig()
+            onReloadConfig()
             if (!it) FileUtil.clearLog("farm")
         }
         var goldenBeans by remember { mutableStateOf(AppConfig.INSTANCE.enableGoldenBeansLog ?: true) }
-        LogSwitchRow("金豆记录", goldenBeans, onClick = { openLog(activity, LogType.GOLDENBEANS) }) {
+        LogSwitchRow("金豆记录", goldenBeans, onClick = { onOpenLog(LogType.GOLDENBEANS) }) {
             goldenBeans = it
             AppConfig.INSTANCE.enableGoldenBeansLog = it
             AppConfig.save()
-            activity.broadcastReloadConfig()
+            onReloadConfig()
             if (!it) FileUtil.clearLog("goldenbeans")
         }
         var other by remember { mutableStateOf(AppConfig.INSTANCE.enableOtherLog ?: true) }
-        LogSwitchRow("其他记录", other, onClick = { openLog(activity, LogType.OTHER) }) {
+        LogSwitchRow("其他记录", other, onClick = { onOpenLog(LogType.OTHER) }) {
             other = it
             AppConfig.INSTANCE.enableOtherLog = it
             AppConfig.save()
-            activity.broadcastReloadConfig()
+            onReloadConfig()
             if (!it) FileUtil.clearLog("other")
         }
         var debug by remember { mutableStateOf(AppConfig.INSTANCE.enableDebugLog ?: false) }
         LogSwitchRow(
             "抓包记录", debug,
-            onClick = { openLog(activity, LogType.DEBUG) },
+            onClick = { onOpenLog(LogType.DEBUG) },
             // 同时是 /debugHandler 的门禁：开了等于允许 PC 端打任意 RPC
             summary = "同时允许 PC 调试"
         ) {
@@ -826,36 +826,39 @@ fun LogRecordSettings(activity: MiuixMainActivity) {
             AppConfig.save()
             if (it) {
                 // 副本由宿主写入，未配对时只能等它下次加载
-                if (!HostBridge.isPaired(activity)) {
-                    ToastUtil.show(activity, "已开启，打开支付宝后生效")
+                if (!HostBridge.isPaired(context)) {
+                    ToastUtil.show(context, "已开启，打开支付宝后生效")
                 }
             } else {
                 // 关闭即撤销副本：宿主那条 reloadConfig 在未配对、宿主未运行或频控命中时都不生效
-                HostBridge.revokeMirrorToken(activity)
+                HostBridge.revokeMirrorToken(context)
             }
-            activity.broadcastReloadConfig()
+            onReloadConfig()
             // 关闭时**不清空** debug 日志：抓到的包是排查证据，要清空请到日志页点「删除」
         }
         var error by remember { mutableStateOf(AppConfig.INSTANCE.enableViewErrorLog ?: true) }
-        LogSwitchRow("查看异常日志", error, onClick = { openLog(activity, LogType.ERROR) }) {
+        LogSwitchRow("查看异常日志", error, onClick = { onOpenLog(LogType.ERROR) }) {
             error = it
             AppConfig.INSTANCE.enableViewErrorLog = it
             AppConfig.save()
-            activity.broadcastReloadConfig()
+            onReloadConfig()
             if (!it) FileUtil.clearLog("error")
         }
         var runtime by remember { mutableStateOf(AppConfig.INSTANCE.enableViewRuntimeLog ?: true) }
-        LogSwitchRow("查看运行日志", runtime, onClick = { openLog(activity, LogType.RUNTIME) }) {
+        LogSwitchRow("查看运行日志", runtime, onClick = { onOpenLog(LogType.RUNTIME) }) {
             runtime = it
             AppConfig.INSTANCE.enableViewRuntimeLog = it
             AppConfig.save()
-            activity.broadcastReloadConfig()
+            onReloadConfig()
             if (!it) FileUtil.clearLog("runtime")
         }
     }
-    Spacer(Modifier.height(16.dp))
+}
 
-    SmallTitle(text = "日志设置")
+/** 日志留存：保留天数与窗口显示条数，放在设置页「功能」卡片下方。 */
+@Composable
+fun LogRetentionSettings(onReloadConfig: () -> Unit) {
+    SmallTitle(text = "留存")
     CardColumn {
         // 保留天数：一级界面没有整数控件，用 ArrowPreference 展开输入框，输入即保存
         var keepDays by remember { mutableStateOf((AppConfig.INSTANCE.logKeepDays ?: 3).toString()) }
@@ -880,7 +883,7 @@ fun LogRecordSettings(activity: MiuixMainActivity) {
                         val clamped = value.coerceIn(1, 30)
                         AppConfig.INSTANCE.logKeepDays = clamped
                         AppConfig.save()
-                        activity.broadcastReloadConfig()
+                        onReloadConfig()
                     }
                 },
                 label = "",
@@ -912,7 +915,7 @@ fun LogRecordSettings(activity: MiuixMainActivity) {
                         val clamped = value.coerceIn(50, 10000)
                         AppConfig.INSTANCE.logMaxEntries = clamped
                         AppConfig.save()
-                        activity.broadcastReloadConfig()
+                        onReloadConfig()
                     }
                 },
                 label = "",
@@ -924,6 +927,42 @@ fun LogRecordSettings(activity: MiuixMainActivity) {
         }
     }
     Spacer(Modifier.height(16.dp))
+}
+
+/**
+ * 独立「日志开关」页：设置-功能-日志开关进入。
+ * 与日志页共享同一份配置，改完立即广播宿主重载。
+ */
+class MiuixLogSettingsActivity : MiuixBaseActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val host = this
+        setAppContent {
+            Scaffold(
+                topBar = { LogTopBar(title = "日志开关", onBack = { finish() }) },
+                containerColor = MiuixTheme.colorScheme.surface
+            ) { padding ->
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                        .verticalScroll(rememberScrollState())
+                        .padding(top = 8.dp)
+                ) {
+                    LogRecordSettings(
+                        onReloadConfig = { HostBridge.send(host, "reloadConfig", null, null, false) },
+                        onOpenLog = { type ->
+                            host.startActivity(
+                                Intent(host, MiuixLogViewerActivity::class.java)
+                                    .putExtra(LogType.EXTRA_LOG_TYPE, type.name)
+                            )
+                        }
+                    )
+                    Spacer(Modifier.height(16.dp))
+                }
+            }
+        }
+    }
 }
 
 /**
@@ -1253,8 +1292,15 @@ fun SettingsTab(activity: MiuixMainActivity) {
             title = "扩展功能",
             onClick = { context.startActivity(Intent(context, MiuixExtensionsActivity::class.java)) }
         )
+        ArrowPreference(
+            title = "日志开关",
+            onClick = { context.startActivity(Intent(context, MiuixLogSettingsActivity::class.java)) }
+        )
     }
     Spacer(Modifier.height(16.dp))
+
+    // 日志留存（原「日志设置」）紧跟在功能卡片下方
+    LogRetentionSettings { activity.broadcastReloadConfig() }
 
     SmallTitle(text = "系统")
     CardColumn {
@@ -1344,9 +1390,6 @@ fun SettingsTab(activity: MiuixMainActivity) {
     }
     Spacer(Modifier.height(16.dp))
 
-    // 日志记录开关（原「日志」tab 的分类开关，移到设置里；主界面日志 tab 直接看日志）
-    LogRecordSettings(activity)
-
     SmallTitle(text = "外观")
     LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
     val monetEnabled = LiquidGlass.monetEnabled
@@ -1363,27 +1406,13 @@ fun SettingsTab(activity: MiuixMainActivity) {
                 "跟随系统壁纸颜色 (Android 12+)"
             } else {
                 "当前系统低于 Android 12，不支持动态取色"
-            },
-            startAction = {
-                Icon(
-                    imageVector = Icons.Filled.Palette,
-                    contentDescription = null,
-                    tint = MiuixTheme.colorScheme.primary
-                )
             }
         )
         SwitchPreference(
             checked = floatingNavEnabled,
             onCheckedChange = { LiquidGlass.setFloatingNavEnabled(context, it) },
             title = "悬浮分页底栏",
-            summary = "在主界面使用悬浮分页底栏；Android 13 以下效果不完整",
-            startAction = {
-                Icon(
-                    imageVector = Icons.Filled.Layers,
-                    contentDescription = null,
-                    tint = MiuixTheme.colorScheme.primary
-                )
-            }
+            summary = "在主界面使用悬浮分页底栏；Android 13 以下效果不完整"
         )
         ArrowPreference(
             title = "液态玻璃效果",

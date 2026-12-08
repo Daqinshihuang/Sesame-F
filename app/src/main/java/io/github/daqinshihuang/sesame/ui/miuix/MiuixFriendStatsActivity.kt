@@ -8,7 +8,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -41,7 +43,6 @@ import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** 待打开好友标记文件名，与宿主侧 ApplicationHook.PENDING_PROFILE_FILE 保持一致 */
@@ -153,10 +154,9 @@ fun FriendStatsScreen(activity: MiuixFriendStatsActivity) {
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextField(
+                LiquidGlassSearchField(
                     value = query,
                     onValueChange = { query = it },
-                    label = "",
                     modifier = Modifier.fillMaxWidth(),
                     leadingIcon = {
                         Icon(
@@ -256,58 +256,68 @@ private enum class FriendSort {
 /** 排序芯片：箭头只在选中时出现，避免未选中的 chip 看起来已排好序 */
 @Composable
 private fun SortChip(label: String, selected: Boolean, ascending: Boolean, onClick: () -> Unit) {
-    val bg = if (selected) MiuixTheme.colorScheme.primaryContainer
-    else MiuixTheme.colorScheme.surfaceContainer
-    val fg = if (selected) MiuixTheme.colorScheme.onPrimaryContainer
+    val fg = if (selected) MiuixTheme.colorScheme.primary
     else MiuixTheme.colorScheme.onSurfaceVariantSummary
-    Row(
-        Modifier
-            .height(30.dp)
-            .clip(RoundedCornerShape(15.dp))
-            .background(bg)
-            .clickable { onClick() }
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
+    val chipContent: @Composable RowScope.() -> Unit = {
         Text(text = label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = fg)
         if (selected) {
             Text(text = if (ascending) "↑" else "↓", fontSize = 12.sp, color = fg)
         }
+    }
+    if (selected) {
+        // 选中态统一走独立液玻胶囊，与底栏液滴、日志分类一致。
+        GlassCapsule(
+            modifier = Modifier.height(30.dp).clickable { onClick() },
+            contentPadding = PaddingValues(horizontal = 12.dp),
+            content = chipContent
+        )
+    } else {
+        Row(
+            Modifier
+                .height(30.dp)
+                .clip(RoundedCornerShape(15.dp))
+                .background(MiuixTheme.colorScheme.surfaceContainer)
+                .clickable { onClick() }
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            content = chipContent
+        )
     }
 }
 
 /** 好友行：点一下打开该好友的支付宝主页，具体流程见 openFriendProfile()。 */
 @Composable
 private fun FriendRow(fw: FriendWatch, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable { onClick() }
-            .background(liquidGlassCardBrush())
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(Modifier.fillMaxWidth()) {
-            Text(
-                text = fw.name,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                color = MiuixTheme.colorScheme.onBackground
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "开始统计: ${fw.startTime}",
-                fontSize = 12.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = "周收: ${fw.weekGet} g   总收: ${fw.allGet} g",
-                fontSize = 12.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-            )
+    // 列表行也走统一玻璃卡片，与首页/设置页同观感
+    GlassCardColumn {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable { onClick() }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                Text(
+                    text = fw.name,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MiuixTheme.colorScheme.onBackground
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "开始统计: ${fw.startTime}",
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "周收: ${fw.weekGet} g   总收: ${fw.allGet} g",
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+            }
         }
     }
 }

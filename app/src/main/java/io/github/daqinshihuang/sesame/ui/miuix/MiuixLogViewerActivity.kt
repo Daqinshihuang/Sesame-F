@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -697,27 +698,32 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                     ) {
                         items(enabledTabs, key = { it.name }) { tab ->
                             val selected = tab == currentTab
-                            Text(
-                                text = tab.label,
-                                fontSize = 14.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (selected) MiuixTheme.colorScheme.primary
-                                else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(
-                                        if (selected) MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)
-                                        else Color.Transparent
-                                    )
-                                    .clickable {
-                                        if (tab != currentTab) {
-                                            currentTab = tab
-                                            searchQuery = ""
-                                            selectedTag = null
-                                        }
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 6.dp)
-                            )
+                            val onSelect = {
+                                if (tab != currentTab) {
+                                    currentTab = tab
+                                    searchQuery = ""
+                                    selectedTag = null
+                                }
+                            }
+                            val label: @Composable () -> Unit = {
+                                Text(
+                                    text = tab.label,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) MiuixTheme.colorScheme.primary
+                                    else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                )
+                            }
+                            // 选中态用独立液玻胶囊，与底栏选中液滴同一套观感；未选中保持纯文字。
+                            if (selected) {
+                                GlassCapsule(modifier = Modifier.clickable(onClick = onSelect)) { label() }
+                            } else {
+                                Box(
+                                    Modifier
+                                        .clickable(onClick = onSelect)
+                                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                                ) { label() }
+                            }
                         }
                     }
                     // ── 搜索框 ──
@@ -787,25 +793,39 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
 /** Tag 过滤 Chip:圆角小药片,选中时高亮 */
 @Composable
 private fun TagChip(label: String, count: Int, selected: Boolean, onClick: () -> Unit) {
-    val bg = if (selected) MiuixTheme.colorScheme.primaryContainer
-        else MiuixTheme.colorScheme.surfaceContainer
-    val fg = if (selected) MiuixTheme.colorScheme.onPrimaryContainer
+    val fg = if (selected) MiuixTheme.colorScheme.primary
         else MiuixTheme.colorScheme.onSurfaceVariantSummary
-    Row(
-        Modifier
-            .height(30.dp)
-            .clip(RoundedCornerShape(15.dp))
-            .background(bg)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onClick() }
-            .padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
+    val clickable = Modifier.clickable(
+        interactionSource = remember { MutableInteractionSource() },
+        indication = null,
+        onClick = onClick
+    )
+    val chipContent: @Composable RowScope.() -> Unit = {
         Text(text = label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = fg)
         Text(
             text = count.toString(),
             fontSize = 11.sp,
             color = fg.copy(alpha = 0.7f)
+        )
+    }
+    if (selected) {
+        // 选中态与底栏液滴同观感；未选中保留扁平淡底，避免整排都是玻璃。
+        GlassCapsule(
+            modifier = Modifier.height(30.dp).then(clickable),
+            contentPadding = PaddingValues(horizontal = 10.dp),
+            content = chipContent
+        )
+    } else {
+        Row(
+            Modifier
+                .height(30.dp)
+                .clip(RoundedCornerShape(15.dp))
+                .background(MiuixTheme.colorScheme.surfaceContainer)
+                .then(clickable)
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            content = chipContent
         )
     }
 }
