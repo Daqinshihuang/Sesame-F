@@ -16,14 +16,20 @@ import io.github.daqinshihuang.sesame.data.RuntimeInfo;
 
 public class NotificationUtil {
     private static Context context;
-    private static final int NOTIFICATION_ID = 99;
+    // 与同源模块（芝麻粒-GR / 芝麻粒-M 均使用通知 id 99 且不带 tag）错开：
+    // 唯一 id + 唯一 tag 双保险，确保常驻通知可与其它同源模块并排共存、互不覆盖。
+    private static final int NOTIFICATION_ID = 9901;
+    private static final String NOTIFICATION_TAG = "io.github.daqinshihuang.sesame.f";
     private static final String CHANNEL_ID = "io.github.daqinshihuang.sesame.ANTFOREST_NOTIFY_CHANNEL";
     private static NotificationManager mNotifyManager;
     private static Notification.Builder builder;
 
     @Getter
     private static volatile long lastNoticeTime = 0;
-    private static String titleText = "Sesame-M";
+    private static String titleText = "芝麻粒-F";
+    /** 当前是否走 startForeground 发布（< Android 14 且 context 为 Service）：
+     *  该路径下通知槽位是 (null, id)，刷新通知时不能带 tag，否则会变成第二条 */
+    private static boolean foregroundMode = false;
     private static String contentText = "";
     /** 活跃任务计数，>0 表示有异步任务仍在执行。由 ModelTask 拿到执行槽后 / finally 里增减 */
     private static final AtomicInteger runningCount = new AtomicInteger(0);
@@ -83,7 +89,7 @@ public class NotificationUtil {
         try {
             NotificationUtil.context = context;
             NotificationUtil.stop();
-            titleText = "Sesame-M";
+            titleText = "芝麻粒-F";
             contentText = "启动中";
             mNotifyManager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             Intent it = new Intent(Intent.ACTION_VIEW);
@@ -91,7 +97,7 @@ public class NotificationUtil {
             PendingIntent pi = PendingIntent.getActivity(context, 0, it,
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                NotificationChannel notificationChannel = new NotificationChannel(CHANNEL_ID, "芝麻粒能量提醒",
+                NotificationChannel notificationChannel = new NotificationChannel(CHANNEL_ID, "芝麻粒-F 常驻通知",
                         NotificationManager.IMPORTANCE_LOW);
                 notificationChannel.enableLights(false);
                 notificationChannel.enableVibration(false);
@@ -107,7 +113,7 @@ public class NotificationUtil {
             builder
                     .setSmallIcon(android.R.drawable.sym_def_app_icon)
                     .setLargeIcon(BitmapFactory.decodeResource(context.getResources(), android.R.drawable.sym_def_app_icon))
-                    .setSubText("芝麻粒")
+                    .setSubText("芝麻粒-F")
                     .setAutoCancel(false)
                     .setContentIntent(pi);
             if (io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableOnGoing()) {
@@ -119,12 +125,15 @@ public class NotificationUtil {
             Notification mNotification = builder.build();
             if (context instanceof Service) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    mNotifyManager.notify(NOTIFICATION_ID, mNotification);
+                    foregroundMode = false;
+                    mNotifyManager.notify(NOTIFICATION_TAG, NOTIFICATION_ID, mNotification);
                 } else {
+                    foregroundMode = true;
                     ((Service) context).startForeground(NOTIFICATION_ID, mNotification);
                 }
             } else {
-                mNotifyManager.notify(NOTIFICATION_ID, mNotification);
+                foregroundMode = false;
+                mNotifyManager.notify(NOTIFICATION_TAG, NOTIFICATION_ID, mNotification);
             }
         } catch (Exception e) {
             Log.printStackTrace(e);
@@ -140,11 +149,14 @@ public class NotificationUtil {
                     ((Service) context).stopForeground(true);
                 }
             } else {
+                // tag 版与无 tag 版都尝试取消，避免模式切换后残留
                 if (mNotifyManager != null) {
+                    mNotifyManager.cancel(NOTIFICATION_TAG, NOTIFICATION_ID);
                     mNotifyManager.cancel(NOTIFICATION_ID);
                 } else if (context != null) {
                     NotificationManager systemService = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
                     if (systemService != null) {
+                        systemService.cancel(NOTIFICATION_TAG, NOTIFICATION_ID);
                         systemService.cancel(NOTIFICATION_ID);
                     }
                 }
@@ -342,7 +354,12 @@ public class NotificationUtil {
     private static void sendText() {
         try {
             applyText();
-            mNotifyManager.notify(NOTIFICATION_ID, builder.build());
+            if (foregroundMode) {
+                // startForeground 发布的通知槽位是 (null, id)，刷新不能带 tag，否则会变成第二条
+                mNotifyManager.notify(NOTIFICATION_ID, builder.build());
+            } else {
+                mNotifyManager.notify(NOTIFICATION_TAG, NOTIFICATION_ID, builder.build());
+            }
         } catch (Exception e) {
             Log.printStackTrace(e);
         }

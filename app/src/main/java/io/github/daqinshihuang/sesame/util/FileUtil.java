@@ -885,6 +885,19 @@ public class FileUtil {
             }
             safeDelete(file);
         }
+        // 清理被遗弃的 0 字节分段：进程被杀 / 冷启动新建文件后未落盘的空壳，
+        // 超过宽限期仍为 0B 说明不会再有写入，直接删掉，避免目录里堆几十个空文件。
+        // 宽限期 3 分钟：正在写的文件每条都会 flush，不可能长时间保持 0B。
+        long zeroGraceMillis = System.currentTimeMillis() - 3 * 60_000L;
+        for (File file : files) {
+            if (!file.isFile() || !file.getName().endsWith(".log")) {
+                continue;
+            }
+            if (file.length() != 0L || file.lastModified() >= zeroGraceMillis) {
+                continue;
+            }
+            safeDelete(file);
+        }
     }
 
     private static void safeDelete(File file) {

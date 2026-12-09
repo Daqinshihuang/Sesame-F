@@ -610,6 +610,17 @@ public class Log {
 
         @Override
         public synchronized String generateFileName(int logLevel, long timestamp) {
+            // 当前指向的分段若已被清理（clearLog 删除），先作废再重新沿用
+            if (currentName != null
+                    && !new File(FileUtil.LOG_DIRECTORY_FILE, currentName).exists()) {
+                currentName = null;
+                segmentStart = 0L;
+            }
+            // 构造时（类加载阶段）外部存储可能尚未就绪，adoptLatestSegment 会扑空；
+            // 到真正第一次写日志时再补扫一次，尽量沿用最新同前缀文件，避免冷启动每轮都新建一个空文件。
+            if (currentName == null) {
+                adoptLatestSegment();
+            }
             boolean roll = currentName == null
                     || timestamp - segmentStart >= SEGMENT_ROLL_MS
                     || sizeLimitReached(timestamp);
