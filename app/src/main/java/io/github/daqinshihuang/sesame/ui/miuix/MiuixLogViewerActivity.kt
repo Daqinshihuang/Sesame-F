@@ -942,13 +942,14 @@ fun LogTimelineRow(entry: LogEntry, showTag: Boolean = false) {
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.Top
     ) {
-        Box(Modifier.width(72.dp), contentAlignment = Alignment.CenterEnd) {
+        // 时间固定占位保证多行日志的圆点、竖线纵向对齐；文字左对齐，避免左侧出现大片空白
+        Box(Modifier.width(72.dp), contentAlignment = Alignment.CenterStart) {
             Text(
                 text = entry.time ?: "",
                 fontSize = 10.sp,
                 maxLines = 1,
                 softWrap = false,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                color = MiuixTheme.colorScheme.onSurface
             )
         }
         Box(Modifier.width(20.dp).height(18.dp), contentAlignment = Alignment.Center) {
@@ -958,6 +959,8 @@ fun LogTimelineRow(entry: LogEntry, showTag: Boolean = false) {
                     .background(dotColor, CircleShape)
             )
         }
+        // 圆点后再留 4dp，使圆点在时间与正文之间的视觉位置居中
+        Spacer(Modifier.width(4.dp))
         Column(Modifier.weight(1f).padding(end = 8.dp)) {
             if (showTag && !entry.tag.isNullOrBlank()) {
                 Text(
