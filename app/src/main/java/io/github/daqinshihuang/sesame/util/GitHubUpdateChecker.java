@@ -31,6 +31,12 @@ public final class GitHubUpdateChecker {
     private static final String FALLBACK_RELEASES_URL =
             "https://github.com/Daqinshihuang/Sesame-F/releases/latest";
 
+    /**
+     * GitHub API 对 User-Agent 挑剔：缺失或异常 UA 直接 403。
+     * 必须显式设置，不能依赖 HttpURLConnection 的默认 UA。
+     */
+    private static final String HTTP_USER_AGENT = "SesameF-Updater";
+
     /** 最新 Release 页面；检测成功后填充，供「最近更新」打开 */
     private static volatile String latestReleaseUrl;
 
@@ -198,6 +204,7 @@ public final class GitHubUpdateChecker {
         HttpURLConnection connection = null;
         try {
             connection = (HttpURLConnection) new URL(urlString).openConnection();
+            connection.setRequestProperty("User-Agent", HTTP_USER_AGENT);
             connection.setRequestProperty("Accept", "application/vnd.github+json");
             connection.setConnectTimeout(10_000);
             connection.setReadTimeout(15_000);
