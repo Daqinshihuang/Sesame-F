@@ -68,6 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.CornerRadius
@@ -928,45 +929,47 @@ fun LogTimelineRow(entry: LogEntry, showTag: Boolean = false) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .background(if (tone == LogEntryTone.ERROR) Color(0x16FF3B30) else Color.Transparent)
-            .padding(vertical = 5.dp),
+            .drawBehind {
+                // 直接按整条日志的实际高度绘制，避免子 Box 在 Row 内测量不到高度导致竖线消失。
+                val x = 82.dp.toPx()
+                drawLine(
+                    color = Color(0xFFC7C7C7),
+                    start = Offset(x, 0f),
+                    end = Offset(x, size.height),
+                    strokeWidth = 2.dp.toPx()
+                )
+            }
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.Top
     ) {
-        Box(Modifier.width(60.dp), contentAlignment = Alignment.CenterEnd) {
+        Box(Modifier.width(72.dp), contentAlignment = Alignment.CenterEnd) {
             Text(
-                text = entry.time?.substringBefore('.') ?: "",
-                fontSize = 11.sp,
+                text = entry.time ?: "",
+                fontSize = 10.sp,
                 maxLines = 1,
                 softWrap = false,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary
             )
         }
-        Box(Modifier.width(22.dp).fillMaxHeight()) {
+        Box(Modifier.width(20.dp).height(18.dp), contentAlignment = Alignment.Center) {
             Box(
                 Modifier
-                    .width(3.dp)
-                    .fillMaxHeight()
-                    .background(Color(0xFFD0D0D0))
-                    .align(Alignment.Center)
-            )
-            Box(
-                Modifier
-                    .size(12.dp)
+                    .size(8.dp)
                     .background(dotColor, CircleShape)
-                    .align(Alignment.Center)
             )
         }
         Column(Modifier.weight(1f).padding(end = 8.dp)) {
             if (showTag && !entry.tag.isNullOrBlank()) {
                 Text(
                     text = entry.tag + ":",
-                    fontSize = 12.sp,
+                    fontSize = 10.sp,
                     color = MiuixTheme.colorScheme.primary
                 )
             }
             Text(
                 text = entry.body,
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
                 color = MiuixTheme.colorScheme.onBackground
             )
         }

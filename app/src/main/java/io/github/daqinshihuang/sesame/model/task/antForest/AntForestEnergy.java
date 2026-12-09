@@ -37,10 +37,33 @@ final class AntForestEnergy {
 
     private static final String TAG = AntForestEnergy.class.getSimpleName();
 
+    /** 串行化真正的收取请求，确保首个封禁回包之后的排队线程不会继续发送。 */
+    private static final Object COLLECT_REQUEST_LOCK = new Object();
+
     private final AntForestV2 host;
 
     AntForestEnergy(AntForestV2 host) {
         this.host = host;
+    }
+
+    /** 原始回包直接识别封禁，同时设置本模块本轮停止标记，避免仅靠全局状态被并发穿透。 */
+    private boolean blockForestCollectIfBanned(String response) {
+        String notice = response;
+        if (response != null && !response.isEmpty()) {
+            try {
+                String resultDesc = new JSONObject(response).optString("resultDesc");
+                if (!resultDesc.isEmpty()) {
+                    notice = resultDesc;
+                }
+            } catch (Throwable ignored) {
+                // 非 JSON 文本也允许直接按关键字检测
+            }
+        }
+        if (notice != null && notice.contains(io.github.daqinshihuang.sesame.model.base.TaskCommon.FOREST_RESTRICT_NOTICE)) {
+            AntForestV2.hasErrorWait = true;
+            io.github.daqinshihuang.sesame.model.base.TaskCommon.checkForestRestrict(notice);
+        }
+        return AntForestV2.hasErrorWait || io.github.daqinshihuang.sesame.model.base.TaskCommon.isForestRestricted();
     }
 
     /** 能量总览：数量、活力值、榜单与今日得失 */
@@ -222,8 +245,7 @@ final class AntForestEnergy {
         try {
             long start = System.currentTimeMillis();
             String response = AntForestRpcCall.queryHomePage();
-            io.github.daqinshihuang.sesame.model.base.TaskCommon.checkForestRestrict(response);
-            if (io.github.daqinshihuang.sesame.model.base.TaskCommon.isForestRestricted()) {
+            if (blockForestCollectIfBanned(response)) {
                 return null;
             }
             userHomeObject = new JSONObject(response);
@@ -260,8 +282,7 @@ final class AntForestEnergy {
         try {
             long start = System.currentTimeMillis();
             String response = AntForestRpcCall.queryFriendHomePage(userId);
-            io.github.daqinshihuang.sesame.model.base.TaskCommon.checkForestRestrict(response);
-            if (io.github.daqinshihuang.sesame.model.base.TaskCommon.isForestRestricted()) {
+            if (blockForestCollectIfBanned(response)) {
                 return null;
             }
             userHomeObject = new JSONObject(response);
@@ -696,14 +717,15 @@ final class AntForestEnergy {
                     startTime = System.currentTimeMillis();
                     host.collectEnergyLockLimit.setForce(startTime);
                 }
-                // 延迟/排队可能跨越首次封禁回包，必须在真正发送前再检查一次，避免并发线程继续偷能量。
-                if (io.github.daqinshihuang.sesame.model.base.TaskCommon.isForestRestricted()) {
-                    return;
-                }
-                ApplicationHook.requestObject(rpcEntity, 0, 0);
-                io.github.daqinshihuang.sesame.model.base.TaskCommon.checkForestRestrict(rpcEntity.getResponseString());
-                if (io.github.daqinshihuang.sesame.model.base.TaskCommon.isForestRestricted()) {
-                    return;
+                // 同一时刻只允许一个收取请求在途；首个封禁回包会设置停止标记，后续排队线程直接退出。
+                synchronized (COLLECT_REQUEST_LOCK) {
+                    if (blockForestCollectIfBanned(null)) {
+                        return;
+                    }
+                    ApplicationHook.requestObject(rpcEntity, 0, 0);
+                    if (blockForestCollectIfBanned(rpcEntity.getResponseString())) {
+                        return;
+                    }
                 }
                 long spendTime = System.currentTimeMillis() - startTime;
                 if (host.balanceNetworkDelay.getValue()) {

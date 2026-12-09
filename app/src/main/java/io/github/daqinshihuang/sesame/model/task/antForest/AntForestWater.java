@@ -40,7 +40,7 @@ final class AntForestWater {
     }
 
     void waterFriendEnergy() {
-        if (io.github.daqinshihuang.sesame.model.base.TaskCommon.skipForestActionIfRestricted("好友浇水")) {
+        if (AntForestV2.hasErrorWait || io.github.daqinshihuang.sesame.model.base.TaskCommon.skipForestActionIfRestricted("好友浇水")) {
             return;
         }
         String taskUid = UserIdMap.getCurrentUid();
@@ -65,7 +65,15 @@ final class AntForestWater {
             int remainCount = waterCount - Status.getWaterFriendToday(uid);
             if (remainCount > 0) {
                 try {
-                    JSONObject jo = new JSONObject(AntForestRpcCall.queryFriendHomePage(uid));
+                    String response = AntForestRpcCall.queryFriendHomePage(uid);
+                    JSONObject responseJo = new JSONObject(response);
+                    String resultDesc = responseJo.optString("resultDesc");
+                    if (resultDesc.contains(io.github.daqinshihuang.sesame.model.base.TaskCommon.FOREST_RESTRICT_NOTICE)) {
+                        AntForestV2.hasErrorWait = true;
+                        io.github.daqinshihuang.sesame.model.base.TaskCommon.checkForestRestrict(resultDesc);
+                        break;
+                    }
+                    JSONObject jo = responseJo;
                     TimeUtil.sleep(100);
                     if (MessageUtil.checkResultCode(TAG, jo)) {
                         String bizNo = jo.getString("bizNo");
@@ -89,7 +97,7 @@ final class AntForestWater {
         if (bizNo == null || bizNo.isEmpty()) {
             return new KVNode<>(0, true);
         }
-        if (io.github.daqinshihuang.sesame.model.base.TaskCommon.skipForestActionIfRestricted("返水")) {
+        if (AntForestV2.hasErrorWait || io.github.daqinshihuang.sesame.model.base.TaskCommon.skipForestActionIfRestricted("返水")) {
             return new KVNode<>(0, true);
         }
         int wateredTimes = 0;
@@ -101,8 +109,14 @@ final class AntForestWater {
             label:
             for (int waterCount = 1; waterCount <= count; waterCount++) {
                 s = AntForestRpcCall.transferEnergy(userId, bizNo, energyId, host.waterFriendEnergySendChat.getValue() ? "Y" : "N");
-                TimeUtil.sleep(1500);
                 jo = new JSONObject(s);
+                String restrictDesc = jo.optString("resultDesc");
+                if (restrictDesc.contains(io.github.daqinshihuang.sesame.model.base.TaskCommon.FOREST_RESTRICT_NOTICE)) {
+                    AntForestV2.hasErrorWait = true;
+                    io.github.daqinshihuang.sesame.model.base.TaskCommon.checkForestRestrict(restrictDesc);
+                    break;
+                }
+                TimeUtil.sleep(1500);
 
                 String resultCode = jo.getString("resultCode");
                 switch (resultCode) {
