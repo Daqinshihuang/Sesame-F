@@ -531,18 +531,21 @@ public class Log {
 
     /**
      * 分类日志的分段文件名生成器。
-     * <p>按「时间 + 大小」双重切段：单段最长 {@link #SEGMENT_ROLL_MS}，或写满
-     * {@link #SEGMENT_MAX_BYTES} 立即切到下一段，避免抓包/运行日志单文件涨到几十 MB，
-     * 上传排查时只需拿最近的几个小文件。文件名带毫秒级起点：
+     * <p>按「大小 + 跨天」切段：单段写满 {@link #SEGMENT_MAX_BYTES} 才切到下一段，
+     * 或跨过 24 小时顺带换新文件。进程重启、多进程注入时会沿用目录里最新的同前缀
+     * 文件继续追加，避免每次启动都产生一个几十 KB 的碎片文件。文件名带毫秒级起点：
      * {@code debug.20261208-201012.345.log}，字典序即时间序。
      */
     public static class CustomDateFileNameGenerator implements FileNameGenerator {
 
-        /** 单段最长保留时长：1 小时 */
-        private static final long SEGMENT_ROLL_MS = 60 * 60 * 1000L;
+        /** 单段最长保留时长：24 小时，正常情况下一天最多一个文件 */
+        private static final long SEGMENT_ROLL_MS = 24 * 60 * 60 * 1000L;
 
-        /** 单段大小上限：4 MB，达到后立即切段（抓包日志约 25 MB/小时，靠它兜底） */
+        /** 单段大小上限：4 MB，写满后才切段 */
         private static final long SEGMENT_MAX_BYTES = 4L * 1024 * 1024;
+
+        /** 只在最近一天内的文件上续写，避免把很久以前的名字重新唤醒 */
+        private static final long ADOPT_MAX_AGE_MS = 24 * 60 * 60 * 1000L;
 
         /** 大小检查间隔：每条日志都 stat 一次太浪费，2 秒检查一次足够 */
         private static final long SIZE_CHECK_INTERVAL_MS = 2_000L;
@@ -557,6 +560,47 @@ public class Log {
 
         public CustomDateFileNameGenerator(String name) {
             this.name = name;
+            adoptLatestSegment();
+        }
+
+        /**
+         * 进程重启或多进程注入时，沿用目录里最新的同名前缀文件继续写。
+         * 这样运行日志不会因为每次启动都被拆成几十个几十 KB 的小文件。
+         */
+        private void adoptLatestSegment() {
+            try {
+                File[] files = FileUtil.LOG_DIRECTORY_FILE.listFiles();
+                if (files == null) {
+                    return;
+                }
+                File newest = null;
+                for (File file : files) {
+                    if (!file.isFile()) {
+                        continue;
+                    }
+                    String fileName = file.getName();
+                    if (!fileName.startsWith(name + ".") || !fileName.endsWith(".log")) {
+                        continue;
+                    }
+                    if (newest == null || fileName.compareTo(newest.getName()) > 0) {
+                        newest = file;
+                    }
+                }
+                if (newest == null || newest.length() >= SEGMENT_MAX_BYTES) {
+                    return;
+                }
+                String stamp = newest.getName()
+                        .substring(name.length() + 1, newest.getName().length() - 4);
+                long start = fileNameFormat.parse(stamp).getTime();
+                if (System.currentTimeMillis() - start >= ADOPT_MAX_AGE_MS) {
+                    return;
+                }
+                segmentStart = start;
+                currentName = newest.getName();
+                lastSizeCheck = System.currentTimeMillis();
+            } catch (Throwable ignored) {
+                // 文件名解析失败就按新文件开始，不影响日志写入
+            }
         }
 
         @Override
