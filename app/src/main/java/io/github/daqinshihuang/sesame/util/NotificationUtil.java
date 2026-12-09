@@ -21,6 +21,12 @@ public class NotificationUtil {
     private static final int NOTIFICATION_ID = 9901;
     private static final String NOTIFICATION_TAG = "io.github.daqinshihuang.sesame.f";
     private static final String CHANNEL_ID = "io.github.daqinshihuang.sesame.ANTFOREST_NOTIFY_CHANNEL";
+    /**
+     * 独立通知分组：同源模块（芝麻粒-Xu/GR/M 等）都挂在「支付宝」这个宿主 package 下，
+     * 部分 ROM（澎湃/MIUI）会把同一应用的多条无分组通知自动折叠成一个带角标的堆叠卡片。
+     * 给本模块单独指定一个分组并声明非摘要，可与其它同源模块的通知并排分开显示。
+     */
+    private static final String NOTIFICATION_GROUP = "io.github.daqinshihuang.sesame.f.GROUP";
     private static NotificationManager mNotifyManager;
     private static Notification.Builder builder;
 
@@ -113,9 +119,11 @@ public class NotificationUtil {
             builder
                     .setSmallIcon(android.R.drawable.sym_def_app_icon)
                     .setLargeIcon(BitmapFactory.decodeResource(context.getResources(), android.R.drawable.sym_def_app_icon))
-                    .setSubText("芝麻粒-F")
                     .setAutoCancel(false)
-                    .setContentIntent(pi);
+                    .setContentIntent(pi)
+                    // 独立分组 + 非摘要：避免被 ROM 与其它同源模块的通知自动折叠成一条堆叠卡片
+                    .setGroup(NOTIFICATION_GROUP)
+                    .setGroupSummary(false);
             if (io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableOnGoing()) {
                 builder.setOngoing(true);
             }
@@ -326,28 +334,29 @@ public class NotificationUtil {
     }
 
     /**
-     * 展开区里的完整能量行：本轮 / 本日收取能量。
+     * 标题行：{@code 芝麻粒-F·账号1·收}。
+     * <p>账号取当前登录账号简称（与日志/配置页一致）；未登录或取不到时省略该段。
+     * <p>不再把「本轮 xx g」塞进标题，也不在展开区追加第三行能量——
+     * 折叠与展开都只保持「标题 + 正文」两行。
      */
-    private static String energyText() {
-        return "本轮收取能量 " + Statistics.getRoundCollected() + "g"
-                + "  本日收取能量 " + Statistics.getData(Statistics.TimeType.DAY, Statistics.DataType.COLLECTED) + "g";
-    }
-
-    /** 标题行上的精简能量：折叠态免长按可见，只放本轮（本日在展开区）；正文留给执行状态/告警 */
-    private static String titleWithEnergy() {
-        return titleText + "｜本轮" + Statistics.getRoundCollected() + "g";
+    private static String buildTitle() {
+        StringBuilder sb = new StringBuilder(titleText);
+        String label = Log.currentAccountLabel();
+        if (!StringUtil.isEmpty(label)) {
+            sb.append("·").append(label);
+        }
+        sb.append("·收");
+        return sb.toString();
     }
 
     /** 把标题/正文/展开区样式应用到 builder（不发通知） */
     private static void applyText() {
-        builder.setContentTitle(titleWithEnergy());
+        builder.setContentTitle(buildTitle());
         if (!StringUtil.isEmpty(contentText)) {
             builder.setContentText(contentText);
         }
-        String bigText = StringUtil.isEmpty(contentText)
-                ? energyText()
-                : contentText + "\n" + energyText();
-        builder.setStyle(new Notification.BigTextStyle().bigText(bigText));
+        // 展开区只保留正文，不再追加「本轮/本日收取能量」第三行
+        builder.setStyle(new Notification.BigTextStyle().bigText(contentText));
     }
 
     @SuppressLint("NotificationPermission")

@@ -316,6 +316,9 @@ public class AntFarm extends ModelTask {
             if (enterFarm() == null) {
                 return;
             }
+            // 每轮一条庄园概况，写入「信息记录」页
+            Log.info("蚂蚁庄园🐔饲料" + foodStock + "/" + foodStockLimit
+                    + "爱心" + (int) harvestBenevolenceScore + "颗" + "小鸡[" + ownerAnimal.animalFeedStatus + "/" + ownerAnimal.animalInteractStatus + "]");
 
             //初始任务列表
             if (!Status.hasFlagToday("BlackList::initAntFarm")) {

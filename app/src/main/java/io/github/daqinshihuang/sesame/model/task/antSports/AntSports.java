@@ -185,6 +185,7 @@ public class AntSports extends ModelTask {
                     return;
                 }
                 int stepCount = jo.optInt("stepCount");
+                Log.info("运动步数🏃今日步数" + stepCount);
                 addChildTask(new ChildModelTask("syncStep", () -> {
                     int step = tmpStepCount();
                     if (stepCount < step) {
