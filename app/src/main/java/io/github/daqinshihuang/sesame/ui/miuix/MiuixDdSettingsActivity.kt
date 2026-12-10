@@ -1,5 +1,6 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -19,10 +20,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig
 import io.github.daqinshihuang.sesame.dingtalk.DdConfigV2
+import io.github.daqinshihuang.sesame.dingtalk.DdHostEntry
 import io.github.daqinshihuang.sesame.util.ToastUtil
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -55,9 +58,22 @@ class MiuixDdSettingsActivity : MiuixBaseActivity() {
         finish()
     }
 
+    /** 供页面内即时提交（账号绑定、群配置等）使用，不关闭页面。 */
+    fun persist() {
+        save()
+    }
+
     fun save() {
         val target = config ?: return
         val ok = runCatching { target.save(userId) }.getOrDefault(false)
+        // 与 GR 一致：保存后通知钉钉进程重载配置，否则要等进程重启才生效
+        if (ok) {
+            runCatching {
+                sendBroadcast(
+                    Intent(DdHostEntry.ACTION_RELOAD).setPackage(DdHostEntry.PACKAGE_NAME)
+                )
+            }
+        }
         ToastUtil.show(this, if (ok) "保存成功！" else "保存失败，改动未落盘")
     }
 }
@@ -139,6 +155,63 @@ private fun DdSettingsContent(
                 }
                 Spacer(Modifier.height(16.dp))
             }
+
+            // 群管理：按群设置启用、盲贴、合种每日浇水（数据来自 DdGroupCache 跨进程缓存）
+            SmallTitle(text = "群管理")
+            CardColumn {
+                ArrowPreference(
+                    title = "钉钉群",
+                    summary = "按群设置启用、盲贴能量与每日浇水",
+                    onClick = {
+                        activity.startActivity(
+                            Intent(activity, MiuixDdGroupsActivity::class.java).apply {
+                                putExtra(MiuixDdGroupsActivity.EXTRA_USER_ID, userId)
+                            }
+                        )
+                    }
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+
+            // 账号绑定：钉钉账号 ↔ 支付宝账号，用于贴贴到账对账与切号联动
+            SmallTitle(text = "账号绑定")
+            CardColumn {
+                var bindExpanded by remember { mutableStateOf(false) }
+                val boundUid = config.boundAccountUid()
+                ArrowPreference(
+                    title = "绑定支付宝账号",
+                    summary = if (boundUid > 0L) "已绑定 UID $boundUid" else "未绑定",
+                    onClick = { bindExpanded = !bindExpanded }
+                )
+                if (bindExpanded) {
+                    val accounts = remember { runCatching { AccountSwitchConfig.read().accountSwitchAccounts }.getOrDefault(emptyList()) }
+                    if (accounts.isEmpty()) {
+                        ArrowPreference(title = "暂无支付宝账号", summary = "先在支付宝侧登录并让模块同步账号列表")
+                    } else {
+                        accounts.forEach { account ->
+                            val uid = account.uid?.toLongOrNull() ?: 0L
+                            ArrowPreference(
+                                title = account.displayName ?: "UID $uid",
+                                summary = if (uid == boundUid && uid > 0L) "当前绑定" else "UID $uid",
+                                onClick = {
+                                    config.bindAccount(uid, "", "")
+                                    activity.persist()
+                                    bindExpanded = false
+                                }
+                            )
+                        }
+                        ArrowPreference(
+                            title = "解除绑定",
+                            onClick = {
+                                config.bindAccount(0L, "", "")
+                                activity.persist()
+                                bindExpanded = false
+                            }
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
 
             // 保活：Alipay 侧存在钉钉公共配置文件（DdCommon* 字段），钉钉侧存在账号切换配置
             SmallTitle(text = "保活")

@@ -177,6 +177,63 @@ public class DdConfigV2 {
         return accountUid > 0L || (accountUserId != null && !accountUserId.isEmpty());
     }
 
+    // ---- 供 miuix 设置页（Kotlin）访问：Kotlin 编译器不跑 Lombok，看不到 @Data 生成的 getter ----
+
+    @JsonIgnore
+    public List<DdConfig.Group> groupsValue() {
+        return groups;
+    }
+
+    /** 按 cid 找群配置，找不到返回 null（群配置只对本账号生效）。 */
+    @JsonIgnore
+    public DdConfig.Group findGroup(String cid) {
+        if (cid == null || cid.isEmpty()) {
+            return null;
+        }
+        for (DdConfig.Group group : groups) {
+            if (group != null && cid.equals(group.cid)) {
+                return group;
+            }
+        }
+        return null;
+    }
+
+    /** 合种每日浇水克数；未配置返回 0。 */
+    @JsonIgnore
+    public int cooperateWaterOf(String cid) {
+        Integer value = cid == null ? null : cooperateWaterList.get(cid);
+        return value == null ? 0 : value;
+    }
+
+    /** 设置合种每日浇水克数；0 表示取消该群浇水。 */
+    public void setCooperateWater(String cid, int grams) {
+        if (cid == null || cid.isEmpty()) {
+            return;
+        }
+        if (grams <= 0) {
+            cooperateWaterList.remove(cid);
+        } else {
+            cooperateWaterList.put(cid, grams);
+        }
+    }
+
+    @JsonIgnore
+    public long boundAccountUid() {
+        return accountUid;
+    }
+
+    @JsonIgnore
+    public String boundAccountUserId() {
+        return accountUserId == null ? "" : accountUserId;
+    }
+
+    /** 绑定钉钉账号与支付宝账号（空 uid/userId 表示解除绑定）。 */
+    public void bindAccount(long uid, String userId, String corpId) {
+        accountUid = Math.max(0L, uid);
+        accountUserId = userId == null ? "" : userId;
+        accountCorpId = corpId == null ? "" : corpId;
+    }
+
     @JsonIgnore
     public boolean matchesAccount(long uid, String userId, String corpId) {
         if (accountUid > 0L && uid > 0L && accountUid != uid) {

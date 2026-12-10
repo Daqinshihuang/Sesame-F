@@ -460,7 +460,7 @@ public class DdCapture {
                 || name.startsWith("kotlinx.")
                 || name.startsWith("dalvik.")
                 || name.startsWith("com.google.")
-                || name.startsWith("io.github.Dragon813.");
+                || name.startsWith("io.github.daqinshihuang.");
     }
 
     private static boolean isSkippedAccountMethod(String name) {
@@ -526,7 +526,7 @@ public class DdCapture {
             if (cls.startsWith("java.") || cls.startsWith("dalvik.")
                     || cls.startsWith("android.") || cls.startsWith("androidx.")
                     || cls.startsWith("de.robv.") || cls.startsWith("LSPHooker_")
-                    || cls.startsWith("io.github.Dragon813.")) {
+                    || cls.startsWith("io.github.daqinshihuang.")) {
                 continue;
             }
             if (added > 0) {
