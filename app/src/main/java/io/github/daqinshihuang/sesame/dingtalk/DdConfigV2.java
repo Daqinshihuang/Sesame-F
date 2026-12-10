@@ -211,6 +211,25 @@ public class DdConfigV2 {
         return new File(getUserConfigDirectory(userId), DEFAULT_FILE_NAME);
     }
 
+    /** 已存在配置的钉钉账号 ID 列表；没有账号时返回空列表，界面只显示「默认」。 */
+    public static List<String> listUserIds() {
+        List<String> ids = new ArrayList<>();
+        File[] userDirs = new File(DdConfig.getConfigDirectory(), USER_DIR_NAME).listFiles();
+        if (userDirs == null) {
+            return ids;
+        }
+        for (File dir : userDirs) {
+            if (dir == null || !dir.isDirectory()) {
+                continue;
+            }
+            if (new File(dir, DEFAULT_FILE_NAME).isFile()) {
+                ids.add(dir.getName());
+            }
+        }
+        java.util.Collections.sort(ids);
+        return ids;
+    }
+
     /**
      * 读取指定用户的独立配置。
      *

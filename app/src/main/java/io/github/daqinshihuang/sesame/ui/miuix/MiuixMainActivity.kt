@@ -1262,6 +1262,30 @@ fun ConfigTab(activity: MiuixMainActivity) {
             }
         }
     }
+    // 钉钉（贴贴）：与支付宝同结构；没有钉钉账号配置时只显示「默认」
+    val ddUsers = remember { runCatching { DdConfigV2.listUserIds() }.getOrDefault(emptyList<String>()) }
+    SmallTitle(text = "钉钉")
+    CardColumn {
+        ArrowPreference(
+            title = "默认",
+            summary = if (ddUsers.isEmpty()) "尚未读取到钉钉账号，仅默认配置可用" else null,
+            onClick = { context.startActivity(Intent(context, MiuixDdSettingsActivity::class.java)) }
+        )
+        ddUsers.forEach { uid ->
+            ArrowPreference(
+                title = uid,
+                onClick = {
+                    context.startActivity(
+                        Intent(context, MiuixDdSettingsActivity::class.java).apply {
+                            putExtra(MiuixDdSettingsActivity.EXTRA_USER_ID, uid)
+                        }
+                    )
+                }
+            )
+        }
+    }
+    Spacer(Modifier.height(16.dp))
+
     pendingDelete?.let { target ->
         val display = if (target.third.isNullOrBlank()) target.second else "${target.second}（${target.third}）"
         ConfirmDialog(
@@ -1347,62 +1371,6 @@ fun ConfigTab(activity: MiuixMainActivity) {
             activity.broadcastReloadConfig()
         }
     }
-    Spacer(Modifier.height(16.dp))
-
-    // 钉钉（贴贴）：来自上游 GR 的能力，配置独立存在钉钉媒体目录
-    SmallTitle(text = "钉钉")
-    CardColumn {
-        // 存储权限未授予时 load 可能抛异常：返回 null 后各项退化为只读展示，不崩 UI
-        val dd = remember { runCatching { DdConfigV2.load(null) }.getOrNull() }
-        fun ddBool(code: String, fallback: Boolean): Boolean =
-            (dd?.get(code)?.value as? Boolean) ?: fallback
-        fun ddSave(code: String, value: Any) {
-            runCatching {
-                dd?.get(code)?.setObjectValue(value)
-                dd?.save(null)
-            }
-        }
-
-        var ddEnabled by remember { mutableStateOf(ddBool(DdConfigV2.F_ENABLED, false)) }
-        BooleanSwitch("启用钉钉", ddEnabled, summary = "开启后由钉钉进程执行贴贴浇水") {
-            ddSave(DdConfigV2.F_ENABLED, it)
-            ddEnabled = it
-        }
-        var ddWatering by remember { mutableStateOf(ddBool(DdConfigV2.F_WATERING_ENABLED, false)) }
-        BooleanSwitch("公益林浇水", ddWatering) {
-            ddSave(DdConfigV2.F_WATERING_ENABLED, it)
-            ddWatering = it
-        }
-        var ddCapture by remember { mutableStateOf(ddBool(DdConfigV2.F_CAPTURE, false)) }
-        BooleanSwitch("抓包记录", ddCapture, summary = "记录手动操作调用") {
-            ddSave(DdConfigV2.F_CAPTURE, it)
-            ddCapture = it
-        }
-        var ddRuntimeLog by remember { mutableStateOf(ddBool(DdConfigV2.F_RUNTIME_LOG, true)) }
-        BooleanSwitch("运行日志", ddRuntimeLog) {
-            ddSave(DdConfigV2.F_RUNTIME_LOG, it)
-            ddRuntimeLog = it
-        }
-        val ddInterval = dd?.get(DdConfigV2.F_INTERVAL)?.value as? Int ?: 50
-        var ddIntervalValue by remember { mutableFloatStateOf(ddInterval.toFloat()) }
-        SliderPreference(
-            title = "执行间隔",
-            summary = "上一轮结束后等待多少分钟再执行",
-            value = ddIntervalValue,
-            valueRange = 1f..1440f,
-            valueText = "${ddIntervalValue.roundToInt()} 分钟",
-            onValueChange = { ddIntervalValue = it },
-            onValueChangeFinished = {
-                ddSave(DdConfigV2.F_INTERVAL, ddIntervalValue.roundToInt())
-            }
-        )
-        var keepAliveDd by remember { mutableStateOf(AccountSwitchConfig.isKeepAliveRimetEnabled()) }
-        BooleanSwitch("保活钉钉", keepAliveDd, summary = "钉钉未运行时尝试拉起") {
-            AccountSwitchConfig.setKeepAliveRimetEnabled(it)
-            keepAliveDd = it
-        }
-    }
-    Spacer(Modifier.height(16.dp))
 }
 
 @Composable

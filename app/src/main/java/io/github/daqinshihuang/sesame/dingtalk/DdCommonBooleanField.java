@@ -50,6 +50,19 @@ public class DdCommonBooleanField extends BooleanModelField {
         }
     }
 
+    /**
+     * miuix 设置页的开关走 setObjectValue，而公共配置必须即时落盘到 config_common.json，
+     * 所以这里转交给 setConfigValue（否则改动只在内存里，重进页面就丢）。
+     */
+    @Override
+    public void setObjectValue(Object objectValue) {
+        if (objectValue instanceof Boolean) {
+            setConfigValue(String.valueOf(objectValue));
+            return;
+        }
+        super.setObjectValue(objectValue);
+    }
+
     @Override
     public View getView(Context context) {
         Switch sw = new Switch(context);
