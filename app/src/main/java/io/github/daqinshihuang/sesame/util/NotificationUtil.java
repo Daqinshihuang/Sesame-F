@@ -32,7 +32,7 @@ public class NotificationUtil {
 
     @Getter
     private static volatile long lastNoticeTime = 0;
-    private static String titleText = "芝麻粒-F";
+    private static String titleText = "芝麻粒";
     /** 当前是否走 startForeground 发布（< Android 14 且 context 为 Service）：
      *  该路径下通知槽位是 (null, id)，刷新通知时不能带 tag，否则会变成第二条 */
     private static boolean foregroundMode = false;
@@ -95,7 +95,7 @@ public class NotificationUtil {
         try {
             NotificationUtil.context = context;
             NotificationUtil.stop();
-            titleText = "芝麻粒-F";
+            titleText = "芝麻粒";
             contentText = "启动中";
             mNotifyManager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             Intent it = new Intent(Intent.ACTION_VIEW);
@@ -334,18 +334,27 @@ public class NotificationUtil {
     }
 
     /**
-     * 标题行：{@code 芝麻粒-F·账号1·收}。
-     * <p>账号取当前登录账号简称（与日志/配置页一致）；未登录或取不到时省略该段。
-     * <p>不再把「本轮 xx g」塞进标题，也不在展开区追加第三行能量——
+     * 标题行：{@code 芝麻粒-F·帐号1·收1234g}。
+     * <p>账号取当前登录账号简称（与日志/配置页一致），未登录或取不到时省略该段；
+     * 日志里用「账号」，通知按用户偏好显示为「帐号」。
+     * <p>「收」后紧跟今日已收取能量（日收，随收取刷新）；今日为 0 时只显示「收」。
      * 折叠与展开都只保持「标题 + 正文」两行。
      */
     private static String buildTitle() {
         StringBuilder sb = new StringBuilder(titleText);
         String label = Log.currentAccountLabel();
         if (!StringUtil.isEmpty(label)) {
-            sb.append("·").append(label);
+            sb.append("·").append(label.replace("账号", "帐号"));
         }
         sb.append("·收");
+        try {
+            int todayCollected = Statistics.getData(Statistics.TimeType.DAY, Statistics.DataType.COLLECTED);
+            if (todayCollected > 0) {
+                sb.append(todayCollected).append("g");
+            }
+        } catch (Throwable ignored) {
+            // 统计未就绪（未登录/切号瞬间）时只显示「收」，不能让取数异常把标题打空
+        }
         return sb.toString();
     }
 
