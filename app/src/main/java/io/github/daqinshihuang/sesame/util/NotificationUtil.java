@@ -334,9 +334,8 @@ public class NotificationUtil {
     }
 
     /**
-     * 标题行：{@code 芝麻粒-F·帐号1·收1234g}。
-     * <p>账号取当前登录账号简称（与日志/配置页一致），未登录或取不到时省略该段；
-     * 日志里用「账号」，通知按用户偏好显示为「帐号」。
+     * 标题行：{@code 芝麻粒-F·账号1·收1234g}。
+     * <p>账号取当前登录账号简称（与日志/配置页一致），未登录或取不到时省略该段。
      * <p>「收」后紧跟今日已收取能量（日收，随收取刷新）；今日为 0 时只显示「收」。
      * 折叠与展开都只保持「标题 + 正文」两行。
      */
@@ -344,7 +343,7 @@ public class NotificationUtil {
         StringBuilder sb = new StringBuilder(titleText);
         String label = Log.currentAccountLabel();
         if (!StringUtil.isEmpty(label)) {
-            sb.append("·").append(label.replace("账号", "帐号"));
+            sb.append("·").append(label);
         }
         sb.append("·收");
         try {
