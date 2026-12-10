@@ -2,6 +2,8 @@ package io.github.daqinshihuang.sesame.ui.miuix
 
 import android.content.Intent
 import android.os.Bundle
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,9 +29,11 @@ import io.github.daqinshihuang.sesame.dingtalk.DdConfigV2
 import io.github.daqinshihuang.sesame.dingtalk.DdEmotionJournal
 import io.github.daqinshihuang.sesame.dingtalk.DdGroupCache
 import io.github.daqinshihuang.sesame.dingtalk.DdHostEntry
+import io.github.daqinshihuang.sesame.util.ToastUtil
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SliderPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -116,6 +120,36 @@ private fun DdGroupsContent(
                 return@Column
             }
 
+            // 跨进程操作：群缓存刷新与手动执行都通过钉钉进程的广播处理
+            SmallTitle(text = "操作")
+            CardColumn {
+                ArrowPreference(
+                    title = "刷新群列表",
+                    summary = "向钉钉请求最新群列表（执行一轮任务也会自动同步）",
+                    onClick = {
+                        runCatching {
+                            activity.sendBroadcast(
+                                Intent(DdHostEntry.ACTION_QUERY_GROUPS).setPackage(DdHostEntry.PACKAGE_NAME)
+                            )
+                        }
+                        ToastUtil.show(activity, "已请求刷新，稍后重新进入本页查看")
+                    }
+                )
+                ArrowPreference(
+                    title = "立即执行一轮",
+                    summary = "触发钉钉侧贴贴与浇水任务",
+                    onClick = {
+                        runCatching {
+                            activity.sendBroadcast(
+                                Intent(DdHostEntry.ACTION_RUN).setPackage(DdHostEntry.PACKAGE_NAME)
+                            )
+                        }
+                        ToastUtil.show(activity, "已发送执行指令")
+                    }
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+
             // 合并「配置里的群」与「钉钉进程缓存里的群」，保证新群也能直接勾选
             val cids = LinkedHashSet<String>()
             config.groupsValue().forEach { if (it.cid.isNotEmpty()) cids.add(it.cid) }
@@ -154,6 +188,10 @@ private fun DdGroupsContent(
                     val created = DdConfig.Group()
                     created.cid = cid
                     created.name = name
+                    // 新群以界面当前展示的状态为准，避免默认 true 与开关显示不一致
+                    created.enabled = enabled
+                    created.blindEmotionEnabled = blind
+                    created.blindEnergy = blindEnergy.roundToInt()
                     config.groupsValue().add(created)
                     return created
                 }
@@ -194,6 +232,133 @@ private fun DdGroupsContent(
                             activity.persist()
                         }
                     )
+                    // 盲贴细节：时间段与正则（GR 的盲贴按正则匹配群消息）
+                    TextEditRow(
+                        title = "盲贴时间段",
+                        value = group?.blindTimeRange ?: "0:00-23:00",
+                        summary = group?.blindTimeRange ?: "0:00-23:00",
+                        onCommit = {
+                            target().blindTimeRange = it
+                            activity.persist()
+                            version++
+                        }
+                    )
+                    TextEditRow(
+                        title = "盲贴正则",
+                        value = group?.blindRegex ?: "",
+                        summary = group?.blindRegex?.ifBlank { "未设置" } ?: "未设置",
+                        singleLine = false,
+                        onCommit = {
+                            target().blindRegex = it
+                            activity.persist()
+                            version++
+                        }
+                    )
+                    // 每日群发消息：时间范围 + 内容（一行一条）
+                    BooleanSwitch(
+                        "每日群发消息",
+                        group?.dailyMessageEnabled ?: false,
+                        summary = "按时间段发预设消息，供群友贴贴"
+                    ) {
+                        target().dailyMessageEnabled = it
+                        activity.persist()
+                        version++
+                    }
+                    TextEditRow(
+                        title = "群发时间段",
+                        value = group?.dailyMessageTimeRange ?: "01:00-12:00",
+                        summary = group?.dailyMessageTimeRange ?: "01:00-12:00",
+                        onCommit = {
+                            target().dailyMessageTimeRange = it
+                            activity.persist()
+                            version++
+                        }
+                    )
+                    TextEditRow(
+                        title = "群发内容",
+                        value = group?.dailyMessages ?: "",
+                        summary = (group?.dailyMessages ?: "").lineSequence().firstOrNull()?.ifBlank { "未设置" } ?: "未设置",
+                        singleLine = false,
+                        onCommit = {
+                            target().dailyMessages = it
+                            activity.persist()
+                            version++
+                        }
+                    )
+                    // 应贴/互贴：按成员设置每日计划能量（DdConfig.Target.energy）
+                    var showTargets by remember(cid) { mutableStateOf(false) }
+                    ArrowPreference(
+                        title = "成员计划能量",
+                        summary = if (showTargets) "收起" else "按成员设置每日互贴/应贴目标",
+                        onClick = { showTargets = !showTargets }
+                    )
+                    if (showTargets) {
+                        val memberMap = remember(cid) {
+                            runCatching { DdGroupCache.loadMembers(cid) }.getOrDefault(emptyMap())
+                        }
+                        if (memberMap.isEmpty()) {
+                            Text(
+                                text = "暂无成员缓存，钉钉进程执行一轮任务后可用",
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.fillMaxWidth().padding(16.dp)
+                            )
+                        } else {
+                            memberMap.forEach { (uid, memberName) ->
+                                val planned = group?.targets?.firstOrNull { it.uid == uid }
+                                var energy by remember(cid, uid) {
+                                    mutableFloatStateOf((planned?.energy ?: 0).coerceIn(0, 999).toFloat())
+                                }
+                                var beEnergy by remember(cid, uid) {
+                                    mutableFloatStateOf((planned?.beEmotionEnergy ?: 0).coerceIn(0, 999).toFloat())
+                                }
+                                var plannedWater by remember(cid, uid) {
+                                    mutableFloatStateOf((planned?.plannedWater ?: 0).coerceIn(0, 1000).toFloat())
+                                }
+                                fun memberTarget(): DdConfig.Target {
+                                    val container = target()
+                                    return container.targets.firstOrNull { it.uid == uid }
+                                        ?: DdConfig.Target(uid, memberName).also { container.targets.add(it) }
+                                }
+                                SliderPreference(
+                                    title = memberName.ifBlank { "UID $uid" },
+                                    summary = "每日计划贴给 TA 的能量",
+                                    value = energy,
+                                    valueRange = 0f..999f,
+                                    valueText = "${energy.roundToInt()} g",
+                                    onValueChange = { energy = it },
+                                    onValueChangeFinished = {
+                                        memberTarget().energy = energy.roundToInt()
+                                        activity.persist()
+                                    }
+                                )
+                                SliderPreference(
+                                    title = "应贴能量",
+                                    summary = "期望 TA 每天贴给你的能量（提醒不怕少贴）",
+                                    value = beEnergy,
+                                    valueRange = 0f..999f,
+                                    valueText = "${beEnergy.roundToInt()} g",
+                                    onValueChange = { beEnergy = it },
+                                    onValueChangeFinished = {
+                                        memberTarget().beEmotionEnergy = beEnergy.roundToInt()
+                                        activity.persist()
+                                    }
+                                )
+                                SliderPreference(
+                                    title = "计划浇水",
+                                    summary = "该成员负责的每日合种浇水克数",
+                                    value = plannedWater,
+                                    valueRange = 0f..1000f,
+                                    valueText = "${plannedWater.roundToInt()} g",
+                                    onValueChange = { plannedWater = it },
+                                    onValueChangeFinished = {
+                                        memberTarget().plannedWater = plannedWater.roundToInt()
+                                        activity.persist()
+                                    }
+                                )
+                            }
+                        }
+                    }
                     // 贴情：当日该群成员的贴出/收到能量（来自 DdEmotionJournal 的互贴事件）
                     var showEmotion by remember(cid) { mutableStateOf(false) }
                     ArrowPreference(
@@ -245,8 +410,114 @@ private fun DdGroupsContent(
                             }
                         }
                     }
+                    // 我的互贴关系：以已绑定账号为视角，查看与各成员的双向能量
+                    var showPairs by remember(cid) { mutableStateOf(false) }
+                    ArrowPreference(
+                        title = "我的互贴关系",
+                        summary = if (showPairs) "收起" else "以绑定账号视角查看与各成员的双向贴贴",
+                        onClick = { showPairs = !showPairs }
+                    )
+                    if (showPairs) {
+                        val pivot = config.boundAccountUid()
+                        val limit = (config.get(DdConfigV2.F_PER_USER_LIMIT)?.value as? Int) ?: 200
+                        val members = remember(cid) {
+                            runCatching { DdGroupCache.loadMembers(cid) }.getOrDefault(emptyMap())
+                        }
+                        val pairs = remember(cid, pivot) {
+                            if (pivot <= 0L) {
+                                emptyMap()
+                            } else {
+                                runCatching { DdEmotionJournal.loadPairEmotions(cid, pivot, limit) }
+                                    .getOrDefault(emptyMap())
+                            }
+                        }
+                        if (pivot <= 0L) {
+                            Text(
+                                text = "请先在「账号绑定」中选择本钉钉账号对应的支付宝账号",
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.fillMaxWidth().padding(16.dp)
+                            )
+                        } else if (pairs.isEmpty()) {
+                            Text(
+                                text = "今日暂无互贴记录",
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.fillMaxWidth().padding(16.dp)
+                            )
+                        } else {
+                            pairs.forEach { (uid, pair) ->
+                                val memberName = members[uid]?.takeIf { it.isNotBlank() } ?: "UID $uid"
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = memberName,
+                                        style = MiuixTheme.textStyles.body2,
+                                        color = MiuixTheme.colorScheme.onBackground,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = "我贴 ${pair[0]}g",
+                                        style = MiuixTheme.textStyles.body2,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        text = "贴我 ${pair[1]}g",
+                                        style = MiuixTheme.textStyles.body2,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+}
+
+/** 文本类配置行：点开展开输入框，确认后提交（与设置页 STRING 字段同款交互）。 */
+@Composable
+private fun TextEditRow(
+    title: String,
+    value: String,
+    summary: String? = null,
+    singleLine: Boolean = true,
+    onCommit: (String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    var text by remember(value) { mutableStateOf(value) }
+    ArrowPreference(
+        title = title,
+        summary = if (expanded) "编辑中…" else (summary ?: value),
+        onClick = { expanded = !expanded }
+    )
+    if (expanded) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+            TextField(
+                value = text,
+                onValueChange = { text = it },
+                label = "",
+                singleLine = singleLine,
+                maxLines = if (singleLine) 1 else 6,
+                colors = liquidTextFieldColors()
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Text(
+                    text = "确定",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .clickable {
+                            onCommit(text)
+                            expanded = false
+                        }
+                        .padding(8.dp)
+                )
             }
         }
     }

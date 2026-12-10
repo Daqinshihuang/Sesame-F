@@ -63,7 +63,12 @@ class MiuixDdSettingsActivity : MiuixBaseActivity() {
         save()
     }
 
-    fun save() {
+    /** 静默落盘：仅跳转群页前使用，避免每次进入都弹提示。 */
+    fun persistSilent() {
+        save(showToast = false)
+    }
+
+    fun save(showToast: Boolean = true) {
         val target = config ?: return
         val ok = runCatching { target.save(userId) }.getOrDefault(false)
         // 与 GR 一致：保存后通知钉钉进程重载配置，否则要等进程重启才生效
@@ -74,7 +79,9 @@ class MiuixDdSettingsActivity : MiuixBaseActivity() {
                 )
             }
         }
-        ToastUtil.show(this, if (ok) "保存成功！" else "保存失败，改动未落盘")
+        if (showToast) {
+            ToastUtil.show(this, if (ok) "保存成功！" else "保存失败，改动未落盘")
+        }
     }
 }
 
@@ -163,6 +170,8 @@ private fun DdSettingsContent(
                     title = "钉钉群",
                     summary = "按群设置启用、盲贴能量与每日浇水",
                     onClick = {
+                        // 群页会重新 DdConfigV2.load(userId) 覆盖单例，先把本页改动落盘
+                        activity.persistSilent()
                         activity.startActivity(
                             Intent(activity, MiuixDdGroupsActivity::class.java).apply {
                                 putExtra(MiuixDdGroupsActivity.EXTRA_USER_ID, userId)

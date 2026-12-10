@@ -181,6 +181,9 @@ public class DdConfigV2 {
 
     @JsonIgnore
     public List<DdConfig.Group> groupsValue() {
+        if (groups == null) {
+            groups = new ArrayList<>();
+        }
         return groups;
     }
 
@@ -190,8 +193,11 @@ public class DdConfigV2 {
         if (cid == null || cid.isEmpty()) {
             return null;
         }
-        for (DdConfig.Group group : groups) {
+        for (DdConfig.Group group : groupsValue()) {
             if (group != null && cid.equals(group.cid)) {
+                if (group.targets == null) {
+                    group.targets = new ArrayList<>();
+                }
                 return group;
             }
         }
@@ -201,7 +207,10 @@ public class DdConfigV2 {
     /** 合种每日浇水克数；未配置返回 0。 */
     @JsonIgnore
     public int cooperateWaterOf(String cid) {
-        Integer value = cid == null ? null : cooperateWaterList.get(cid);
+        if (cooperateWaterList == null || cid == null) {
+            return 0;
+        }
+        Integer value = cooperateWaterList.get(cid);
         return value == null ? 0 : value;
     }
 
@@ -209,6 +218,9 @@ public class DdConfigV2 {
     public void setCooperateWater(String cid, int grams) {
         if (cid == null || cid.isEmpty()) {
             return;
+        }
+        if (cooperateWaterList == null) {
+            cooperateWaterList = new LinkedHashMap<>();
         }
         if (grams <= 0) {
             cooperateWaterList.remove(cid);
