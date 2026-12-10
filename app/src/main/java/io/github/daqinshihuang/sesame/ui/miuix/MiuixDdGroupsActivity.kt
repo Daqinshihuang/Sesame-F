@@ -1,6 +1,10 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
 import android.os.Bundle
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -54,11 +58,40 @@ class MiuixDdGroupsActivity : MiuixBaseActivity() {
     private var userId: String? = null
     private var config: DdConfigV2? = null
 
+    /** 钉钉进程写回成员/榜单缓存后自增，驱动页面重新读取缓存。 */
+    private val cacheReload = mutableIntStateOf(0)
+
+    private var cacheReceiver: BroadcastReceiver? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         userId = intent.getStringExtra(EXTRA_USER_ID)
         config = runCatching { DdConfigV2.load(userId) }.getOrNull()
-        setAppContent { DdGroupsContent(this, config, userId) }
+        cacheReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                cacheReload.intValue++
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(DdHostEntry.ACTION_MEMBERS_UPDATED)
+            addAction(DdHostEntry.ACTION_WATER_RANK_UPDATED)
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                // 发送方是钉钉进程(不同 UID)，必须用 EXPORTED 才能收到；
+                // 钉钉侧发送时已 setPackage(模块包名)，其他应用无法定向伪造。
+                registerReceiver(cacheReceiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                registerReceiver(cacheReceiver, filter)
+            }
+        }
+        setAppContent { DdGroupsContent(this, config, userId, cacheReload.intValue) }
+    }
+
+    override fun onDestroy() {
+        cacheReceiver?.let { runCatching { unregisterReceiver(it) } }
+        cacheReceiver = null
+        super.onDestroy()
     }
 
     override fun onBackPressed() {
@@ -84,10 +117,11 @@ class MiuixDdGroupsActivity : MiuixBaseActivity() {
 private fun DdGroupsContent(
     activity: MiuixDdGroupsActivity,
     config: DdConfigV2?,
-    userId: String?
+    userId: String?,
+    cacheReloadTick: Int
 ) {
     var version by remember { mutableIntStateOf(0) }
-    val cached = remember(version) {
+    val cached = remember(version, cacheReloadTick) {
         runCatching { DdGroupCache.loadGroups() }.getOrDefault(emptyMap())
     }
     Scaffold(
@@ -293,7 +327,21 @@ private fun DdGroupsContent(
                         onClick = { showTargets = !showTargets }
                     )
                     if (showTargets) {
-                        val memberMap = remember(cid) {
+                        ArrowPreference(
+                            title = "刷新成员列表",
+                            summary = "向钉钉请求该群最新成员与昵称",
+                            onClick = {
+                                runCatching {
+                                    activity.sendBroadcast(
+                                        Intent(DdHostEntry.ACTION_QUERY_MEMBERS)
+                                            .setPackage(DdHostEntry.PACKAGE_NAME)
+                                            .putExtra(DdHostEntry.EXTRA_CID, cid)
+                                    )
+                                }
+                                ToastUtil.show(activity, "已请求刷新成员，结果返回后自动更新")
+                            }
+                        )
+                        val memberMap = remember(cid, cacheReloadTick) {
                             runCatching { DdGroupCache.loadMembers(cid) }.getOrDefault(emptyMap())
                         }
                         if (memberMap.isEmpty()) {
@@ -368,10 +416,10 @@ private fun DdGroupsContent(
                     )
                     if (showEmotion) {
                         val limit = (config.get(DdConfigV2.F_PER_USER_LIMIT)?.value as? Int) ?: 200
-                        val members = remember(cid) {
+                        val members = remember(cid, cacheReloadTick) {
                             runCatching { DdGroupCache.loadMembers(cid) }.getOrDefault(emptyMap())
                         }
-                        val totals = remember(cid) {
+                        val totals = remember(cid, limit, cacheReloadTick) {
                             runCatching { DdEmotionJournal.loadMemberTotals(cid, limit) }
                                 .getOrDefault(emptyMap())
                         }
@@ -420,10 +468,10 @@ private fun DdGroupsContent(
                     if (showPairs) {
                         val pivot = config.boundAccountUid()
                         val limit = (config.get(DdConfigV2.F_PER_USER_LIMIT)?.value as? Int) ?: 200
-                        val members = remember(cid) {
+                        val members = remember(cid, cacheReloadTick) {
                             runCatching { DdGroupCache.loadMembers(cid) }.getOrDefault(emptyMap())
                         }
-                        val pairs = remember(cid, pivot) {
+                        val pairs = remember(cid, pivot, limit, cacheReloadTick) {
                             if (pivot <= 0L) {
                                 emptyMap()
                             } else {
@@ -470,6 +518,107 @@ private fun DdGroupsContent(
                                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                                     )
                                 }
+                            }
+                        }
+                    }
+                    // 浇水榜：向钉钉查询合种日榜/总榜，结果写入缓存后自动刷新
+                    var showRank by remember(cid) { mutableStateOf(false) }
+                    ArrowPreference(
+                        title = "浇水榜",
+                        summary = if (showRank) "收起" else "查看合种成员当日 / 累计浇水排行",
+                        onClick = { showRank = !showRank }
+                    )
+                    if (showRank) {
+                        ArrowPreference(
+                            title = "查询日榜",
+                            summary = "请求钉钉返回该群今日浇水排行",
+                            onClick = {
+                                runCatching {
+                                    activity.sendBroadcast(
+                                        Intent(DdHostEntry.ACTION_QUERY_WATER_RANK)
+                                            .setPackage(DdHostEntry.PACKAGE_NAME)
+                                            .putExtra(DdHostEntry.EXTRA_CID, cid)
+                                            .putExtra(DdHostEntry.EXTRA_RANK_TOTAL, false)
+                                    )
+                                }
+                                ToastUtil.show(activity, "已请求日榜，结果返回后自动更新")
+                            }
+                        )
+                        ArrowPreference(
+                            title = "查询累计总榜",
+                            summary = "请求钉钉返回该群历史累计浇水排行",
+                            onClick = {
+                                runCatching {
+                                    activity.sendBroadcast(
+                                        Intent(DdHostEntry.ACTION_QUERY_WATER_RANK)
+                                            .setPackage(DdHostEntry.PACKAGE_NAME)
+                                            .putExtra(DdHostEntry.EXTRA_CID, cid)
+                                            .putExtra(DdHostEntry.EXTRA_RANK_TOTAL, true)
+                                    )
+                                }
+                                ToastUtil.show(activity, "已请求总榜，结果返回后自动更新")
+                            }
+                        )
+                        val rank = remember(cid, cacheReloadTick) {
+                            runCatching { DdGroupCache.loadWaterRank(cid) }.getOrNull()
+                        }
+                        val rankList = rank?.optJSONArray("list")
+                        val remain = rank?.optLong("remainEnergy", -1L) ?: -1L
+                        val members = remember(cid, cacheReloadTick) {
+                            runCatching { DdGroupCache.loadMembers(cid) }.getOrDefault(emptyMap())
+                        }
+                        if (rankList == null || rankList.length() == 0) {
+                            Text(
+                                text = "暂无日榜缓存，点击上方「查询日榜」获取",
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.fillMaxWidth().padding(16.dp)
+                            )
+                        } else {
+                            val count = minOf(rankList.length(), 20)
+                            for (i in 0 until count) {
+                                val item = rankList.optJSONObject(i) ?: continue
+                                val uid = item.optLong("userId", item.optLong("uid", 0L))
+                                val water = item.optLong(
+                                    "totalEnergy",
+                                    item.optLong(
+                                        "personalTotalEnergy",
+                                        item.optLong("energy", item.optLong("waterEnergy", 0L))
+                                    )
+                                )
+                                val shownName = item.optString("displayName", "")
+                                    .ifBlank { item.optString("nickName", "") }
+                                    .ifBlank { members[uid]?.takeIf { it.isNotBlank() } ?: "UID $uid" }
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${i + 1}.",
+                                        style = MiuixTheme.textStyles.body2,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        modifier = Modifier.width(28.dp)
+                                    )
+                                    Text(
+                                        text = shownName,
+                                        style = MiuixTheme.textStyles.body2,
+                                        color = MiuixTheme.colorScheme.onBackground,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = "${water}g",
+                                        style = MiuixTheme.textStyles.body2,
+                                        color = MiuixTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            if (remain >= 0L) {
+                                Text(
+                                    text = "水池剩余能量 $remain g",
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+                                )
                             }
                         }
                     }
