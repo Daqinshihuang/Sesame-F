@@ -67,6 +67,7 @@ class MiuixDdGroupsActivity : MiuixBaseActivity() {
         super.onCreate(savedInstanceState)
         userId = intent.getStringExtra(EXTRA_USER_ID)
         config = runCatching { DdConfigV2.load(userId) }.getOrNull()
+            ?: runCatching { DdConfigV2() }.getOrNull()
         cacheReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 cacheReload.intValue++

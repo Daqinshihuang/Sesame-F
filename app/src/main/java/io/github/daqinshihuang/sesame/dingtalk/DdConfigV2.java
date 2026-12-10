@@ -306,31 +306,48 @@ public class DdConfigV2 {
      */
     public static synchronized DdConfigV2 load(String userId) {
         String safeId = userId == null ? "" : userId.trim();
-        DdConfigV2 parsed;
+        DdConfigV2 parsed = null;
         boolean fromDefault = false;
-        if (safeId.isEmpty()) {
-            parsed = readFile(getDefaultFile());
-        } else {
-            parsed = readFile(getUserConfigFile(safeId));
-            if (parsed == null) {
+        try {
+            if (safeId.isEmpty()) {
                 parsed = readFile(getDefaultFile());
-                fromDefault = parsed != null;
+            } else {
+                parsed = readFile(getUserConfigFile(safeId));
+                if (parsed == null) {
+                    parsed = readFile(getDefaultFile());
+                    fromDefault = parsed != null;
+                }
             }
+        } catch (Throwable t) {
+            // 权限不足或路径异常时按无配置处理，继续走默认配置
         }
         if (parsed != null) {
-            INSTANCE.applyParsed(parsed);
-            INSTANCE.init = true;
-            if (!safeId.isEmpty() && fromDefault) {
-                // 新账号继承默认配置
-                INSTANCE.save(safeId);
+            try {
+                INSTANCE.applyParsed(parsed);
+                INSTANCE.init = true;
+                if (!safeId.isEmpty() && fromDefault) {
+                    // 新账号继承默认配置
+                    INSTANCE.save(safeId);
+                }
+                return INSTANCE;
+            } catch (Throwable t) {
+                // 解析失败时回退到默认配置
+                INSTANCE.resetToDefaults();
+                INSTANCE.init = true;
+                return INSTANCE;
             }
-            return INSTANCE;
         }
         INSTANCE.resetToDefaults();
         INSTANCE.init = true;
-        writeDefaultFile();
+        try {
+            writeDefaultFile();
+        } catch (Throwable ignored) {
+        }
         if (!safeId.isEmpty()) {
-            INSTANCE.save(safeId);
+            try {
+                INSTANCE.save(safeId);
+            } catch (Throwable ignored) {
+            }
         }
         return INSTANCE;
     }

@@ -41,11 +41,15 @@ class MiuixDdSettingsActivity : MiuixBaseActivity() {
     private var userId: String? = null
     private var config: DdConfigV2? = null
 
+    /** 保存失败时置为 true，驱动页面显示权限提示 */
+    val saveFailed = mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         userId = intent.getStringExtra(EXTRA_USER_ID)
-        // 存储权限缺失时 load 会抛异常：保持页面可打开，只提示无法读取
+        // 存储权限缺失时 load 可能抛异常：仍展示默认配置，让用户可以先配置再授权
         config = runCatching { DdConfigV2.load(userId) }.getOrNull()
+            ?: runCatching { DdConfigV2() }.getOrNull()
         setAppContent { DdSettingsContent(this, config, userId) }
     }
 
@@ -73,11 +77,14 @@ class MiuixDdSettingsActivity : MiuixBaseActivity() {
         val ok = runCatching { target.save(userId) }.getOrDefault(false)
         // 与 GR 一致：保存后通知钉钉进程重载配置，否则要等进程重启才生效
         if (ok) {
+            saveFailed.value = false
             runCatching {
                 sendBroadcast(
                     Intent(DdHostEntry.ACTION_RELOAD).setPackage(DdHostEntry.PACKAGE_NAME)
                 )
             }
+        } else {
+            saveFailed.value = true
         }
         if (showToast) {
             ToastUtil.show(this, if (ok) "保存成功！" else "保存失败，改动未落盘")
@@ -145,6 +152,21 @@ private fun DdSettingsContent(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
                 )
                 return@Column
+            }
+
+            // 权限提示：保存失败时告知用户需要授权
+            val showPermissionTip by activity.saveFailed
+            if (showPermissionTip) {
+                SmallTitle(text = "提示")
+                CardColumn {
+                    Text(
+                        text = "当前未授予「所有文件访问权限」，配置修改可能无法保存。请在模块首页完成授权。",
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.fillMaxWidth().padding(16.dp)
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
             }
 
             ddGroups().forEach { group ->
