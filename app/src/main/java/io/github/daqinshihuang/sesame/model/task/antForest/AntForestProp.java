@@ -494,7 +494,12 @@ final class AntForestProp {
                     JSONArray forestPropVOList = getForestPropVOList(true);
                     if (forestPropVOList.length() > 0) {
                         JSONObject jo = forestPropVOList.getJSONObject(0);
-                        String giveConfigId = jo.getJSONObject("giveConfigVO").getString("giveConfigId");
+                        // 部分道具不支持赠送（无 giveConfigVO）——直接结束，避免送不掉又反复重查成死循环
+                        JSONObject giveConfig = jo.optJSONObject("giveConfigVO");
+                        if (giveConfig == null) {
+                            break;
+                        }
+                        String giveConfigId = giveConfig.getString("giveConfigId");
                         int holdsNum = jo.optInt("holdsNum", 0);
                         String propName = jo.getJSONObject("propConfigVO").getString("propName");
                         String propId = jo.getJSONArray("propIdList").getString(0);

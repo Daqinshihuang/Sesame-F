@@ -132,9 +132,13 @@ public class OmegakoiTown extends ModelTask {
     private void getSignInStatus() {
         try {
             String s = OmegakoiTownRpcCall.getSignInStatus();
+            if (s == null || s.isEmpty()) {
+                return;
+            }
             JSONObject jo = new JSONObject(s);
-            if (jo.optBoolean("success")) {
-                boolean signed = jo.getJSONObject("result").getBoolean("signed");
+            JSONObject result = jo.optJSONObject("result");
+            if (jo.optBoolean("success") && result != null) {
+                boolean signed = result.optBoolean("signed");
                 if (!signed) {
                     jo = new JSONObject(OmegakoiTownRpcCall.signIn());
                     JSONObject diffItem = jo.getJSONObject("result").getJSONArray("diffItems").getJSONObject(0);

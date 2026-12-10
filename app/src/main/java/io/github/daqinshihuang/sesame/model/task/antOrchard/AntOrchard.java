@@ -1321,6 +1321,10 @@ public class AntOrchard extends ModelTask {
      * 处理淘宝数据（果树生长状态）
      */
     private void handleTaobaoData(String taobaoData) {
+        // 淘宝侧未返回数据时会传 null / 空串，直接跳过，避免 new JSONObject 抛 "Value null ..."
+        if (taobaoData == null || taobaoData.isEmpty() || "null".equals(taobaoData)) {
+            return;
+        }
         try {
             JSONObject jo = new JSONObject(taobaoData);
             JSONObject plantInfo = jo.getJSONObject("gameInfo").getJSONObject("plantInfo");
@@ -1567,7 +1571,11 @@ public class AntOrchard extends ModelTask {
                     if (!MessageUtil.checkResultCode(TAG, mainAccount)) {
                         return false;
                     }
-                    JSONObject accountInfo = mainAccount.getJSONObject("farmMainAccountInfo");
+                    JSONObject accountInfo = mainAccount.optJSONObject("farmMainAccountInfo");
+                    if (accountInfo == null) {
+                        // 未开通/未绑定农场时不会返回该字段，跳过施肥即可
+                        return false;
+                    }
                     int happyPoint = Integer.parseInt(accountInfo.getString("happyPoint"));
                     int wateringCost = accountInfo.getInt("wateringCost");
                     spreadHappyPoint = happyPoint;
@@ -1627,12 +1635,17 @@ public class AntOrchard extends ModelTask {
                             // 同步校验失败拿不到余额：保守退回单次，避免发出注定失败的 5 倍批量
                             batchY = false;
                         } else {
-                            JSONObject yai = yebMain.getJSONObject("farmMainAccountInfo");
-                            spreadHappyPoint = Integer.parseInt(yai.getString("happyPoint"));
-                            spreadWateringCost = yai.getInt("wateringCost");
-                            if (spreadHappyPoint < spreadWateringCost * BATCH_SPREAD_SIZE) {
-                                // 肥料不足 5 倍：退回单次
+                            JSONObject yai = yebMain.optJSONObject("farmMainAccountInfo");
+                            if (yai == null) {
+                                // 未开通农场时无该字段：保守退回单次
                                 batchY = false;
+                            } else {
+                                spreadHappyPoint = Integer.parseInt(yai.getString("happyPoint"));
+                                spreadWateringCost = yai.getInt("wateringCost");
+                                if (spreadHappyPoint < spreadWateringCost * BATCH_SPREAD_SIZE) {
+                                    // 肥料不足 5 倍：退回单次
+                                    batchY = false;
+                                }
                             }
                         }
                     }

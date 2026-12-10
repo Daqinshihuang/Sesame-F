@@ -70,8 +70,16 @@ public class AntBookRead extends ModelTask {
                 if (PlayDuration < 450) {
                     jo = new JSONObject(AntBookReadRpcCall.queryHomePage());
                     if (jo.optBoolean("success")) {
-                        JSONArray bookList = jo.getJSONObject("data").getJSONArray("dynamicCardList").getJSONObject(0)
-                                .getJSONObject("data").getJSONArray("bookList");
+                        // 首页偶发不下发 dynamicCardList（活动下线/风控），缺字段直接跳过本轮
+                        JSONObject homeData = jo.optJSONObject("data");
+                        JSONArray dynamicCardList = homeData != null ? homeData.optJSONArray("dynamicCardList") : null;
+                        JSONObject firstCard = dynamicCardList != null && dynamicCardList.length() > 0
+                                ? dynamicCardList.optJSONObject(0) : null;
+                        JSONObject cardData = firstCard != null ? firstCard.optJSONObject("data") : null;
+                        JSONArray bookList = cardData != null ? cardData.optJSONArray("bookList") : null;
+                        if (bookList == null || bookList.length() == 0) {
+                            return;
+                        }
                         int bookListLength = bookList.length();
                         int postion = RandomUtil.nextInt(0, bookListLength - 1);
                         JSONObject book = bookList.getJSONObject(postion);
@@ -206,7 +214,12 @@ public class AntBookRead extends ModelTask {
             String s = AntBookReadRpcCall.queryTreasureBox();
             JSONObject jo = new JSONObject(s);
             if (jo.optBoolean("success")) {
-                JSONObject treasureBoxVo = jo.getJSONObject("data").getJSONObject("treasureBoxVo");
+                JSONObject data = jo.optJSONObject("data");
+                JSONObject treasureBoxVo = data != null ? data.optJSONObject("treasureBoxVo") : null;
+                if (treasureBoxVo == null) {
+                    // 无宝箱数据（活动未开放/风控）直接跳过
+                    return;
+                }
                 if (treasureBoxVo.has("countdown"))
                     return;
                 String status = treasureBoxVo.getString("status");

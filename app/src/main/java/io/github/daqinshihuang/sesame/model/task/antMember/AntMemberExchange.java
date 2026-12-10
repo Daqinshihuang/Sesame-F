@@ -82,7 +82,12 @@ public class AntMemberExchange {
             Set<String> crawled = new LinkedHashSet<>();
 
             // 1) 导航分类：逐个爬取专区与闪蝶（deliveryIdList 是数组，非单值）
-            JSONObject naviJo = new JSONObject(AntMemberRpcCall.queryNavigationWithFilter());
+            String naviStr = AntMemberRpcCall.queryNavigationWithFilter();
+            if (naviStr == null || naviStr.isEmpty()) {
+                // 服务端偶发空响应（夜间/风控），直接跳过本轮，避免 new JSONObject("") 抛解析异常
+                return;
+            }
+            JSONObject naviJo = new JSONObject(naviStr);
             JSONArray naviInfoList = naviJo.optJSONObject("data") != null
                     ? naviJo.getJSONObject("data").optJSONArray("naviInfoList")
                     : naviJo.optJSONArray("naviInfoList");

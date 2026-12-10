@@ -145,6 +145,16 @@ public class MessageUtil {
             if (text.contains("次数超过限制") || text.contains("已全部满额")) {
                 return true;
             }
+            // 关系/幂等类常态返回：非好友、已打卡、小鸡已起床、未绑定淘宝等，均非程序故障
+            if (text.contains("非好友") || text.contains("该行动已打卡")
+                    || text.contains("小鸡已经起床")
+                    || text.contains("未绑定淘宝账号") || text.contains("淘宝账户未绑定")) {
+                return true;
+            }
+            // 浇水能量球已被他人/自己先行收取：PARTIAL_SUCCESS 且服务端标记不可重试，属正常结果
+            if (text.contains("有能量球收取失败") && !jo.optBoolean("retriable", false)) {
+                return true;
+            }
         }
         return false;
     }
