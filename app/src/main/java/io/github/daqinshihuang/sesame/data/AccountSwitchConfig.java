@@ -403,6 +403,12 @@ public final class AccountSwitchConfig {
             void applyTo(Snapshot target, Snapshot source) {
                 target.setUnlockAccountLimitEnabled(source.isUnlockAccountLimitEnabled());
             }
+        },
+        KEEP_ALIVE_RIMET {
+            @Override
+            void applyTo(Snapshot target, Snapshot source) {
+                target.setKeepAliveRimetEnabled(source.isKeepAliveRimetEnabled());
+            }
         };
 
         abstract void applyTo(Snapshot target, Snapshot source);
@@ -426,6 +432,15 @@ public final class AccountSwitchConfig {
         }
     }
 
+    /** 是否保活钉钉（钉钉未运行时尝试拉起，默认开启） */
+    public static boolean isKeepAliveRimetEnabled() {
+        try {
+            return read().isKeepAliveRimetEnabled();
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
     /**
      * 是否需要保护本地账号登录记录。
      * 解除账号数量限制或自动切号任一开启时都必须保护，
@@ -441,6 +456,10 @@ public final class AccountSwitchConfig {
 
     public static synchronized boolean setUnlockAccountLimitEnabled(boolean enabled) {
         return mutateAndWrite(Field.UNLOCK_ACCOUNT_LIMIT, s -> s.setUnlockAccountLimitEnabled(enabled));
+    }
+
+    public static synchronized boolean setKeepAliveRimetEnabled(boolean enabled) {
+        return mutateAndWrite(Field.KEEP_ALIVE_RIMET, s -> s.setKeepAliveRimetEnabled(enabled));
     }
 
     /**
@@ -530,6 +549,7 @@ public final class AccountSwitchConfig {
             snapshot.setAccountSwitchScheduleTimes(scheduleTimes);
             snapshot.setAutoSlideCaptchaEnabled(json.optBoolean("autoSlideCaptchaEnabled", true));
             snapshot.setUnlockAccountLimitEnabled(json.optBoolean("unlockAccountLimitEnabled", true));
+            snapshot.setKeepAliveRimetEnabled(json.optBoolean("keepAliveRimetEnabled", true));
             snapshot.setAccountSwitchRoundFinishedAt(json.optLong("accountSwitchRoundFinishedAt", 0L));
             snapshot.setAccountSwitchRoundResumeAt(json.optLong("accountSwitchRoundResumeAt", 0L));
             snapshot.setAccountSwitchRoundSavedAt(json.optLong("accountSwitchRoundSavedAt", 0L));
@@ -625,6 +645,7 @@ public final class AccountSwitchConfig {
             json.put("accountSwitchScheduleTimes", scheduleArray);
             json.put("autoSlideCaptchaEnabled", snapshot.isAutoSlideCaptchaEnabled());
             json.put("unlockAccountLimitEnabled", snapshot.isUnlockAccountLimitEnabled());
+            json.put("keepAliveRimetEnabled", snapshot.isKeepAliveRimetEnabled());
             json.put("accountSwitchRoundFinishedAt", snapshot.getAccountSwitchRoundFinishedAt());
             json.put("accountSwitchRoundResumeAt", snapshot.getAccountSwitchRoundResumeAt());
             json.put("accountSwitchRoundSavedAt", snapshot.getAccountSwitchRoundSavedAt());
@@ -879,6 +900,8 @@ public final class AccountSwitchConfig {
         private boolean autoSlideCaptchaEnabled = true;
         /** 解除登录账号数量限制，默认开启 */
         private boolean unlockAccountLimitEnabled = true;
+        /** 保活钉钉（未运行时尝试拉起），默认开启 */
+        private boolean keepAliveRimetEnabled = true;
         /** 本轮所有账号跑完的时刻（毫秒时间戳），0 表示本轮还没走完 */
         private long accountSwitchRoundFinishedAt;
         /** 轮次等待的到期时刻（毫秒时间戳），>0 表示正在等轮次间隔 */
@@ -906,6 +929,14 @@ public final class AccountSwitchConfig {
 
         public void setUnlockAccountLimitEnabled(boolean unlockAccountLimitEnabled) {
             this.unlockAccountLimitEnabled = unlockAccountLimitEnabled;
+        }
+
+        public boolean isKeepAliveRimetEnabled() {
+            return keepAliveRimetEnabled;
+        }
+
+        public void setKeepAliveRimetEnabled(boolean keepAliveRimetEnabled) {
+            this.keepAliveRimetEnabled = keepAliveRimetEnabled;
         }
 
         public boolean isAccountSwitchEnabled() {
@@ -1025,6 +1056,7 @@ public final class AccountSwitchConfig {
             copy.accountSwitchAccounts = list;
             copy.autoSlideCaptchaEnabled = autoSlideCaptchaEnabled;
             copy.unlockAccountLimitEnabled = unlockAccountLimitEnabled;
+            copy.keepAliveRimetEnabled = keepAliveRimetEnabled;
             copy.accountSwitchRoundFinishedAt = accountSwitchRoundFinishedAt;
             copy.accountSwitchRoundResumeAt = accountSwitchRoundResumeAt;
             copy.accountSwitchRoundSavedAt = accountSwitchRoundSavedAt;

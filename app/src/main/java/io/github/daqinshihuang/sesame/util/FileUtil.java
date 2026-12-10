@@ -416,6 +416,29 @@ public class FileUtil {
         return logDir;
     }
     
+    /** 模块（支付宝侧）日志目录：供钉钉侧读取 energy.log 做能量对账 */
+    public static File getAlipayLogDirectory() {
+        return LOG_DIRECTORY_FILE;
+    }
+
+    /** 读取输入流全部字节；失败返回 null（钉钉配置导入用） */
+    public static byte[] readAllBytes(InputStream inputStream) {
+        if (inputStream == null) {
+            return null;
+        }
+        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = inputStream.read(buf)) > 0) {
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+            return null;
+        }
+    }
+
     private static File getConfigDirectoryFile() {
         File configDir = new File(MAIN_DIRECTORY_FILE, "config");
         if (configDir.exists()) {

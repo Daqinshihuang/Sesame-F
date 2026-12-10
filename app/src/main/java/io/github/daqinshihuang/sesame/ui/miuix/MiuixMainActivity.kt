@@ -13,6 +13,9 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import io.github.daqinshihuang.sesame.data.AccountSwitchConfig
+import io.github.daqinshihuang.sesame.dingtalk.DdConfigV2
+import io.github.daqinshihuang.sesame.dingtalk.DdStatistics
 import io.github.daqinshihuang.sesame.ui.HostBridge
 import io.github.daqinshihuang.sesame.ui.glass.GlassSupport
 import androidx.core.content.ContextCompat
@@ -784,12 +787,24 @@ fun StatisticsTable(activity: MiuixMainActivity) {
 /** 单个账号（或合计）的统计表：行=项目、列=今日/本月/今年 */
 @Composable
 private fun StatisticsGrid(statistics: Statistics) {
-    val rows = listOf(
-        "收" to listOf(DataType.COLLECTED),
-        "帮" to listOf(DataType.HELPED),
-        "浇" to listOf(DataType.WATERED),
-        "被水" to listOf(DataType.WATEREDCOUNT),
-        "浇水" to listOf(DataType.WATERINGCOUNT)
+    // 钉钉贴贴统计是全局单文件（不分账号），三列直接取日/月/年的贴收、贴送
+    val dd = remember { runCatching { DdStatistics.load() }.getOrDefault(DdStatistics.INSTANCE) }
+    val ddOf: (TimeType, Boolean) -> Int = { timeType, received ->
+        val period = when (timeType) {
+            TimeType.DAY -> dd.day
+            TimeType.MONTH -> dd.month
+            TimeType.YEAR -> dd.year
+        }
+        if (received) period.received else period.sent
+    }
+    val rows: List<Pair<String, (TimeType) -> Int>> = listOf(
+        "收" to { t -> statistics.dataOf(t, DataType.COLLECTED) },
+        "帮" to { t -> statistics.dataOf(t, DataType.HELPED) },
+        "浇" to { t -> statistics.dataOf(t, DataType.WATERED) },
+        "贴收" to { t -> ddOf(t, true) },
+        "贴送" to { t -> ddOf(t, false) },
+        "被水" to { t -> statistics.dataOf(t, DataType.WATEREDCOUNT) },
+        "浇水" to { t -> statistics.dataOf(t, DataType.WATERINGCOUNT) }
     )
     val columns = listOf(TimeType.DAY, TimeType.MONTH, TimeType.YEAR)
     val headers = listOf("今日", "本月", "今年")
@@ -809,7 +824,7 @@ private fun StatisticsGrid(statistics: Statistics) {
                 }
             }
         }
-        rows.forEach { (label, types) ->
+        rows.forEach { (label, valueOf) ->
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -821,7 +836,7 @@ private fun StatisticsGrid(statistics: Statistics) {
                     Text(text = label, style = MiuixTheme.textStyles.headline1, color = MiuixTheme.colorScheme.onBackground)
                 }
                 columns.forEach { timeType ->
-                    val value = types.sumOf { statistics.dataOf(timeType, it) }
+                    val value = valueOf(timeType)
                     Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                         // 数值用 body2：与 preference 行的摘要/值同级（原来硬编码 15sp，夹在 14sp/17sp 之间最显割裂）
                         Text(text = value.toString(), style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onBackground)
@@ -1216,7 +1231,7 @@ fun ConfigTab(activity: MiuixMainActivity) {
         modifier = Modifier.padding(top = 8.dp, bottom = 12.dp)
     )
 
-    SmallTitle(text = "配置管理")
+    SmallTitle(text = "支付宝")
     CardColumn {
         items.forEach { (userId, title, summary) ->
             val openSettings = {
@@ -1330,6 +1345,61 @@ fun ConfigTab(activity: MiuixMainActivity) {
             AppConfig.save()
             closeCaptchaDialog = it
             activity.broadcastReloadConfig()
+        }
+    }
+    Spacer(Modifier.height(16.dp))
+
+    // 钉钉（贴贴）：来自上游 GR 的能力，配置独立存在钉钉媒体目录
+    SmallTitle(text = "钉钉")
+    CardColumn {
+        // 存储权限未授予时 load 可能抛异常：返回 null 后各项退化为只读展示，不崩 UI
+        val dd = remember { runCatching { DdConfigV2.load(null) }.getOrNull() }
+        fun ddBool(code: String, fallback: Boolean): Boolean =
+            (dd?.get(code)?.value as? Boolean) ?: fallback
+        fun ddSave(code: String, value: Any) {
+            runCatching {
+                dd?.get(code)?.setObjectValue(value)
+                dd?.save(null)
+            }
+        }
+
+        var ddEnabled by remember { mutableStateOf(ddBool(DdConfigV2.F_ENABLED, false)) }
+        BooleanSwitch("启用钉钉", ddEnabled, summary = "开启后由钉钉进程执行贴贴浇水") {
+            ddSave(DdConfigV2.F_ENABLED, it)
+            ddEnabled = it
+        }
+        var ddWatering by remember { mutableStateOf(ddBool(DdConfigV2.F_WATERING_ENABLED, false)) }
+        BooleanSwitch("公益林浇水", ddWatering) {
+            ddSave(DdConfigV2.F_WATERING_ENABLED, it)
+            ddWatering = it
+        }
+        var ddCapture by remember { mutableStateOf(ddBool(DdConfigV2.F_CAPTURE, false)) }
+        BooleanSwitch("抓包记录", ddCapture, summary = "记录手动操作调用") {
+            ddSave(DdConfigV2.F_CAPTURE, it)
+            ddCapture = it
+        }
+        var ddRuntimeLog by remember { mutableStateOf(ddBool(DdConfigV2.F_RUNTIME_LOG, true)) }
+        BooleanSwitch("运行日志", ddRuntimeLog) {
+            ddSave(DdConfigV2.F_RUNTIME_LOG, it)
+            ddRuntimeLog = it
+        }
+        val ddInterval = dd?.get(DdConfigV2.F_INTERVAL)?.value as? Int ?: 50
+        var ddIntervalValue by remember { mutableFloatStateOf(ddInterval.toFloat()) }
+        SliderPreference(
+            title = "执行间隔",
+            summary = "上一轮结束后等待多少分钟再执行",
+            value = ddIntervalValue,
+            valueRange = 1f..1440f,
+            valueText = "${ddIntervalValue.roundToInt()} 分钟",
+            onValueChange = { ddIntervalValue = it },
+            onValueChangeFinished = {
+                ddSave(DdConfigV2.F_INTERVAL, ddIntervalValue.roundToInt())
+            }
+        )
+        var keepAliveDd by remember { mutableStateOf(AccountSwitchConfig.isKeepAliveRimetEnabled()) }
+        BooleanSwitch("保活钉钉", keepAliveDd, summary = "钉钉未运行时尝试拉起") {
+            AccountSwitchConfig.setKeepAliveRimetEnabled(it)
+            keepAliveDd = it
         }
     }
     Spacer(Modifier.height(16.dp))

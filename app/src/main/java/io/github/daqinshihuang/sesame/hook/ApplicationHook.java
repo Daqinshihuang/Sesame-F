@@ -26,6 +26,7 @@ import io.github.daqinshihuang.sesame.util.compat.XC_MethodHook;
 import io.github.daqinshihuang.sesame.util.compat.XposedBridge;
 
 import io.github.daqinshihuang.sesame.util.XHelpers;
+import io.github.daqinshihuang.sesame.dingtalk.DdHostEntry;
 import io.github.daqinshihuang.sesame.util.compat.XC_LoadPackage;
 
 import java.lang.ref.WeakReference;
@@ -403,6 +404,16 @@ public class ApplicationHook {
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
         // 先提取进程名并赋值给全局变量
         processName = lpparam.processName; // 新增：将 Xposed 提供的进程名赋值给全局变量
+        // 钉钉：仅主进程部署「贴贴浇水」，任何失败都不影响支付宝侧
+        if (DdHostEntry.PACKAGE_NAME.equals(lpparam.packageName)
+                && DdHostEntry.PACKAGE_NAME.equals(lpparam.processName)) {
+            try {
+                DdHostEntry.install(lpparam);
+            } catch (Throwable t) {
+                Log.printStackTrace(TAG, t);
+            }
+            return;
+        }
         if (ClassUtil.PACKAGE_NAME.equals(lpparam.packageName) && ClassUtil.PACKAGE_NAME.equals(lpparam.processName)) {
             self = this;
             // 提前在锁内落标志：现代/传统回调可能并发或重复触发，

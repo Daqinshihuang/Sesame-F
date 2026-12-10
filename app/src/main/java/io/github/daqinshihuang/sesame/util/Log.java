@@ -530,6 +530,15 @@ public class Log {
     }
 
     /**
+     * 当天日志文件名（按天，不带分段），用于钉钉侧自管日志定位：
+     * {@code <name>.yyyy-MM-dd.log}。
+     */
+    public static String getLogFileName(String logName) {
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault());
+        return logName + "." + sdf.format(new Date()) + ".log";
+    }
+
+    /**
      * 分类日志的分段文件名生成器。
      * <p>按「大小 + 跨天」切段：单段写满 {@link #SEGMENT_MAX_BYTES} 才切到下一段，
      * 或跨过 24 小时顺带换新文件。进程重启、多进程注入时会沿用目录里最新的同前缀

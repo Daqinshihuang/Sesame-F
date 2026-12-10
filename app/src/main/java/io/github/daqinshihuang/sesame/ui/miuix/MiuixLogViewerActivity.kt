@@ -88,6 +88,7 @@ import androidx.compose.ui.unit.sp
 import io.github.daqinshihuang.sesame.util.FileUtil
 import io.github.daqinshihuang.sesame.util.ToastUtil
 import io.github.daqinshihuang.sesame.data.AppConfig
+import io.github.daqinshihuang.sesame.dingtalk.DdConfig
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -104,6 +105,7 @@ enum class LogType(val displayName: String) {
     FARM("庄园记录"),
     GOLDENBEANS("金豆记录"),
     OTHER("其他记录"),
+    TIETIE("贴贴记录"),
     INFO("信息记录"),
     DEBUG("抓包记录"),
     ERROR("查看异常日志"),
@@ -116,6 +118,7 @@ enum class LogType(val displayName: String) {
             GOLDENBEANS -> "goldenbeans"
             FARM -> "farm"
             OTHER -> "other"
+            TIETIE -> "ddruntime"
             INFO -> "info"
             DEBUG -> "debug"
             ERROR -> "error"
@@ -124,7 +127,7 @@ enum class LogType(val displayName: String) {
 
     /** 当前保留窗口内的所有分段，按时间升序；每次访问都重新列目录，跨天/切段后自动跟上 */
     val files: List<File>
-        get() = FileUtil.getLogFiles(prefix)
+        get() = if (this == TIETIE) ddLogFiles() else FileUtil.getLogFiles(prefix)
 
     companion object {
         /** 一级页跳转时携带的 extra key,值为 LogType.name */
@@ -143,6 +146,7 @@ enum class LogTab(val label: String, val types: List<LogType>) {
     FARM("庄园", listOf(LogType.FARM)),
     GOLDENBEANS("金豆", listOf(LogType.GOLDENBEANS)),
     OTHER("其他", listOf(LogType.OTHER)),
+    TIETIE("贴贴", listOf(LogType.TIETIE)),
     INFO("信息", listOf(LogType.INFO)),
     DEBUG("抓包", listOf(LogType.DEBUG)),
     ERROR("异常", listOf(LogType.ERROR)),
@@ -155,6 +159,7 @@ enum class LogTab(val label: String, val types: List<LogType>) {
             GOLDENBEANS -> AppConfig.INSTANCE.enableGoldenBeansLog ?: true
             FARM -> AppConfig.INSTANCE.enableFarmLog ?: true
             OTHER -> AppConfig.INSTANCE.enableOtherLog ?: true
+            TIETIE -> true
             INFO -> AppConfig.INSTANCE.enableInfoLog ?: true
             DEBUG -> AppConfig.INSTANCE.enableDebugLog ?: false
             ERROR -> AppConfig.INSTANCE.enableViewErrorLog ?: true
@@ -170,9 +175,16 @@ enum class LogTab(val label: String, val types: List<LogType>) {
     }
 }
 
+/** 钉钉侧运行日志（贴贴）：独立媒体目录，按天一个文件 */
+private fun ddLogFiles(): List<File> {
+    val dir = runCatching { DdConfig.getLogDirectory() }.getOrNull() ?: return emptyList()
+    val files = dir.listFiles { f -> f.isFile && f.name.startsWith("runtime.") && f.name.endsWith(".log") }
+        ?: return emptyList()
+    return files.sortedBy { it.name }
+}
+
 /** 单条日志条目(可能含多行正文) */
-data class LogEntry(
-    val lineNumber: Int,
+data class LogEntry(    val lineNumber: Int,
     val time: String?,
     val tag: String?,
     val body: String

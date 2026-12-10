@@ -10,6 +10,8 @@
       · 因此配置页不提供「测试响应」，改成只读提示
     -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 钉钉保活：开机后拉起钉钉 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!--
       配置写在 /sdcard/Android/media/<宿主包名>/ 下：
       · Android 11+ 只需要 MANAGE_EXTERNAL_STORAGE（PermissionUtil 也只检查 isExternalStorageManager）
@@ -30,6 +32,7 @@
     <!-- 好友统计里点好友要先把支付宝切到前台（否则宿主进程的页面跳转会被后台启动限制拦截） -->
     <queries>
         <package android:name="com.eg.android.AlipayGphone" />
+        <package android:name="com.alibaba.android.rimet" />
     </queries>
 
     <!--
@@ -147,6 +150,19 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/provider_paths" />
         </provider>
+
+        <!-- 钉钉保活：开机与定时闹钟拉起 -->
+        <receiver
+            android:name=".dingtalk.DdAutoRecoveryReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.alibaba.android.rimet.sesame.dd.recovery" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>
