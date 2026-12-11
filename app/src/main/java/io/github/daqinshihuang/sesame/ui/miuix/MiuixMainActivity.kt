@@ -93,6 +93,7 @@ import io.github.daqinshihuang.sesame.data.ConfigV2
 import io.github.daqinshihuang.sesame.data.RunType
 import io.github.daqinshihuang.sesame.data.ViewAppInfo
 import io.github.daqinshihuang.sesame.util.FileUtil
+import io.github.daqinshihuang.sesame.util.GitHubApkVerifier
 import io.github.daqinshihuang.sesame.util.GitHubUpdateChecker
 import io.github.daqinshihuang.sesame.util.LanguageUtil
 import io.github.daqinshihuang.sesame.util.Log
@@ -118,6 +119,9 @@ import kotlin.math.roundToInt
 
 /** GitHub 检测到新版更新：首页 banner 版本号后显示「有新版」；检测回调置位触发重组 */
 private val hasUpdateState = mutableStateOf(false)
+
+/** null 表示仍在下载校验文件或计算本机 APK 哈希 */
+private val githubBuildState = mutableStateOf<GitHubApkVerifier.State?>(null)
 
 class MiuixMainActivity : MiuixBaseActivity() {
 
@@ -281,6 +285,9 @@ class MiuixMainActivity : MiuixBaseActivity() {
         // GitHub 更新检测：发现新版时在首页横幅正中显示「有新版」
         GitHubUpdateChecker.checkUpdate {
             runOnUiThread { hasUpdateState.value = true }
+        }
+        GitHubApkVerifier.verifyAsync(this) { state ->
+            runOnUiThread { githubBuildState.value = state }
         }
         val intentFilter = IntentFilter()
         intentFilter.addAction("io.github.daqinshihuang.sesame.status")
@@ -692,6 +699,17 @@ fun HomeTab(activity: MiuixMainActivity) {
         StatusRow("SDK API", Build.VERSION.SDK_INT.toString())
         StatusRow("设备", MiuixMainActivity.getDeviceDisplayName())
         StatusRow("系统架构", Build.SUPPORTED_ABIS?.firstOrNull() ?: "")
+        val buildState = githubBuildState.value
+        StatusRow(
+            "GitHub 构建校验",
+            when (buildState) {
+                GitHubApkVerifier.State.MATCH -> "通过"
+                GitHubApkVerifier.State.MISMATCH -> "不通过"
+                GitHubApkVerifier.State.UNKNOWN -> "未知"
+                null -> "检测中"
+            },
+            if (buildState == GitHubApkVerifier.State.MISMATCH) Color(0xFFD32F2F) else null
+        )
     }
     Spacer(Modifier.height(16.dp))
 
@@ -703,9 +721,9 @@ fun HomeTab(activity: MiuixMainActivity) {
 }
 
 @Composable
-fun StatusRow(label: String, value: String) {
+fun StatusRow(label: String, value: String, valueColor: Color? = null) {
     // 左右补 16dp，对齐设置页的行（SwitchPreference/ArrowPreference 自带 insideMargin 的左右留白）；
-    // 上下**故意**保持 8dp：首页 5 行的行距拉到 16dp 会多出 ~80dp，首屏又会显示不全
+    // 上下**故意**保持 8dp：首页运行环境行距拉到 16dp 会让首屏显示不全
     // 字号字重取 miuix 行样式 token（标题 headline1、摘要 body2），与配置/设置页的 preference 行一致
     Row(
         Modifier
@@ -722,7 +740,7 @@ fun StatusRow(label: String, value: String) {
         Text(
             text = value,
             style = MiuixTheme.textStyles.body2,
-            color = MiuixTheme.colorScheme.primary
+            color = valueColor ?: MiuixTheme.colorScheme.primary
         )
     }
 }

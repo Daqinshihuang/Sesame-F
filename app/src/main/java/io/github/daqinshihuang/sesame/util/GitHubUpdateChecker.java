@@ -200,7 +200,7 @@ public final class GitHubUpdateChecker {
         return parts;
     }
 
-    private static String httpGet(String urlString) throws IOException {
+    static String httpGet(String urlString) throws IOException {
         HttpURLConnection connection = null;
         try {
             connection = (HttpURLConnection) new URL(urlString).openConnection();
