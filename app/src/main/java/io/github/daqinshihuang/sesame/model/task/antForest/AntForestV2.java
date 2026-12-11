@@ -213,6 +213,7 @@ public class AntForestV2 extends ModelTask {
     BooleanModelField smartUseRobExpandCard;     // 翻倍卡 | 智能使用(新规则)
     ChoiceModelField robExpandCardPlanMode;      // 翻倍卡 | 使用方案
     IntegerModelField robExpandCardMaxRouteDays; // 翻倍卡 | 路线最多天数
+    SelectAndCountModelField robExpandCardLimits; // 翻倍卡 | 每日次数与各倍率天数上限
     BooleanModelField fetchEnergyDynamic;        // 获取能量动态(写 energy 明细日志)
     private BooleanModelField NORMALForestHuntHelp;
     private BooleanModelField ACTIVITYForestHuntHelp;
@@ -250,6 +251,7 @@ public class AntForestV2 extends ModelTask {
         modelFields.addField(smartUseRobExpandCard = new BooleanModelField("smartUseRobExpandCard", "翻倍卡 | 智能使用(新规则)", false));
         modelFields.addField(robExpandCardPlanMode = new ChoiceModelField("robExpandCardPlanMode", "翻倍卡 | 使用方案", MultiplierCardPlanner.MODE_LONGEST, new String[]{"仅最后一张2倍", "每天2倍收尾", "最长时长"}).setDependsOn("smartUseRobExpandCard"));
         modelFields.addField(robExpandCardMaxRouteDays = new IntegerModelField("robExpandCardMaxRouteDays", "翻倍卡 | 路线最多天数(0=不限)", 0, 0, 9999).setDependsOn("smartUseRobExpandCard"));
+        modelFields.addField(robExpandCardLimits = new SelectAndCountModelField("robExpandCardLimits", "翻倍卡 | 限制", AntForestProp.defaultRobExpandCardLimits(), CustomOption::getRobExpandCardLimitOptions, "每日次数或天数上限，0=使用默认值", 0, 9999).setDependsOn("smartUseRobExpandCard"));
         // 能量动态：按天写 energy.yyyy-MM-dd.log 明细，供首页统计与钉钉侧对账读取
         modelFields.addField(fetchEnergyDynamic = new BooleanModelField("fetchEnergyDynamic", "获取能量动态(写明细日志)", true));
         //modelFields.addField(doubleClickType = new ChoiceModelField("doubleClickType", "双击卡 | " + "自动使用", UsePropType.CLOSE, UsePropType.nickNames));

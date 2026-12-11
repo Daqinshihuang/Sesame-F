@@ -7,7 +7,9 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -42,14 +44,38 @@ final class AntForestProp {
         this.host = host;
     }
 
+    static Map<String, Integer> defaultRobExpandCardLimits() {
+        Map<String, Integer> limits = new LinkedHashMap<>();
+        limits.put("dailyLimit", 10);
+        limits.put("rate11", 770);
+        limits.put("rate12", 390);
+        limits.put("rate13", 263);
+        limits.put("rate15", 162);
+        limits.put("doubleBefore", 45);
+        limits.put("doubleEnd", 88);
+        return limits;
+    }
+
+    private static int robExpandCardLimit(Map<String, Integer> limits, String key, int defaultValue) {
+        Integer value = limits == null ? null : limits.get(key);
+        return value == null || value <= 0 ? defaultValue : value;
+    }
+
     void continuousUseCardOptions() {
         //双击卡
         continuousUseAndExchangeCard("doubleClick", "SK20240805004754");
         //收能量倍卡：开启新规则时按方案规划路线使用，否则走旧的连续兑换逻辑
         if (host.smartUseRobExpandCard.getValue()) {
+            Map<String, Integer> limits = host.robExpandCardLimits.getValue();
             MultiplierCardPlanner.planAndUse(MultiplierCardPlanner.defaultConfig(
                     host.robExpandCardPlanMode.getValue(), host.robExpandCardMaxRouteDays.getValue(),
-                    10, 770, 390, 263, 162, 45, 88));
+                    robExpandCardLimit(limits, "dailyLimit", 10),
+                    robExpandCardLimit(limits, "rate11", 770),
+                    robExpandCardLimit(limits, "rate12", 390),
+                    robExpandCardLimit(limits, "rate13", 263),
+                    robExpandCardLimit(limits, "rate15", 162),
+                    robExpandCardLimit(limits, "doubleBefore", 45),
+                    robExpandCardLimit(limits, "doubleEnd", 88)));
         } else {
             continuousUseAndExchangeCard("robExpandCard", "");
         }
