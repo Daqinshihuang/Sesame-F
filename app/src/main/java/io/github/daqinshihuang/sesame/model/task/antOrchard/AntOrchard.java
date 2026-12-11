@@ -532,6 +532,9 @@ public class AntOrchard extends ModelTask {
                             }
                         }
                     } else if ("TODO".equals(taskStatus)) {
+                        // 报完成之前先按任务形态伪造真实行为：游戏类伪造游玩、浏览计时类等够时长，
+                        // 无可伪造形态（签到/外跳/进度计数）则直接交报完成与统一策略处理
+                        AntOrchardDrawTaskForge.forgeBehavior(taskBaseInfo, taskName);
                         // 一次补齐：同一轮内按剩余次数连做，打满即止（与庄园抽抽乐同一形态）
                         int remain = rightsTimesLimit > 0 ? rightsTimesLimit - rightsTimes : 1;
                         if (remain <= 0) {
