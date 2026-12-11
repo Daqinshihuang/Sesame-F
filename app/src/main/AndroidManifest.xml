@@ -3,11 +3,9 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!--
-      INTERNET：只给「GitHub 更新检测」用。
-      · 检测在模块自己的界面进程里拉 api.github.com 的最新 Release，不经过宿主
-      · AI 答题与各任务接口仍在注入的支付宝进程里请求，用宿主自己的网络权限
-      · NanoHTTPD 监听 127.0.0.1:18081 发生在宿主主进程，入站监听本就不需要该权限
-      · 因此配置页不提供「测试响应」，改成只读提示
+      INTERNET：模块界面进程用于 GitHub 更新/安装包校验与 AI 助手对话、连接测试。
+      AI 答题与各任务接口仍在注入的支付宝进程里请求，使用宿主自己的网络权限。
+      NanoHTTPD 监听 127.0.0.1:18081 发生在宿主主进程，入站监听不需要该权限。
     -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- 钉钉保活：开机后拉起钉钉 -->
@@ -35,13 +33,11 @@
         <package android:name="com.alibaba.android.rimet" />
     </queries>
 
-    <!--
-      不再声明 usesCleartextTraffic：本 APK 不发起请求，明文 http 是否放行取决于
-      支付宝自己的网络安全配置，与本 APK 无关。
-    -->
+    <!-- 用户主动配置的 http:// 自定义 AI 端点也需要可用；仍建议在 AI 配置中优先使用 HTTPS。 -->
     <application
         android:name=".SesameApplication"
         android:allowBackup="false"
+        android:usesCleartextTraffic="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:description="@string/module_description"

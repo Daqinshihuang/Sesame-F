@@ -76,9 +76,8 @@ public class AnswerAI extends Model {
     private final StringModelField customAIModel = new StringModelField("customAIModel", "自定义AI | 模型名", "");
     private final StringModelField customAIKey = new StringModelField("customAIKey", "自定义AI | 令牌", "");
     private final IntegerModelField customAIMaxTokens = new IntegerModelField("customAIMaxTokens", "自定义AI | 输出Token上限(0=不发)", 1024, 0, 8192);
-    /** 只读提示：模块 App 已不申请 INTERNET，没有「测试响应」入口，参数只能靠用户自己填对 */
     private final ReadOnlyTextModelField customAITestTip = new ReadOnlyTextModelField("customAITestTip",
-            "自定义AI | 模块不提供响应测试", "请确保地址、模型名与令牌填写正确，填错时答题会退回题库或首个选项");
+            "自定义AI | 使用提示", "可在「设置-功能-AI 助手」测试连接；优先使用 HTTPS，填错时答题退回题库或首个选项");
     private final ChoiceModelField aiProvider = new ChoiceModelField("aiProvider", "AI | 提供商", AIProvider.CUSTOM, AIProvider.nickNames);
     private final StringModelField tongyiToken = new StringModelField("tongyiToken", "通义千问 | 令牌(DashScope API Key)", "");
     private final StringModelField geminiToken = new StringModelField("geminiToken", "Gemini | 令牌(API Key)", "");
