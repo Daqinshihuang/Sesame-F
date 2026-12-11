@@ -74,6 +74,8 @@ public class AntOrchard extends ModelTask {
     private BooleanModelField AutoOrchardChouChouLeTaskList;
     private SelectModelField OrchardChouChouLeTaskList;
     private BooleanModelField supportAgriDraw;
+    private BooleanModelField orchardAutoHarvest;   // 自动收果树
+    private BooleanModelField orchardAutoPlant;     // 自动种果树
     private static int fertilizerProgress = 0;
 
     /**
@@ -148,6 +150,8 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(OrchardChouChouLeTaskList = new SelectModelField("OrchardChouChouLeTaskList", "抽抽乐任务 | 黑名单列表", new LinkedHashSet<>(), AlipayOrchardChouChouLeTaskList::getList).setDependsOn("AutoOrchardChouChouLeTaskList"));
         modelFields.addField(supportAgriDraw = new BooleanModelField("supportAgriDraw", "助农刮刮乐(好农货抽抽乐)", false)
                 .setDescription("自动领取助农成就奖励（各阶段肥料）并刮刮乐，与「抽抽乐(阿肥寻宝记)」是两个不同活动"));
+        modelFields.addField(orchardAutoHarvest = new BooleanModelField("orchardAutoHarvest", "自动收果树 | 开启", false));
+        modelFields.addField(orchardAutoPlant = new BooleanModelField("orchardAutoPlant", "自动种果树 | 开启", false).setDependsOn("orchardAutoHarvest"));
         return modelFields;
     }
 
@@ -1334,6 +1338,10 @@ public class AntOrchard extends ModelTask {
             if (plantInfo.getBoolean("canExchange")) {
                 Log.i("农场果树似乎可以兑换了！");
                 Toast.show("芭芭农场果树似乎可以兑换了！");
+                // 自动收果树：开启自动种果树时收获后默认种第一个有库存的种子
+                if (orchardAutoHarvest.getValue()) {
+                    AntOrchardAutoHarvest.harvest(orchardAutoPlant.getValue());
+                }
             }
             // 更新施肥进度
             if (seedStage.has("totalValue")) {
