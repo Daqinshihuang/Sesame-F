@@ -108,6 +108,211 @@ public class AntDodo extends ModelTask {
         return true;
     }
 
+    /**
+     * 神奇物种信息记录(信息记录): 当前图鉴/抽卡余量/收集成就/勋章等级, 读不到的字段以空格占位, 随物种模块执行
+     */
+    private void dodoInfo() {
+        String bookName = "";
+        String endDate = "";
+        Integer totalCount = null;
+        Integer magicCount = null;
+        Integer rareCount = null;
+        Integer commonCount = null;
+        Integer leftFreeQuota = null;
+        Integer collectedCount = null;
+        Integer allMedalCount = null;
+        Integer bookMedalCount = null;
+        String medalName = "";
+        Integer expPoint = null;
+        Integer totalExp = null;
+        try {
+            JSONObject jo = new JSONObject(AntDodoRpcCall.homePage());
+            if (MessageUtil.checkResultCode(TAG, jo)) {
+                JSONObject data = jo.getJSONObject("data");
+                JSONObject animalBook = data.optJSONObject("animalBook");
+                if (animalBook != null) {
+                    bookName = animalBook.optString("name", "");
+                    endDate = animalBook.optString("endDate", "");
+                    if (animalBook.has("totalCount")) {
+                        totalCount = animalBook.optInt("totalCount");
+                    }
+                    if (animalBook.has("magicCount")) {
+                        magicCount = animalBook.optInt("magicCount");
+                    }
+                    if (animalBook.has("rareCount")) {
+                        rareCount = animalBook.optInt("rareCount");
+                    }
+                    if (animalBook.has("commonCount")) {
+                        commonCount = animalBook.optInt("commonCount");
+                    }
+                }
+                JSONArray limitList = data.optJSONArray("limit");
+                if (limitList != null) {
+                    for (int i = 0; i < limitList.length(); i++) {
+                        JSONObject limit = limitList.optJSONObject(i);
+                        if (limit != null && "DAILY_COLLECT".equals(limit.optString("actionCode"))) {
+                            if (limit.has("leftFreeQuota")) {
+                                leftFreeQuota = limit.optInt("leftFreeQuota");
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Log.error(TAG, "dodoInfo homePage err:");
+            Log.printStackTrace(TAG, t);
+        }
+        try {
+            JSONObject jo = new JSONObject(AntDodoRpcCall.queryMyAchievement());
+            if (MessageUtil.checkResultCode(TAG, jo)) {
+                JSONObject data = jo.getJSONObject("data");
+                if (data.has("collectedDisAnimalCount")) {
+                    collectedCount = data.optInt("collectedDisAnimalCount");
+                }
+                if (data.has("allMedalCount")) {
+                    allMedalCount = data.optInt("allMedalCount");
+                }
+                if (data.has("bookMedalCount")) {
+                    bookMedalCount = data.optInt("bookMedalCount");
+                }
+            }
+        } catch (Throwable t) {
+            Log.error(TAG, "dodoInfo queryMyAchievement err:");
+            Log.printStackTrace(TAG, t);
+        }
+        try {
+            JSONObject jo = new JSONObject(AntDodoRpcCall.queryMedalAndConfig());
+            if (MessageUtil.checkResultCode(TAG, jo)) {
+                JSONObject data = jo.getJSONObject("data");
+                JSONObject medal = data.optJSONObject("medal");
+                if (medal != null) {
+                    medalName = medal.optString("name", "");
+                    if (medal.has("expPoint")) {
+                        expPoint = medal.optInt("expPoint");
+                    }
+                }
+                if (data.has("totalExp")) {
+                    totalExp = data.optInt("totalExp");
+                }
+            }
+        } catch (Throwable t) {
+            Log.error(TAG, "dodoInfo queryMedalAndConfig err:");
+            Log.printStackTrace(TAG, t);
+        }
+        // 当前图鉴收集进度: queryBookList data.bookForUserList[]取bookStatus=DOING(缺省第一个)的collectProgress(格式"9/10")
+        String collectProgress = "";
+        try {
+            JSONObject jo = new JSONObject(AntDodoRpcCall.queryBookList());
+            // 服务端偶发SYSTEM_ERROR(retryable)属临时故障，本轮静默跳过
+            if (!isTransientSystemError(jo) && MessageUtil.checkResultCode(TAG, jo)) {
+                JSONObject data = jo.optJSONObject("data");
+                JSONArray bookList = data == null ? null : data.optJSONArray("bookForUserList");
+                if (bookList != null) {
+                    JSONObject target = null;
+                    for (int i = 0; i < bookList.length(); i++) {
+                        JSONObject book = bookList.optJSONObject(i);
+                        if (book != null && "DOING".equals(book.optString("bookStatus"))) {
+                            target = book;
+                            break;
+                        }
+                    }
+                    if (target == null) {
+                        target = bookList.optJSONObject(0);
+                    }
+                    if (target != null) {
+                        collectProgress = target.optString("collectProgress", "");
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Log.error(TAG, "dodoInfo queryBookList err:");
+            Log.printStackTrace(TAG, t);
+        }
+        // 当前图鉴卡片持有总张数(含重复): 每日只统计一次并写入status缓存, 当日后续轮次直接复用, 减少图鉴全量翻页请求
+        String cardTotalCacheKey = "dodoInfo::cardTotalNum::" + Log.getFormatDate();
+        Integer cardTotalNum = null;
+        if (Status.hasFlagToday(cardTotalCacheKey)) {
+            cardTotalNum = Status.getCountToday(cardTotalCacheKey);
+        } else {
+            try {
+                int sum = 0;
+                int pageStart = 0;
+                boolean hasMore = false;
+                boolean scanFailed = false;
+                int page = 0;
+                do {
+                    JSONObject jo = new JSONObject(AntDodoRpcCall.queryBookAnimalList(18, pageStart));
+                    if (!MessageUtil.checkResultCode(TAG, jo)) {
+                        scanFailed = true;
+                        break;
+                    }
+                    JSONObject data = jo.optJSONObject("data");
+                    if (data == null) {
+                        scanFailed = true;
+                        break;
+                    }
+                    JSONArray animalList = data.optJSONArray("animalForUserList");
+                    if (animalList != null) {
+                        for (int i = 0; i < animalList.length(); i++) {
+                            JSONObject item = animalList.optJSONObject(i);
+                            JSONObject collectDetail = item == null ? null : item.optJSONObject("collectDetail");
+                            if (collectDetail != null) {
+                                sum += collectDetail.optInt("count", 0);
+                            }
+                        }
+                    }
+                    hasMore = data.optBoolean("hasMore", false);
+                    if (hasMore) {
+                        try {
+                            pageStart = Integer.parseInt(data.optString("nextPageStart", "0"));
+                        } catch (NumberFormatException e) {
+                            scanFailed = true;
+                            hasMore = false;
+                        }
+                    }
+                } while (hasMore && ++page < 20);
+                cardTotalNum = sum;
+                // 仅在完整统计(自然翻页结束或达到20页防御上限)后写入当日缓存; 失败轮次沿用原逻辑显示, 下轮重试
+                if (!scanFailed) {
+                    Status.setCountToday(cardTotalCacheKey, sum);
+                    Status.flagToday(cardTotalCacheKey);
+                    Log.i(TAG, "神奇物种持卡总数已统计并写入status缓存: " + sum);
+                }
+            } catch (Throwable t) {
+                Log.error(TAG, "dodoInfo queryBookAnimalList err:");
+                Log.printStackTrace(TAG, t);
+            }
+        }
+        Log.info("神奇物种🦕[" + UserIdMap.getShowName(UserIdMap.getCurrentUid()) + "]图鉴[" + bookName + "](" + endDate + "止)卡片" + Log.n(totalCount) + "(神奇" + Log.n(magicCount) + "/稀有" + Log.n(rareCount) + "/普通" + Log.n(commonCount) + ")已集" + (collectProgress.isEmpty() ? " " : collectProgress) + "持卡共" + Log.n(cardTotalNum) + "张今日剩余抽卡" + Log.n(leftFreeQuota) + ";累计收集" + Log.n(collectedCount) + "勋章" + Log.n(allMedalCount) + "(图鉴" + Log.n(bookMedalCount) + ");[" + medalName + "]经验" + Log.n(expPoint) + "/" + Log.n(totalExp) + ";");
+    }
+
+    // 图鉴列表分页查询：服务器偶发SYSTEM_ERROR(retryable=true)，逐次退避最多重试3次
+    private static String queryBookListWithRetry(int pageSize, int pageStart) {
+        String res = AntDodoRpcCall.queryBookList(pageSize, pageStart);
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            try {
+                JSONObject jo = new JSONObject(res);
+                if (!jo.optBoolean("success", false) && jo.optBoolean("retryable", false)) {
+                    Log.i(TAG, "图鉴分页查询[" + pageStart + "]系统异常，第" + attempt + "次重试");
+                    TimeUtil.sleep(1500L * attempt);
+                    res = AntDodoRpcCall.queryBookList(pageSize, pageStart);
+                    continue;
+                }
+            } catch (Throwable ignored) {
+            }
+            break;
+        }
+        return res;
+    }
+
+    /* 图鉴查询等接口偶发SYSTEM_ERROR(retryable=true)属服务端临时故障，重试无效时本轮静默跳过，不打错误日志 */
+    private static boolean isTransientSystemError(JSONObject jo) {
+        return !jo.optBoolean("success", false)
+                && "SYSTEM_ERROR".equals(jo.optString("resultCode"))
+                && jo.optBoolean("retryable", false);
+    }
+
     @Override
     public void run() {
         try {
@@ -118,6 +323,8 @@ public class AntDodo extends ModelTask {
             }
 
             collect();
+            // 神奇物种信息记录：当前图鉴/抽卡余量/收集成就/勋章等级（移植自 GR）
+            dodoInfo();
             if (dodoTaskList.getValue()) {
                 taskList();
             }
