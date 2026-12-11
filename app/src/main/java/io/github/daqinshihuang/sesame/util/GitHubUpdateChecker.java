@@ -19,8 +19,8 @@ import java.util.List;
  * <p>拉取本仓库（Daqinshihuang/Sesame-F）的最新 Release，与当前版本号比较：
  * 有新版时回调界面，在首页横幅正中显示「有新版」，「新版下载」直接打开最新通用版 APK
  * 的下载地址，「最近更新」打开最新 Release 页面。
- * <p>版本号形如 {@code 2.1.0-pre.12}：{@code -pre.N} 视为正式版之前的预发布段，
- * 预发布之间按 N 递增比较（pre.11 &lt; pre.12），任何预发布都小于同号正式版。
+ * <p>版本号形如 {@code 2.1.0-beta.12}：{@code -beta.N}/{@code -pre.N} 视为正式版之前的预发布段，
+ * 预发布之间按 N 递增比较（beta.11 &lt; beta.12），任何预发布都小于同号正式版。
  */
 public final class GitHubUpdateChecker {
 
@@ -167,10 +167,10 @@ public final class GitHubUpdateChecker {
     }
 
     /**
-     * 把版本号拆成可比较的整数序列：{@code 2.1.0-pre.12} → {@code [2, 1, -1, 0, 12]}。
-     * <p>{@code -pre} 段先放一个 -1 标记（任何预发布都小于同号正式版），
-     * 再放段内序号，这样 pre.11 &lt; pre.12 &lt; 2.1.0。
-     * 无法解析的段按 0 处理；整串无法解析返回 null（视为检测不到更新，不误报）。
+     * 把版本号拆成可比较的整数序列：{@code 2.1.0-beta.12} → {@code [2, 1, 0, -1, 12]}。
+     * <p>预发布段先保留所属主版本号，再放 -1 标记与段内序号，这样
+     * beta.11 &lt; beta.12 &lt; 同号正式版，且 2.1.1-beta.1 仍高于 2.1.0。
+     * 整串无法解析返回 null（视为检测不到更新，不误报）。
      */
     private static List<Integer> parseVersion(String version) {
         List<Integer> parts = new ArrayList<>();
@@ -184,11 +184,13 @@ public final class GitHubUpdateChecker {
             if (dash >= 0) {
                 String base = trimmed.substring(0, dash);
                 String suffix = trimmed.substring(dash + 1);
-                if (!base.matches("\\d+") || !suffix.matches("pre\\d*")) {
+                if (!base.matches("\\d+") || !suffix.matches("(beta|pre)\\d*")) {
                     return null;
                 }
+                parts.add(Integer.parseInt(base));
                 parts.add(-1);
-                String digits = suffix.length() > 3 ? suffix.substring(3) : "";
+                int prefixLength = suffix.startsWith("beta") ? 4 : 3;
+                String digits = suffix.substring(prefixLength);
                 parts.add(digits.isEmpty() ? 0 : Integer.parseInt(digits));
                 continue;
             }
