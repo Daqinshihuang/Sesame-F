@@ -709,7 +709,11 @@ public class AntDodo extends ModelTask {
             int pageStart = 0;
             JSONObject animal = null;
             do {
-                JSONObject jo = new JSONObject(AntDodoRpcCall.queryBookList(9, pageStart));
+                JSONObject jo = new JSONObject(queryBookListWithRetry(9, pageStart));
+                // 重试后仍是临时 SYSTEM_ERROR 时跳过本轮，不打错误日志。
+                if (isTransientSystemError(jo)) {
+                    break;
+                }
                 if (!MessageUtil.checkResultCode(TAG, jo)) {
                     break;
                 }
@@ -922,7 +926,11 @@ public class AntDodo extends ModelTask {
             boolean hasMore;
             int pageStart = 0;
             do {
-                JSONObject jo = new JSONObject(AntDodoRpcCall.queryBookList(9, pageStart));
+                JSONObject jo = new JSONObject(queryBookListWithRetry(9, pageStart));
+                // 重试后仍是临时 SYSTEM_ERROR 时跳过本轮，不打错误日志。
+                if (isTransientSystemError(jo)) {
+                    break;
+                }
                 if (!MessageUtil.checkResultCode(TAG, jo)) {
                     break;
                 }
@@ -1095,7 +1103,11 @@ public class AntDodo extends ModelTask {
             boolean hasMore;
             int pageStart = 0;
             do {
-                JSONObject jo = new JSONObject(AntDodoRpcCall.queryBookList(9, pageStart));
+                JSONObject jo = new JSONObject(queryBookListWithRetry(9, pageStart));
+                // 重试后仍是临时 SYSTEM_ERROR 时跳过本轮，不打错误日志。
+                if (isTransientSystemError(jo)) {
+                    break;
+                }
                 if (!MessageUtil.checkResultCode(TAG, jo)) {
                     break;
                 }
