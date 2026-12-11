@@ -409,6 +409,12 @@ public final class AccountSwitchConfig {
             void applyTo(Snapshot target, Snapshot source) {
                 target.setKeepAliveRimetEnabled(source.isKeepAliveRimetEnabled());
             }
+        },
+        KEEP_ALIVE_INTERVAL {
+            @Override
+            void applyTo(Snapshot target, Snapshot source) {
+                target.setKeepAliveIntervalMinutes(source.getKeepAliveIntervalMinutes());
+            }
         };
 
         abstract void applyTo(Snapshot target, Snapshot source);
@@ -470,6 +476,11 @@ public final class AccountSwitchConfig {
 
     public static synchronized boolean setKeepAliveRimetEnabled(boolean enabled) {
         return mutateAndWrite(Field.KEEP_ALIVE_RIMET, s -> s.setKeepAliveRimetEnabled(enabled));
+    }
+
+    public static synchronized boolean setKeepAliveIntervalMinutes(int minutes) {
+        int clamped = Math.max(1, Math.min(minutes, 24 * 60));
+        return mutateAndWrite(Field.KEEP_ALIVE_INTERVAL, s -> s.setKeepAliveIntervalMinutes(clamped));
     }
 
     /**

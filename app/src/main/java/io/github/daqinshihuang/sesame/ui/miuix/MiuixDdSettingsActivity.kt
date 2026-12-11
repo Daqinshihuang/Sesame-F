@@ -12,6 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,7 +28,9 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.SliderPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import kotlin.math.roundToInt
 
 /**
  * 钉钉（贴贴）配置页：结构与支付宝账号配置一致，入口来自配置页「钉钉」卡片。
@@ -262,6 +265,24 @@ private fun DdSettingsContent(
                     AccountSwitchConfig.setKeepAliveRimetEnabled(it)
                     keepAlive = it
                 }
+                var keepAliveInterval by remember {
+                    mutableFloatStateOf(AccountSwitchConfig.getKeepAliveIntervalMinutes().toFloat())
+                }
+                SliderPreference(
+                    title = "支付宝侧保活检测间隔",
+                    summary = "支付宝按此间隔检查并尝试拉起钉钉",
+                    value = keepAliveInterval,
+                    valueRange = 1f..(24 * 60).toFloat(),
+                    valueText = "${keepAliveInterval.roundToInt()} 分钟",
+                    onValueChange = { keepAliveInterval = it },
+                    onValueChangeFinished = {
+                        val minutes = keepAliveInterval.roundToInt()
+                        keepAliveInterval = minutes.toFloat()
+                        if (!AccountSwitchConfig.setKeepAliveIntervalMinutes(minutes)) {
+                            ToastUtil.show(activity, "保活间隔保存失败")
+                        }
+                    }
+                )
             }
             Spacer(Modifier.height(16.dp))
 
