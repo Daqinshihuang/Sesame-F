@@ -110,6 +110,13 @@ class MiuixGroupFieldsActivity : MiuixBaseActivity() {
         super.onBackPressed()
     }
 
+    override fun onPause() {
+        // F 的每个大类是独立 Activity：进入选择子页、切到别的大类或退到后台时先静默落盘，
+        // 对应上游标签页切换时的 saveQuietly，缩小异常退出导致配置丢失的窗口。
+        saveQuietly()
+        super.onPause()
+    }
+
     /** 顶部返回按钮与系统返回统一入口：先保存再退出。 */
     fun saveAndFinish() {
         save()
@@ -134,12 +141,37 @@ class MiuixGroupFieldsActivity : MiuixBaseActivity() {
             }
             return
         }
-        if (!changed) return
+        if (!changed) {
+            // onPause 已静默保存时字段基线已刷新，这里仍需补发一次宿主重载通知。
+            if (restartPending) {
+                restartPending = false
+                sendRestartIfNeeded()
+            }
+            return
+        }
         if (ConfigV2.save(userId, true)) {
+            restartPending = false
             ToastUtil.show(this, "保存成功！")
             sendRestartIfNeeded()
         } else {
             ToastUtil.show(this, "保存失败，改动未落盘")
+        }
+    }
+
+    /** 静默保存成功、尚待正常退出时通知宿主重载 */
+    private var restartPending = false
+
+    private fun saveQuietly() {
+        val currentUserId = userId ?: return
+        if (!ConfigV2.hasFieldChanges()) return
+        try {
+            if (ConfigV2.save(currentUserId, true)) {
+                restartPending = true
+            } else {
+                Log.error("MiuixGroupFields", "静默保存失败，改动尚未落盘")
+            }
+        } catch (t: Throwable) {
+            Log.printStackTrace(t)
         }
     }
 
