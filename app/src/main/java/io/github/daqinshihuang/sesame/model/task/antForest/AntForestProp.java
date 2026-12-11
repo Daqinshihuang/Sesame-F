@@ -45,8 +45,14 @@ final class AntForestProp {
     void continuousUseCardOptions() {
         //双击卡
         continuousUseAndExchangeCard("doubleClick", "SK20240805004754");
-        //收能量倍卡
-        continuousUseAndExchangeCard("robExpandCard", "");
+        //收能量倍卡：开启新规则时按方案规划路线使用，否则走旧的连续兑换逻辑
+        if (host.smartUseRobExpandCard.getValue()) {
+            MultiplierCardPlanner.planAndUse(MultiplierCardPlanner.defaultConfig(
+                    host.robExpandCardPlanMode.getValue(), host.robExpandCardMaxRouteDays.getValue(),
+                    10, 770, 390, 263, 162, 45, 88));
+        } else {
+            continuousUseAndExchangeCard("robExpandCard", "");
+        }
         //保护罩：自动续用为独立开关，不受「连续兑换使用道具卡片」选项限制
         if (host.autoUseShieldCard.getValue()) {
             continuousUseAndExchangeCard("shield", "CR20230516000370");
