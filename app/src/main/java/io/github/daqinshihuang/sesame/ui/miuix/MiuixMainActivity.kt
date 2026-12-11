@@ -1406,6 +1406,11 @@ fun SettingsTab(activity: MiuixMainActivity) {
     SmallTitle(text = "功能")
     CardColumn {
         ArrowPreference(
+            title = "AI 助手",
+            summary = "自然语言问答、功能开关控制与能量总结",
+            onClick = { context.startActivity(Intent(context, MiuixAIChatActivity::class.java)) }
+        )
+        ArrowPreference(
             title = "好友统计",
             onClick = { context.startActivity(Intent(context, MiuixFriendStatsActivity::class.java)) }
         )

@@ -84,6 +84,11 @@
             android:resizeableActivity="true" />
 
         <activity
+            android:name=".ui.miuix.MiuixAIChatActivity"
+            android:exported="false"
+            android:resizeableActivity="true" />
+
+        <activity
             android:name=".ui.miuix.MiuixSelectionEditActivity"
             android:exported="false"
             android:resizeableActivity="true" />

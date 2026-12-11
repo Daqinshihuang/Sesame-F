@@ -8,6 +8,7 @@
 package io.github.daqinshihuang.sesame.model.normal.answerAI;
 
 import okhttp3.*;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import io.github.daqinshihuang.sesame.util.Log;
 
@@ -49,20 +50,12 @@ public class GeminiAI implements AnswerAIInterface {
         Response response = null;
         String result = "";
         try {
-            String content = "{\n" +
-                    "    \"contents\": [\n" +
-                    "        {\n" +
-                    "            \"parts\": [\n" +
-                    "                {\n" +
-                    "                    \"text\": \"只回答答案 " + text + "\"\n" +
-                    "                }\n" +
-                    "            ]\n" +
-                    "        }\n" +
-                    "    ]\n" +
-                    "}";
+            JSONObject part = new JSONObject().put("text", "只回答答案 " + text);
+            JSONObject content = new JSONObject().put("parts", new JSONArray().put(part));
+            JSONObject bodyObject = new JSONObject().put("contents", new JSONArray().put(content));
             OkHttpClient client = CLIENT;
             MediaType mediaType = MediaType.parse("application/json");
-            RequestBody body = RequestBody.create(content, mediaType);
+            RequestBody body = RequestBody.create(bodyObject.toString(), mediaType);
             String url2 = url + "/v1beta/models/gemini-1.5-flash:generateContent?key=" + token;
             Request request = new Request.Builder()
                     .url(url2)
