@@ -441,6 +441,16 @@ public final class AccountSwitchConfig {
         }
     }
 
+    /** 保活检测间隔（分钟），默认 15 */
+    public static int getKeepAliveIntervalMinutes() {
+        try {
+            int minutes = read().getKeepAliveIntervalMinutes();
+            return minutes > 0 ? minutes : 15;
+        } catch (Throwable t) {
+            return 15;
+        }
+    }
+
     /**
      * 是否需要保护本地账号登录记录。
      * 解除账号数量限制或自动切号任一开启时都必须保护，
@@ -550,6 +560,7 @@ public final class AccountSwitchConfig {
             snapshot.setAutoSlideCaptchaEnabled(json.optBoolean("autoSlideCaptchaEnabled", true));
             snapshot.setUnlockAccountLimitEnabled(json.optBoolean("unlockAccountLimitEnabled", true));
             snapshot.setKeepAliveRimetEnabled(json.optBoolean("keepAliveRimetEnabled", true));
+            snapshot.setKeepAliveIntervalMinutes(json.optInt("keepAliveIntervalMinutes", 15));
             snapshot.setAccountSwitchRoundFinishedAt(json.optLong("accountSwitchRoundFinishedAt", 0L));
             snapshot.setAccountSwitchRoundResumeAt(json.optLong("accountSwitchRoundResumeAt", 0L));
             snapshot.setAccountSwitchRoundSavedAt(json.optLong("accountSwitchRoundSavedAt", 0L));
@@ -646,6 +657,7 @@ public final class AccountSwitchConfig {
             json.put("autoSlideCaptchaEnabled", snapshot.isAutoSlideCaptchaEnabled());
             json.put("unlockAccountLimitEnabled", snapshot.isUnlockAccountLimitEnabled());
             json.put("keepAliveRimetEnabled", snapshot.isKeepAliveRimetEnabled());
+            json.put("keepAliveIntervalMinutes", snapshot.getKeepAliveIntervalMinutes());
             json.put("accountSwitchRoundFinishedAt", snapshot.getAccountSwitchRoundFinishedAt());
             json.put("accountSwitchRoundResumeAt", snapshot.getAccountSwitchRoundResumeAt());
             json.put("accountSwitchRoundSavedAt", snapshot.getAccountSwitchRoundSavedAt());
@@ -902,6 +914,8 @@ public final class AccountSwitchConfig {
         private boolean unlockAccountLimitEnabled = true;
         /** 保活钉钉（未运行时尝试拉起），默认开启 */
         private boolean keepAliveRimetEnabled = true;
+        /** 保活检测间隔（分钟），默认 15 */
+        private int keepAliveIntervalMinutes = 15;
         /** 本轮所有账号跑完的时刻（毫秒时间戳），0 表示本轮还没走完 */
         private long accountSwitchRoundFinishedAt;
         /** 轮次等待的到期时刻（毫秒时间戳），>0 表示正在等轮次间隔 */
@@ -937,6 +951,14 @@ public final class AccountSwitchConfig {
 
         public void setKeepAliveRimetEnabled(boolean keepAliveRimetEnabled) {
             this.keepAliveRimetEnabled = keepAliveRimetEnabled;
+        }
+
+        public int getKeepAliveIntervalMinutes() {
+            return keepAliveIntervalMinutes;
+        }
+
+        public void setKeepAliveIntervalMinutes(int keepAliveIntervalMinutes) {
+            this.keepAliveIntervalMinutes = keepAliveIntervalMinutes;
         }
 
         public boolean isAccountSwitchEnabled() {
@@ -1057,6 +1079,7 @@ public final class AccountSwitchConfig {
             copy.autoSlideCaptchaEnabled = autoSlideCaptchaEnabled;
             copy.unlockAccountLimitEnabled = unlockAccountLimitEnabled;
             copy.keepAliveRimetEnabled = keepAliveRimetEnabled;
+            copy.keepAliveIntervalMinutes = keepAliveIntervalMinutes;
             copy.accountSwitchRoundFinishedAt = accountSwitchRoundFinishedAt;
             copy.accountSwitchRoundResumeAt = accountSwitchRoundResumeAt;
             copy.accountSwitchRoundSavedAt = accountSwitchRoundSavedAt;

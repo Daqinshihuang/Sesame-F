@@ -72,6 +72,7 @@ import io.github.daqinshihuang.sesame.rpc.intervallimit.RpcIntervalLimit;
 import io.github.daqinshihuang.sesame.util.ClassUtil;
 import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.FeatureFlagStore;
+import io.github.daqinshihuang.sesame.util.KeepAliveHelper;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.NetworkUtil;
 import io.github.daqinshihuang.sesame.util.NotificationUtil;
@@ -1126,6 +1127,8 @@ public class ApplicationHook {
                 // （反射调用支付宝服务不能在主线程做，否则会卡住宿主）
                 AccountSwitchController.configure(accountSwitchHost);
                 AccountSwitchController.requestAccountSync();
+                // 双向守护：支付宝进程按公共配置定时拉起钉钉（钉钉侧由 DdHostEntry 保活支付宝）
+                startKeepAliveRimet();
 
                 boolean enableModule = Model.getModel(BaseModel.class).getEnableField().getValue();
                 if (!enableModule) {
@@ -2314,6 +2317,50 @@ public class ApplicationHook {
     /** 回一条「宿主在线」给模块 App：必须定向，否则第三方伪造也能让 App 误判宿主活着 */
     private void replyStatus() {
         sendStatusBroadcast(context);
+    }
+
+    /**
+     * 保活钉钉（com.alibaba.android.rimet）：按公共配置的开关与间隔检查并尝试拉起。
+     * 与钉钉侧 DdHostEntry.startKeepAlive 互为对端，组成双向守护。仅在支付宝主进程生效。
+     */
+    private static void startKeepAliveRimet() {
+        try {
+            if (context == null || processName == null
+                    || !processName.equals(context.getPackageName())) {
+                return;
+            }
+            java.io.File ownHeartbeat =
+                    new java.io.File(FileUtil.MAIN_DIRECTORY_FILE, "keepalive_heartbeat");
+            java.io.File otherHeartbeat = KeepAliveHelper.getDingTalkHeartbeatFile();
+            // 钉钉主进程里稳定存在的导出接收器（7.6.55 / 8.2.0 / 9.0.5 均核对过）
+            java.util.List<KeepAliveHelper.WakeTarget> targets = new java.util.ArrayList<>();
+            targets.add(new KeepAliveHelper.WakeTarget("com.alibaba.android.rimet",
+                    "com.alibaba.android.smallwidgetsdk.checkin.CheckInWidgetProvider",
+                    "dingtalk.appwidget.action.DINGTALK_APPWIDGET_UPDATE"));
+            targets.add(new KeepAliveHelper.WakeTarget("com.alibaba.android.rimet",
+                    "com.alibaba.android.smallwidgetsdk.general.GeneralDynamicWidgetProvider",
+                    "dingtalk.appwidget.action.DINGTALK_APPWIDGET_UPDATE"));
+            targets.add(new KeepAliveHelper.WakeTarget("com.alibaba.android.rimet",
+                    "com.alibaba.android.calendar.appwidget.provider.TodayCalendarWidgetProvider",
+                    "dingtalk.appwidget.action.DINGTALK_APPWIDGET_UPDATE"));
+            KeepAliveHelper.start(context, "com.alibaba.android.rimet",
+                    ownHeartbeat, otherHeartbeat, targets,
+                    new KeepAliveHelper.Source() {
+                        @Override
+                        public boolean enabled() {
+                            return AccountSwitchConfig.isKeepAliveRimetEnabled();
+                        }
+
+                        @Override
+                        public int intervalMinutes() {
+                            return AccountSwitchConfig.getKeepAliveIntervalMinutes();
+                        }
+                    },
+                    message -> Log.record("KeepAlive Rimet " + message));
+        } catch (Throwable t) {
+            Log.record("KeepAlive Rimet 启动失败: " + t);
+            Log.printStackTrace("KeepAlive Rimet#启动失败", t);
+        }
     }
 
     /**

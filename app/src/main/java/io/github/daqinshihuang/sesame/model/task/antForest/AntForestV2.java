@@ -213,6 +213,7 @@ public class AntForestV2 extends ModelTask {
     BooleanModelField smartUseRobExpandCard;     // 翻倍卡 | 智能使用(新规则)
     ChoiceModelField robExpandCardPlanMode;      // 翻倍卡 | 使用方案
     IntegerModelField robExpandCardMaxRouteDays; // 翻倍卡 | 路线最多天数
+    BooleanModelField fetchEnergyDynamic;        // 获取能量动态(写 energy 明细日志)
     private BooleanModelField NORMALForestHuntHelp;
     private BooleanModelField ACTIVITYForestHuntHelp;
 
@@ -249,6 +250,8 @@ public class AntForestV2 extends ModelTask {
         modelFields.addField(smartUseRobExpandCard = new BooleanModelField("smartUseRobExpandCard", "翻倍卡 | 智能使用(新规则)", false));
         modelFields.addField(robExpandCardPlanMode = new ChoiceModelField("robExpandCardPlanMode", "翻倍卡 | 使用方案", MultiplierCardPlanner.MODE_LONGEST, new String[]{"仅最后一张2倍", "每天2倍收尾", "最长时长"}).setDependsOn("smartUseRobExpandCard"));
         modelFields.addField(robExpandCardMaxRouteDays = new IntegerModelField("robExpandCardMaxRouteDays", "翻倍卡 | 路线最多天数(0=不限)", 0, 0, 9999).setDependsOn("smartUseRobExpandCard"));
+        // 能量动态：按天写 energy.yyyy-MM-dd.log 明细，供首页统计与钉钉侧对账读取
+        modelFields.addField(fetchEnergyDynamic = new BooleanModelField("fetchEnergyDynamic", "获取能量动态(写明细日志)", true));
         //modelFields.addField(doubleClickType = new ChoiceModelField("doubleClickType", "双击卡 | " + "自动使用", UsePropType.CLOSE, UsePropType.nickNames));
         //modelFields.addField(doubleCountLimit = new IntegerModelField("doubleCountLimit", "双击卡 | " + "使用次数", 6));
         //modelFields.addField(doubleCardTime = new ListModelField.ListJoinCommaToStringModelField("doubleCardTime", "双击卡 | 使用时间(范围)", ListUtil.newArrayList("0700" + "-0730")));
@@ -415,6 +418,11 @@ public class AntForestV2 extends ModelTask {
                 selfHomeObject = energy.collectSelfEnergy();
             } catch (Throwable t) {
                 Log.err(TAG, "queryEnergyRanking err:", t);
+            }
+
+            // 能量动态明细：收完能量后记录流水（分页去重，写 energy.yyyy-MM-dd.log）
+            if (fetchEnergyDynamic.getValue()) {
+                AntForestEnergyLog.record(selfId);
             }
 
             if (!TaskCommon.IS_ENERGY_TIME && selfHomeObject != null) {
