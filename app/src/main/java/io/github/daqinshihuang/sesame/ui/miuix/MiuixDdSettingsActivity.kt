@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig
+import io.github.daqinshihuang.sesame.dingtalk.DdAccountSwitchConfig
 import io.github.daqinshihuang.sesame.dingtalk.DdConfigV2
 import io.github.daqinshihuang.sesame.dingtalk.DdHostEntry
 import io.github.daqinshihuang.sesame.util.ToastUtil
@@ -260,6 +261,40 @@ private fun DdSettingsContent(
                 BooleanSwitch("保活钉钉", keepAlive, summary = "钉钉未运行时尝试拉起") {
                     AccountSwitchConfig.setKeepAliveRimetEnabled(it)
                     keepAlive = it
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+
+            // 钉钉切号：总开关 + 参与切号账号的勾选（switchEnabled 持久化在 DdAccountSwitchConfig）
+            SmallTitle(text = "钉钉切号")
+            CardColumn {
+                var switchEnabled by remember { mutableStateOf(DdAccountSwitchConfig.read().isAccountSwitchEnabled) }
+                BooleanSwitch("自动切号", switchEnabled, summary = "开启后按勾选顺序轮换钉钉账号") {
+                    val snapshot = DdAccountSwitchConfig.read()
+                    snapshot.isAccountSwitchEnabled = it
+                    DdAccountSwitchConfig.saveSnapshot(snapshot)
+                    switchEnabled = it
+                }
+                val switchAccounts = remember { DdAccountSwitchConfig.getAccountSwitchAccounts() }
+                if (switchAccounts.isEmpty()) {
+                    Text(
+                        text = "暂无钉钉账号，钉钉进程同步切号页后自动显示",
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.fillMaxWidth().padding(16.dp)
+                    )
+                } else {
+                    switchAccounts.forEach { account ->
+                        var checked by remember(account.uid) { mutableStateOf(account.isSwitchEnabled) }
+                        BooleanSwitch(account.displayLabel(), checked, summary = "勾选后参与自动切号") {
+                            val snapshot = DdAccountSwitchConfig.read()
+                            snapshot.accountSwitchAccounts.forEach { a ->
+                                if (a.uid == account.uid) a.setSwitchEnabled(it)
+                            }
+                            DdAccountSwitchConfig.saveSnapshot(snapshot)
+                            checked = it
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(16.dp))
