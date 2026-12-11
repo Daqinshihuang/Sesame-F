@@ -72,6 +72,82 @@ public class ChickenKitchen {
 
     /* ===== 小鸡厨房基础功能 ===== */
 
+    /**
+     * 零食机做面包：把超出保留值的饲料按 costFood 折算成面包片数制作。
+     * 移植自 GR ChickenKitchen.makeSnackByFeed，功能未解锁或饲料不足时静默跳过。
+     */
+    public static boolean makeSnackByFeed(String userId, int reserveFood) {
+        try {
+            JSONObject jo = new JSONObject(AntFarmRpcCall.enterKitchen(userId));
+            if (!MessageUtil.checkMemo(TAG, jo)) {
+                return false;
+            }
+            JSONObject snackMachineInfo = jo.optJSONObject("snackMachineInfo");
+            if (snackMachineInfo == null || !snackMachineInfo.optBoolean("enabled", false)) {
+                // 零食机(做面包)功能未解锁
+                return false;
+            }
+            int foodStock = jo.optInt("foodStock", 0);
+            int costFood = snackMachineInfo.optInt("costFood", 90);
+            if (costFood <= 0) {
+                return false;
+            }
+            int excess = foodStock - reserveFood;
+            if (excess <= 0) {
+                return false;
+            }
+            int breadCount = excess / costFood;
+            if (breadCount <= 0) {
+                return false;
+            }
+            JSONObject res = new JSONObject(AntFarmRpcCall.makeSnack(breadCount));
+            if (!MessageUtil.checkMemo(TAG, res)) {
+                Log.i(TAG, res.toString());
+                return false;
+            }
+            Log.farm("小鸡厨房👨🏻‍🍳制作面包[" + res.optInt("snackCount", breadCount) + "]片#消耗饲料[" + (breadCount * costFood) + "g]");
+            TimeUtil.sleep(RandomUtil.delay());
+            return true;
+        } catch (Throwable t) {
+            Log.i(TAG, "makeSnackByFeed err:" + t.getMessage());
+        }
+        return false;
+    }
+
+    /**
+     * 给好友送食材（独立入口）：只处理大厨任务列表里的"给好友送食材"任务，
+     * 其余任务仍由 AntKitchen 处理，避免两套任务逻辑重复执行。
+     */
+    public static void giftIngredientsToFriends(SelectModelField giftFriendListField) {
+        try {
+            if (giftFriendListField == null || giftFriendListField.getValue() == null
+                    || giftFriendListField.getValue().isEmpty()) {
+                return;
+            }
+            JSONObject jo = new JSONObject(AntFarmRpcCall.listAiKitchenTask());
+            if (!MessageUtil.checkMemo(TAG, jo)) {
+                return;
+            }
+            JSONArray ja = jo.optJSONArray("farmTaskList");
+            if (ja == null) {
+                return;
+            }
+            for (int i = 0; i < ja.length(); i++) {
+                JSONObject task = ja.optJSONObject(i);
+                if (task == null) {
+                    continue;
+                }
+                String title = task.optString("title");
+                String taskStatus = task.optString("taskStatus", "TODO");
+                if ("给好友送食材".equals(title) && AntFarm.TaskStatus.TODO.name().equals(taskStatus)) {
+                    chickenChefShareIngredient(task, giftFriendListField);
+                }
+            }
+        } catch (Throwable t) {
+            Log.i(TAG, "giftIngredientsToFriends err:" + t.getMessage());
+        }
+    }
+
     public static void collectDailyFoodMaterial(String userId) {
         try {
             JSONObject jo = new JSONObject(AntFarmRpcCall.enterKitchen(userId));

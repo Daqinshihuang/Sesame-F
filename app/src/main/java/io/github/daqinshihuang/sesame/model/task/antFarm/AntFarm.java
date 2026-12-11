@@ -169,11 +169,15 @@ public class AntFarm extends ModelTask {
     private BooleanModelField gameCenterBuyMallItem;
     private SelectAndCountModelField gameCenterBuyMallItemList;
     private BooleanModelField kitchen;
+    private BooleanModelField makeSnack;                       // 做面包 | 开关
+    private IntegerModelField makeSnackReserveFood;            // 做面包 | 保留饲料
+    private IntegerModelField earliestMakeSnackTime;           // 做面包 | 最早制作时间
     private BooleanModelField aiKitchen;                       // 小鸡大厨(AI 厨房)
     private BooleanModelField aiKitchenCook;                   // 小鸡大厨 | 自动做美食
     private BooleanModelField aiKitchenFinishTask;             // 小鸡大厨 | 自动完成任务
     private BooleanModelField AutoAntKitchenTaskList;          // 小鸡大厨 | 自动黑名单
     private SelectModelField AntKitchenTaskList;               // 小鸡大厨 | 黑名单列表
+    private SelectModelField giftAiKitchenIngredientFriendList; // 小鸡大厨 | 赠送食材好友列表
     private BooleanModelField useSpecialFood;
     @Getter
     private IntegerModelField useSpecialFoodCountLimit;
@@ -274,6 +278,10 @@ public class AntFarm extends ModelTask {
         // 兑奖次数下限设为 1：勾选即至少兑奖 1 次，避免默认 0 导致勾选不生效
         modelFields.addField(gameCenterBuyMallItemList = new SelectAndCountModelField("gameCenterBuyMallItemList", "小鸡乐园 | 兑奖", new LinkedHashMap<>(), GameCenterMallItem::getList, "请填写兑奖次数(每日)", 1, 100).setDependsOn("gameCenterBuyMallItem"));
         modelFields.addField(kitchen = new BooleanModelField("kitchen", "小鸡厨房", false));
+        // 做面包：零食机把富余饲料转成面包，保留饲料数以下的部分不动（移植自 GR makeSnackByFeed）
+        modelFields.addField(makeSnack = new BooleanModelField("makeSnack", "做面包 | 开关", false).setDependsOn("kitchen"));
+        modelFields.addField(makeSnackReserveFood = new IntegerModelField("makeSnackReserveFood", "做面包 | 保留饲料(g)", 900, 0, 1800).setDependsOn("makeSnack"));
+        modelFields.addField(earliestMakeSnackTime = new IntegerModelField("earliestMakeSnackTime", "做面包 | 最早制作时间(24小时制)", 7, 0, 23).setDependsOn("makeSnack"));
         modelFields.addField(aiKitchen = new BooleanModelField("aiKitchen", "小鸡大厨", false));
         modelFields.addField(aiKitchenCook = new BooleanModelField("aiKitchenCook", "小鸡大厨 | 自动做美食", false)
                 .setDependsOn("aiKitchen"));
@@ -282,6 +290,8 @@ public class AntFarm extends ModelTask {
                 .setDependsOn("aiKitchen"));
         modelFields.addField(AutoAntKitchenTaskList = new BooleanModelField("AutoAntKitchenTaskList", "小鸡大厨 | 自动黑名单", true).setDependsOn("aiKitchen"));
         modelFields.addField(AntKitchenTaskList = new SelectModelField("AntKitchenTaskList", "小鸡大厨 | 黑名单列表", new LinkedHashSet<>(), AlipayAntKitchenTaskList::getList).setDependsOn("AutoAntKitchenTaskList"));
+        // 赠送食材：只处理"给好友送食材"任务，其余任务仍由 AntKitchen 负责，避免重复执行
+        modelFields.addField(giftAiKitchenIngredientFriendList = new SelectModelField("giftAiKitchenIngredientFriendList", "小鸡大厨 | 赠送食材好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("aiKitchen"));
         modelFields.addField(chickenDiary = new BooleanModelField("chickenDiary", "小鸡日记", false));
         modelFields.addField(harvestProduce = new BooleanModelField("harvestProduce", "收取爱心鸡蛋", false));
         modelFields.addField(receiveFarmToolReward = new BooleanModelField("receiveFarmToolReward", "收取道具奖励", false));
@@ -441,12 +451,21 @@ public class AntFarm extends ModelTask {
                 } else {
                     cook(ownerUserId);
                 }
+                // 做面包：仅在配置的时刻之后执行，消耗超出保留值的饲料
+                if (makeSnack.getValue()) {
+                    int hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
+                    if (hour >= earliestMakeSnackTime.getValue()) {
+                        ChickenKitchen.makeSnackByFeed(ownerUserId, makeSnackReserveFood.getValue());
+                    }
+                }
             }
 
             // 小鸡大厨（AI 厨房）：与上面的小鸡厨房是两套独立玩法，逻辑在 AntKitchen
             if (aiKitchen.getValue()) {
                 AntKitchen.execute(aiKitchenCook.getValue(), aiKitchenFinishTask.getValue(),
                         AntKitchenTaskList.getValue(), AutoAntKitchenTaskList.getValue());
+                // 赠送食材给配置的好友（独立入口，仅处理送食材任务）
+                ChickenKitchen.giftIngredientsToFriends(giftAiKitchenIngredientFriendList);
             }
 
             if (chickenDiary.getValue()) {
