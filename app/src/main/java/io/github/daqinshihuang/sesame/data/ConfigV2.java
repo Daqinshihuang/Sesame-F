@@ -227,8 +227,9 @@ public class ConfigV2 {
             load(userId);
             // load() 覆盖了内存字段，把本进程的改动原样压回去
             applyChangedFields(pending);
-        } else if (currentUserId == null) {
-            // 还没加载过任何账号：直接加载目标账号，避免拿空配置覆盖磁盘
+        } else if (currentUserId == null && (!INSTANCE.init || !StringUtil.isEmpty(userId))) {
+            // 从未加载时直接读目标账号；当前是已加载的默认配置(null)且目标为真实账号时也必须切换。
+            // 但默认配置保存自身(null)不能重载，否则刚修改的字段会被磁盘旧值覆盖。
             load(userId);
         }
         // 本进程没有任何字段级改动时直接返回：写盘只会把磁盘上本进程不认识的键整份覆盖丢失

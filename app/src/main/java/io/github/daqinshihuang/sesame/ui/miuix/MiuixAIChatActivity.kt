@@ -199,7 +199,7 @@ class MiuixAIChatActivity : MiuixBaseActivity() {
         val uid = userId
         if (uid.isNullOrEmpty()) {
             startActivity(Intent(this, MiuixSettingsActivity::class.java).apply {
-                // 空串而非缺省 null：ConfigV2 用 null 同时表示“默认”和“尚未加载”，后者会在保存时重载并丢掉改动。
+                // 显式传递默认配置标识；ConfigV2 同时兼容 null 与空串。
                 putExtra(MiuixSettingsActivity.EXTRA_USER_ID, "")
             })
         } else {
