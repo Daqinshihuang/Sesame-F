@@ -21,6 +21,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+import io.github.daqinshihuang.sesame.data.AppConfig;
 import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.MessageUtil;
@@ -40,19 +41,20 @@ public final class AntForestEnergyLog {
 
     private static final String TAG = "AntForestEnergyLog";
 
-    /** 保留窗口：今天 + 昨天（跨天收尾的能量也能落入正确日期的文件） */
-    private static final int KEEP_DAYS = 1;
+    /** 与 FileUtil.clearLog 相同的默认保留天数；实际值读取 F 的全局日志设置。 */
+    private static final int DEFAULT_KEEP_DAYS = 3;
 
     private AntForestEnergyLog() {
     }
 
     public static void record(String selfId) {
         try {
-            long windowStart = getDayStartMillis(-KEEP_DAYS);
+            int keepDays = getKeepDays();
+            long windowStart = getDayStartMillis(-keepDays);
             SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault());
             SimpleDateFormat timeFormat = new SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault());
             // 已写入的记录按日期建索引, 一旦翻到已有记录即可停止(接口按时间倒序返回)
-            Map<String, Set<String>> existingKeysByDate = loadExistingEnergyKeys(dateFormat);
+            Map<String, Set<String>> existingKeysByDate = loadExistingEnergyKeys(keepDays, dateFormat);
             List<JSONObject> windowRecords = new ArrayList<>();
             boolean reachedExisting = false;
             long nextId = 0;
@@ -145,11 +147,22 @@ public final class AntForestEnergyLog {
         }
     }
 
+    private static int getKeepDays() {
+        try {
+            Integer configured = AppConfig.INSTANCE.getLogKeepDays();
+            if (configured != null && configured > 0) {
+                return configured;
+            }
+        } catch (Throwable ignored) {
+        }
+        return DEFAULT_KEEP_DAYS;
+    }
+
     /** 读取保留窗口内各日期 energy 文件已有的记录键, 用于翻页时提前停止和去重 */
-    private static Map<String, Set<String>> loadExistingEnergyKeys(SimpleDateFormat dateFormat) {
+    private static Map<String, Set<String>> loadExistingEnergyKeys(int keepDays, SimpleDateFormat dateFormat) {
         Map<String, Set<String>> result = new HashMap<>();
         Calendar calendar = Calendar.getInstance();
-        for (int i = 0; i <= KEEP_DAYS; i++) {
+        for (int i = 0; i <= keepDays; i++) {
             calendar.setTimeInMillis(System.currentTimeMillis());
             calendar.add(Calendar.DAY_OF_YEAR, -i);
             String date = dateFormat.format(calendar.getTime());

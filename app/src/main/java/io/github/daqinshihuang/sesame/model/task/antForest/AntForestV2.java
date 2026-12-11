@@ -420,11 +420,6 @@ public class AntForestV2 extends ModelTask {
                 Log.err(TAG, "queryEnergyRanking err:", t);
             }
 
-            // 能量动态明细：收完能量后记录流水（分页去重，写 energy.yyyy-MM-dd.log）
-            if (fetchEnergyDynamic.getValue()) {
-                AntForestEnergyLog.record(selfId);
-            }
-
             if (!TaskCommon.IS_ENERGY_TIME && selfHomeObject != null) {
                 String whackMoleStatus = selfHomeObject.optString("whackMoleStatus");
                 if (Objects.equals("CAN_PLAY", whackMoleStatus) || Objects.equals("CAN_INITIATIVE_PLAY", whackMoleStatus) || Objects.equals("NEED_MORE_FRIENDS", whackMoleStatus)) {
@@ -657,6 +652,11 @@ public class AntForestV2 extends ModelTask {
 
                 }
                 energy.forestEnergyInfo();
+            }
+
+            // 森林主体流程结束后再记录，确保本轮浇水、PK、寻宝等后续流水也能写入。
+            if (fetchEnergyDynamic.getValue()) {
+                AntForestEnergyLog.record(selfId);
             }
         } catch (Throwable t) {
             Log.err(TAG, "AntForestV2.run err:", t);
