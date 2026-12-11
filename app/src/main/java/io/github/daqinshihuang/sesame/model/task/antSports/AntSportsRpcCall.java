@@ -397,6 +397,17 @@ public class AntSportsRpcCall {
         String arg = "[{\"source\":\"jkdprizesign\"}]";
         return ApplicationHook.requestString("com.alipay.neverland.biz.rpc.querySign", arg);
     }
+
+    // 悦动健康岛地图详情(含能量进度/建筑阶段)
+    public static String queryMapInfoNew(String branchId, String mapId) {
+        String arg = "[{\"branchId\":\"" + branchId + "\",\"mapId\":\"" + mapId + "\",\"source\":\"ch_toufang__yundongshouye\"}]";
+        return ApplicationHook.requestString("com.alipay.neverland.biz.rpc.queryMapInfoNew", arg);
+    }
+
+    // 俱乐部身价榜（抢好友信息记录用）
+    public static String queryMemberPriceRanking() {
+        return ApplicationHook.requestString("alipay.antsports.club.ranking.queryMemberPriceRanking", "[{\"apiVersion\":\"energy\",\"buyMember\":false,\"chInfo\":\"as-account-home-friends\"}]");
+    }
     
     public static String queryTaskCenter() {
         String arg = "[{\"isAdvertisement\":true}]";
