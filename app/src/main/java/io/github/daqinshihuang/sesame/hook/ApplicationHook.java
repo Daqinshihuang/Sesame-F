@@ -326,6 +326,19 @@ public class ApplicationHook {
 
     private static XC_MethodHook.Unhook rpcResponseUnhook;
 
+    // ---- MTOP dump hook: 捕获宿主 mtopsdk 实例供 MtopSender 复用(芝麻狗/体育游乐记等主动发 MTOP) ----
+    /** MTOP 抓包 hook 安装标记 */
+    private static volatile boolean mtopDumpHooksInstalled = false;
+
+    /** MTOP 抓包重试次数(mtopsdk 启动早期可能尚未加载) */
+    private static final AtomicInteger mtopRetryCount = new AtomicInteger(0);
+
+    /** MTOP dump 去重窗口: 同一 builder 在窗口内只打印一次, 防止 build 兜底与 sync/async 双通道重复刷屏 */
+    private static final Map<Object, Long> mtopDumpRecent =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<Object, Long>());
+
+    private static final long MTOP_DUMP_DEDUP_MS = 1000L;
+
     private static BroadcastReceiver broadcastReceiver = null;
 
     private static volatile boolean broadcastReceiverRegistered = false;
@@ -1162,6 +1175,9 @@ public class ApplicationHook {
                 }
                 setWakenAtTimeAlarm();
                 installRpcRecordHook();
+                // 捕获宿主 mtopsdk 实例供 MtopSender 复用(芝麻狗/体育游乐记等); capture 常驻,
+                // 仅请求/响应明文 dump 受「抓包记录」开关门控, 避免刷屏
+                installMtopDumpHooks(classLoader);
                 NotificationUtil.start(service);
                 CaptchaHook.setupHook(classLoader);
                 Model.bootAllModel(classLoader);
@@ -1306,6 +1322,360 @@ public class ApplicationHook {
         }
     }
 
+    /** 「抓包记录」开关: 决定是否把 MTOP 请求/响应明文写进抓包记录(capture 本身不受此门控)。 */
+    private static boolean dumpEnabled() {
+        try {
+            return Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog());
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * 安装 MTOP 抓包 hook: hook mtopsdk MtopBuilder 的全部 syncRequest/asyncRequest 重载,
+     * 顺势捕获宿主 Mtop 实例/ttid/请求头(含 wua、asac), 供芝麻狗/体育游乐记等主动发 MTOP 的模块复用。
+     * <p>capture 始终执行(功能必需, 不受调试开关影响); 仅请求/响应明文 dump 用「抓包记录」门控避免刷屏。
+     * 幂等; mtopsdk 启动早期未加载时自动重试(每 4s, 最多 5 次)。
+     */
+    private static void installMtopDumpHooks(final ClassLoader cl) {
+        if (mtopDumpHooksInstalled || cl == null) {
+            return;
+        }
+        try {
+            Class<?> mtopBuilderClazz = XHelpers.findClassIfExists("mtopsdk.mtop.intf.MtopBuilder", cl);
+            if (mtopBuilderClazz == null) {
+                Log.i(TAG, "mtopsdk.mtop.intf.MtopBuilder not ready, retry later");
+                scheduleMtopRetry(cl);
+                return;
+            }
+            int overloads = hookAllMtopSendMethods(mtopBuilderClazz);
+            if (overloads == 0) {
+                // 发送方法一个都没挂上, 退化为 hook 静态 Mtop.build(MtopBuilder)
+                Log.i(TAG, "no sync/async send method hooked, enable Mtop.build fallback");
+                hookMtopBuild(cl);
+            }
+            mtopDumpHooksInstalled = true;
+            Log.debug(TAG + ", install mtop dump hooks successfully, sendOverloads=" + overloads);
+        } catch (Throwable t) {
+            Log.err(TAG, "install mtop dump hooks err:", t);
+        }
+    }
+
+    /** MtopBuilder 延迟重试: 启动早期 mtopsdk 可能尚未加载, 每 4s 重试一次, 最多 5 次。 */
+    private static void scheduleMtopRetry(final ClassLoader cl) {
+        if (mtopRetryCount.getAndIncrement() >= 5) {
+            return;
+        }
+        try {
+            new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    installMtopDumpHooks(cl);
+                }
+            }, 4000L);
+        } catch (Throwable t) {
+            Log.err(TAG, "schedule mtop retry err:", t);
+        }
+    }
+
+    /** MtopBuilder 上名为 syncRequest/asyncRequest(含各类重载/变体) 的全部方法逐一挂 hook。 */
+    private static int hookAllMtopSendMethods(Class<?> clazz) {
+        int hooked = 0;
+        try {
+            for (java.lang.reflect.Method m : clazz.getDeclaredMethods()) {
+                String n = m.getName();
+                if (!n.equals("syncRequest") && !n.equals("asyncRequest")
+                        && !n.startsWith("syncRequest") && !n.startsWith("asyncRequest")) {
+                    continue;
+                }
+                try {
+                    m.setAccessible(true);
+                    XHelpers.hookMember(m, new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                            // 顺势捕获宿主 Mtop 实例/ttid/请求头(含 wua、asac), 供芝麻狗等主动发 MTOP 的模块复用
+                            MtopSender.captureBuilder(param.thisObject, param.args);
+                            if (dumpEnabled()) {
+                                logMtopRequestDump(param.thisObject, "MTOP");
+                                logMtopResponseDump(param);
+                            }
+                        }
+                    });
+                    hooked++;
+                } catch (Throwable t) {
+                    Log.i(TAG, "hook overload " + n + " err: " + t);
+                }
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "enumerate MtopBuilder methods err:", t);
+        }
+        return hooked;
+    }
+
+    /** 兜底: hook 静态 Mtop.build(MtopBuilder), 保证任何版本/任何发送路径都能捕获请求。 */
+    private static void hookMtopBuild(ClassLoader cl) {
+        try {
+            Class<?> mtopClazz = XHelpers.findClassIfExists("mtopsdk.mtop.intf.Mtop", cl);
+            if (mtopClazz == null) {
+                return;
+            }
+            int hooked = 0;
+            for (java.lang.reflect.Method m : mtopClazz.getDeclaredMethods()) {
+                if (!m.getName().equals("build") || !java.lang.reflect.Modifier.isStatic(m.getModifiers())) {
+                    continue;
+                }
+                try {
+                    m.setAccessible(true);
+                    XHelpers.hookMember(m, new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+                            // 仅对真正的 MtopBuilder 参数 dump, 避免 Mtop.build 内部半成品请求刷出空 REQ
+                            if (param.args != null && param.args.length > 0 && param.args[0] != null
+                                    && param.args[0].getClass().getName().equals("mtopsdk.mtop.intf.MtopBuilder")) {
+                                MtopSender.captureBuilder(param.args[0], param.args);
+                                if (dumpEnabled()) {
+                                    logMtopRequestDump(param.args[0], "MTOP");
+                                }
+                            }
+                        }
+                    });
+                    hooked++;
+                } catch (Throwable t) {
+                    Log.i(TAG, "hook Mtop.build err: " + t);
+                }
+            }
+            Log.i(TAG, "hook Mtop.build fallback overloads=" + hooked);
+        } catch (Throwable t) {
+            Log.err(TAG, "locate Mtop.build err:", t);
+        }
+    }
+
+    /** 打印 MTOP 请求的 api/版本/环境字段/完整 dataText(对照外部抓包软件可视化信息)。 */
+    private static void logMtopRequestDump(Object builder, String tag) {
+        if (builder == null) {
+            return;
+        }
+        // 同一 builder 短时间窗口内只打印一次, 防止 Mtop.build 兜底与 sync/async 双通道重复刷屏
+        long now = System.currentTimeMillis();
+        Long last = mtopDumpRecent.get(builder);
+        if (last != null && (now - last) < MTOP_DUMP_DEDUP_MS) {
+            return;
+        }
+        mtopDumpRecent.put(builder, now);
+        try {
+            Object req = getMtopRequest(builder);
+            String api = "", ver = "", data = "";
+            if (req != null) {
+                api = tryGetStr(req, "getApiName");
+                ver = tryGetStr(req, "getVersion");
+                data = tryGetStr(req, "getData", "getDataText");
+            }
+            if (data.length() == 0) {
+                data = tryGetStr(builder, "getData");
+            }
+            String host = tryGetStr(builder, "getCustomHost", "getCustomDomain");
+            String wua = tryGetStr(builder, "getNeedWua");
+            String ttid = tryGetStr(builder, "getTtid");
+            // getter 反射失败(宿主版本字段/方法改名)时, 退化为字段级反射: 直接从 req/builder 的字段里捞 api/data
+            String extra = "";
+            if (api.length() == 0 && data.length() == 0) {
+                if (req != null) {
+                    extra = dumpObjectFields(req);
+                }
+                if (extra.isEmpty()) {
+                    extra = dumpObjectFields(builder);
+                }
+                if (api.length() == 0) {
+                    api = pickField(extra, "apiName", "api");
+                }
+                if (data.length() == 0) {
+                    data = pickField(extra, "data", "reqData", "requestData", "req");
+                }
+            }
+            StringBuilder sb = new StringBuilder("\n[" + tag + " REQ]");
+            if (api.length() > 0) {
+                sb.append(" api=").append(api);
+            }
+            if (ver.length() > 0) {
+                sb.append(" v=").append(ver);
+            }
+            sb.append(" host=").append(host)
+                    .append(" wua=").append(wua)
+                    .append(" ttid=").append(ttid);
+            sb.append("\n").append(data);
+            if (extra.length() > 0) {
+                sb.append("\n").append(extra);
+            }
+            // 组装后仍是纯空壳(任何字段都没有) -> 跳过, 避免空 REQ 刷屏
+            if (api.length() == 0 && ver.length() == 0 && data.length() == 0
+                    && host.length() == 0 && wua.length() == 0 && ttid.length() == 0) {
+                return;
+            }
+            Log.debug(sb.toString());
+        } catch (Throwable t) {
+            Log.printStackTrace(t);
+        }
+    }
+
+    /** 反射枚举对象全部字段(含父类、私有), 拼接 " 字段名=值"; 单字段过长或不可读时安全跳过。 */
+    private static String dumpObjectFields(Object obj) {
+        if (obj == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(256);
+        java.util.Set<String> seen = new java.util.HashSet<String>();
+        Class<?> c = obj.getClass();
+        while (c != null && c != Object.class) {
+            try {
+                for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                    try {
+                        if (seen.contains(f.getName())) {
+                            continue;
+                        }
+                        seen.add(f.getName());
+                        f.setAccessible(true);
+                        Object v = f.get(obj);
+                        if (v == null) {
+                            continue;
+                        }
+                        String s = String.valueOf(v);
+                        if (s.length() == 0 || s.length() > 2000) {
+                            continue;
+                        }
+                        if (sb.length() + s.length() > 8000) {
+                            break;
+                        }
+                        sb.append(' ').append(f.getName()).append('=').append(s);
+                    } catch (Throwable ignore) {
+                    }
+                }
+            } catch (Throwable ignore) {
+            }
+            c = c.getSuperclass();
+        }
+        return sb.toString();
+    }
+
+    /** 从 dumpObjectFields 的输出里捞指定语义字段的值(按候选字段名), 用于 getter 失效时兜底。 */
+    private static String pickField(String dump, String... fieldNames) {
+        if (dump == null || dump.isEmpty()) {
+            return "";
+        }
+        for (String fn : fieldNames) {
+            int idx = dump.indexOf(' ' + fn + '=');
+            if (idx < 0) {
+                continue;
+            }
+            int start = idx + fn.length() + 2;
+            int end = dump.indexOf(' ', start);
+            if (end < 0) {
+                end = dump.length();
+            }
+            String v = dump.substring(start, end).trim();
+            if (v.length() > 0) {
+                return v;
+            }
+        }
+        return "";
+    }
+
+    /** 判断类上是否存在无参同名方法, 用于反射前安全校验。 */
+    private static boolean hasNoArgMethod(Class<?> clazz, String name) {
+        if (clazz == null) {
+            return false;
+        }
+        Class<?> c = clazz;
+        while (c != null && c != Object.class) {
+            try {
+                for (java.lang.reflect.Method m : c.getDeclaredMethods()) {
+                    if (name.equals(m.getName()) && m.getParameterTypes().length == 0) {
+                        return true;
+                    }
+                }
+            } catch (Throwable ignore) {
+            }
+            c = c.getSuperclass();
+        }
+        return false;
+    }
+
+    /** 打印 MTOP 同步响应。asyncRequest 的返回值是 mtopsdk.mtop.common.ApiID(仅是请求句柄, 无 getRetCode),
+     *  非响应对象直接跳过, 避免每次异步请求都反射失败刷 ERROR 栈。 */
+    private static void logMtopResponseDump(XC_MethodHook.MethodHookParam param) {
+        try {
+            Object resp = param.getResult();
+            if (resp == null || !hasNoArgMethod(resp.getClass(), "getRetCode")) {
+                return;
+            }
+            StringBuilder sb = new StringBuilder("\n[MTOP RESP]");
+            sb.append(" retCode=").append(safeStr(XHelpers.callMethod(resp, "getRetCode")));
+            sb.append(" retMsg=").append(safeStr(XHelpers.callMethod(resp, "getRetMsg")));
+            try {
+                Object djson = XHelpers.callMethod(resp, "getDataJsonObject");
+                sb.append("\n").append(safeStr(djson));
+            } catch (Throwable ignore) {
+            }
+            Log.debug(sb.toString());
+        } catch (Throwable t) {
+            Log.printStackTrace(t);
+        }
+    }
+
+    /** 依次调用多个候选 getter, 返回第一个非空值的字符串形式; 全部失败返回空串。 */
+    private static String tryGetStr(Object obj, String... getterNames) {
+        if (obj == null) {
+            return "";
+        }
+        for (String gn : getterNames) {
+            try {
+                Object v = XHelpers.callMethod(obj, gn);
+                if (v != null) {
+                    return safeStr(v);
+                }
+            } catch (Throwable ignore) {
+            }
+        }
+        return "";
+    }
+
+    /** 取 MtopBuilder 的 MtopRequest: 优先 getRequest(), 失败则按字段类型名反射查找。 */
+    private static Object getMtopRequest(Object builder) {
+        if (builder == null) {
+            return null;
+        }
+        try {
+            Object r = XHelpers.callMethod(builder, "getRequest");
+            if (r != null) {
+                return r;
+            }
+        } catch (Throwable ignore) {
+        }
+        try {
+            for (java.lang.reflect.Field f : builder.getClass().getDeclaredFields()) {
+                if (f.getType().getName().contains("MtopRequest")) {
+                    f.setAccessible(true);
+                    Object r = f.get(builder);
+                    if (r != null) {
+                        return r;
+                    }
+                }
+            }
+        } catch (Throwable ignore) {
+        }
+        return null;
+    }
+
+    private static String safeStr(Object o) {
+        if (o == null) {
+            return "";
+        }
+        try {
+            return String.valueOf(o);
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
     private synchronized static void destroyHandler(Boolean force) {
         try {
             if (force) {
@@ -1320,6 +1690,9 @@ public class ApplicationHook {
                     UserIdMap.unload();
                 }
                 uninstallRpcRecordHook();
+                // 复位 MTOP dump 安装标记, 下次 initHandler 允许重新安装(mtopsdk 重载后类可能变化)
+                mtopDumpHooksInstalled = false;
+                mtopRetryCount.set(0);
                 if (wakeLock != null) {
                     wakeLock.release();
                     wakeLock = null;
@@ -2266,6 +2639,8 @@ public class ApplicationHook {
             // 「抓包记录」开关即时装卸钩子（原来只在 initHandler 判定，改了必须重启进程才生效）
             if (AppConfig.INSTANCE.getEnableDebugLog()) {
                 installRpcRecordHook();
+                // 幂等: 若启动早期 mtopsdk 未加载导致未装上, 开调试时补装一次
+                installMtopDumpHooks(classLoader);
                 MiniProgramCaptureHook.install(classLoader, processName, ApplicationHook::miniDebugEnabled);
                 // 调试模式一开就把令牌镜像到共享目录，PC 侧立刻可读，不必等进程重启或下次解析令牌
                 String mirrorToken = resolveHttpToken();
