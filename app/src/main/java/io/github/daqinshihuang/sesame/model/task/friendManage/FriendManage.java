@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 
 import androidx.core.content.ContextCompat;
@@ -73,6 +74,8 @@ public class FriendManage extends ModelTask {
     private static final String ACTION_RESULT = "io.github.daqinshihuang.sesame.friendManageResult";
 
     private BooleanModelField delSingleDeleted;
+    /** 单删好友列表（用户勾选的 userId 集合），run() 中读取以决定实际删除范围。 */
+    private SelectModelField singleDeletedList;
 
     @Override
     public String getName() {
@@ -87,12 +90,13 @@ public class FriendManage extends ModelTask {
     @Override
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
-        modelFields.addField(new SelectModelField("singleDeletedList", "单删好友列表",
+        singleDeletedList = new SelectModelField("singleDeletedList", "单删好友列表",
                 new java.util.LinkedHashSet<>(),
                 () -> AlipayUser.getList(ue -> {
                     Integer fs = ue.getFriendStatus();
                     return fs == null || fs != 1;
-                })));
+                }));
+        modelFields.addField(singleDeletedList);
         modelFields.addField(delSingleDeleted = new BooleanModelField("delSingleDeleted", "删除单删好友", false));
         return modelFields;
     }
@@ -104,13 +108,9 @@ public class FriendManage extends ModelTask {
 
     @Override
     public void run() {
-        // 每日限跑 1 次
-        if (Status.hasFlagToday("FriendManage::dailyProbeDone")) {
-            return;
-        }
-        Status.flagToday("FriendManage::dailyProbeDone");
-
-        // ---------- 1. 读本地好友列表 + friendStatus ----------
+        // ---------- 1. 读本地好友列表 + friendStatus（每轮都读） ----------
+        // 删除决策每轮都做：用户在配置页勾选后，下一轮（或手动触发）就能立即删除，
+        // 不必等到第二天。探测日志则每日只写一次，避免刷屏。
         UserIdMap.initUser(UserIdMap.getCurrentUid());
         List<UserEntity> allFriends = new ArrayList<>(UserIdMap.getUserEntityCollection());
 
@@ -125,53 +125,86 @@ public class FriendManage extends ModelTask {
             }
         }
 
-        Log.record("好友管理👋单向好友检测: 本地[" + allFriends.size()
-                + "]#双向[" + validCount + "]#单向[" + singleDeletedList.size() + "]");
-
-        // ---------- 2. 写好友记录(不管开关) ----------
-        String probeHeader = timePrefix() + "🔎 单向好友检测: 本地" + allFriends.size()
-                + "人#双向" + validCount + "#单向" + singleDeletedList.size() + "\n";
-        FileUtil.append2File(probeHeader, DELETE_LOG_FILE);
-        for (UserEntity sd : singleDeletedList) {
-            String line = timePrefix() + "  ⚠️ 单向好友 | " + sd.getShowName()
-                    + " | userId=" + sd.getUserId()
-                    + " | friendStatus=" + sd.getFriendStatus() + "\n";
-            FileUtil.append2File(line, DELETE_LOG_FILE);
-            Log.record("好友管理👋单向好友[" + sd.getShowName() + "]#userId=" + sd.getUserId()
-                    + "#friendStatus=" + sd.getFriendStatus());
+        // ---------- 2. 探测日志每日只写一次 ----------
+        boolean probeLogged = Status.hasFlagToday("FriendManage::dailyProbeDone");
+        if (!probeLogged) {
+            Status.flagToday("FriendManage::dailyProbeDone");
+            Log.record("好友管理👋单向好友检测: 本地[" + allFriends.size()
+                    + "]#双向[" + validCount + "]#单向[" + singleDeletedList.size() + "]");
+            String probeHeader = timePrefix() + "🔎 单向好友检测: 本地" + allFriends.size()
+                    + "人#双向" + validCount + "#单向" + singleDeletedList.size() + "\n";
+            FileUtil.append2File(probeHeader, DELETE_LOG_FILE);
+            for (UserEntity sd : singleDeletedList) {
+                String line = timePrefix() + "  ⚠️ 单向好友 | " + sd.getShowName()
+                        + " | userId=" + sd.getUserId()
+                        + " | friendStatus=" + sd.getFriendStatus() + "\n";
+                FileUtil.append2File(line, DELETE_LOG_FILE);
+                Log.record("好友管理👋单向好友[" + sd.getShowName() + "]#userId=" + sd.getUserId()
+                        + "#friendStatus=" + sd.getFriendStatus());
+            }
         }
 
         // ---------- 3. 开关: 删除单删好友 ----------
         boolean deleteOn = delSingleDeleted.getValue();
-        String switchLine = timePrefix() + (deleteOn ? "🟢 删除单删: 已开启" : "⚪️ 删除单删: 已关闭, 仅检测不删除") + "\n";
-        FileUtil.append2File(switchLine, DELETE_LOG_FILE);
+        if (!probeLogged) {
+            String switchLine = timePrefix() + (deleteOn ? "🟢 删除单删: 已开启" : "⚪️ 删除单删: 已关闭, 仅检测不删除") + "\n";
+            FileUtil.append2File(switchLine, DELETE_LOG_FILE);
+        }
         if (!deleteOn) {
             return;
         }
 
         if (singleDeletedList.isEmpty()) {
-            String line = timePrefix() + "✅ 无非双向好友, 无需删除\n";
-            FileUtil.append2File(line, DELETE_LOG_FILE);
+            if (!probeLogged) {
+                String line = timePrefix() + "✅ 无非双向好友, 无需删除\n";
+                FileUtil.append2File(line, DELETE_LOG_FILE);
+            }
+            return;
+        }
+
+        // ---------- 3.5 只删除用户在「单删好友列表」里勾选的人 ----------
+        // 勾选名单 = 用户的显式授权：未勾选的一律不删，避免误删。
+        Set<String> approved = this.singleDeletedList.getValue();
+        List<UserEntity> toDelete = new ArrayList<>();
+        for (UserEntity ue : singleDeletedList) {
+            if (approved != null && approved.contains(ue.getUserId())) {
+                toDelete.add(ue);
+            }
+        }
+        if (toDelete.isEmpty()) {
+            // 未勾选：不消耗每日删除配额，下一轮重新评估；用户勾选后当天即可删除。
+            // 日志用独立每日标记避免每轮刷屏。
+            if (!Status.hasFlagToday("FriendManage::noSelectionLogged")) {
+                Status.flagToday("FriendManage::noSelectionLogged");
+                String line = timePrefix() + "⏸️ 已检测到" + singleDeletedList.size()
+                        + "个单向好友，但「单删好友列表」未勾选任何人，本轮不删除（勾选后下一轮自动删除）\n";
+                FileUtil.append2File(line, DELETE_LOG_FILE);
+                Log.record("好友管理⏸️ 未勾选待删名单，本轮不删除（已检测单向" + singleDeletedList.size() + "人）");
+            }
             return;
         }
 
         // ---------- 4. 删除限次: 每日最多 2 次 ----------
         int todayCount = Status.getIntFlagToday("FriendManage::delSingleDeleted");
         if (todayCount >= 2) {
-            String line = timePrefix() + "🛑 今日已执行" + todayCount + "次删除, 达到上限, 跳过\n";
-            FileUtil.append2File(line, DELETE_LOG_FILE);
-            Log.record("好友管理👋今日已执行" + todayCount + "次删除, 达到上限, 跳过");
+            if (!Status.hasFlagToday("FriendManage::limitLogged")) {
+                Status.flagToday("FriendManage::limitLogged");
+                String line = timePrefix() + "🛑 今日已执行" + todayCount + "次删除, 达到上限, 跳过\n";
+                FileUtil.append2File(line, DELETE_LOG_FILE);
+                Log.record("好友管理👋今日已执行" + todayCount + "次删除, 达到上限, 跳过");
+            }
             return;
         }
 
         // ---------- 5. 执行删除 ----------
-        String header = timePrefix() + "📋 本轮删除: 待删" + singleDeletedList.size()
+        String header = timePrefix() + "📋 本轮删除: 待删" + toDelete.size()
                 + "人 (今日第" + (todayCount + 1) + "/2次)"
                 + " | 本地" + allFriends.size() + "人#双向" + validCount
-                + "#单向" + singleDeletedList.size() + "\n";
+                + "#单向" + singleDeletedList.size() + "#勾选" + toDelete.size() + "\n";
         FileUtil.append2File(header, DELETE_LOG_FILE);
+        Log.record("好友管理📋 本轮删除: 勾选" + toDelete.size() + "/" + singleDeletedList.size());
 
-        doDelete(singleDeletedList);
+        doDelete(toDelete);
         Status.setIntFlagToday("FriendManage::delSingleDeleted", todayCount + 1);
     }
 
