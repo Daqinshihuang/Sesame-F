@@ -586,6 +586,14 @@ public final class FriendAddRunner {
                 return;
             }
 
+            // 统一好友操作总线：自本轮起跑以来若发生过真实删除（好友清理/单删），
+            // 本轮停发好友申请，避免边加边删。roundStartId 记下本人起跑时的轮次序号。
+            long roundStartId = FriendOperationBus.currentRoundId();
+            if (FriendOperationBus.hasDeletionSince(roundStartId)) {
+                Log.record("自动加好友⏸本轮已有好友删除操作，为避免边加边删，本轮不发送好友申请");
+                return;
+            }
+
             // 每天第一次跑时探测一次通讯录客户端服务（只写日志和文件，不改任何状态）
             if (!today.equals(state.optString("probeDate", ""))) {
                 state.put("probeDate", today);
@@ -688,6 +696,11 @@ public final class FriendAddRunner {
             int filteredThisRun = 0;
 
             for (Candidate c : queue) {
+                // 发送前复查：本轮进行中若好友清理/单删刚执行了真实删除，立即停发后续申请
+                if (FriendOperationBus.hasDeletionSince(roundStartId)) {
+                    Log.record("自动加好友⏸本轮检测到好友删除操作，停止后续申请（避免边加边删）");
+                    break;
+                }
                 if (!selfId.equals(UserIdMap.getCurrentUid())) {
                     Log.record("自动加好友⏹账号已切换，停止当前账号的后续申请");
                     break;

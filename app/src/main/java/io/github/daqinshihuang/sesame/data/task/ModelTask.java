@@ -11,6 +11,7 @@ import io.github.daqinshihuang.sesame.data.ModelFields;
 import io.github.daqinshihuang.sesame.data.ModelGroup;
 import io.github.daqinshihuang.sesame.data.ModelType;
 import io.github.daqinshihuang.sesame.model.normal.base.BaseModel;
+import io.github.daqinshihuang.sesame.model.task.friend.FriendOperationBus;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.NotificationUtil;
 import io.github.daqinshihuang.sesame.util.RunGeneration;
@@ -339,6 +340,8 @@ public abstract class ModelTask extends Model {
     }
 
     public static void startAllTask(Boolean force) {
+        // 整轮开始：推进好友操作总线的轮次序号（好友清理/单删/加好友据此做同轮会话互斥）
+        FriendOperationBus.onRoundStart();
         // 整轮开始：清零本轮收取能量。单分组执行（startGroupTask）不算整轮，故不在此清零
         NotificationUtil.startRound();
         // 每轮开始重置森林封禁跳过态：上一轮检测到封禁，不影响下一轮重新尝试
@@ -400,7 +403,8 @@ public abstract class ModelTask extends Model {
         if (targets.isEmpty()) {
             return 0;
         }
-        // 手动执行分组也算新一轮：先清零本轮收取能量，再起跑
+        // 手动执行分组也算新一轮：推进好友操作总线轮次序号，再起跑
+        FriendOperationBus.onRoundStart();
         NotificationUtil.startRound();
         io.github.daqinshihuang.sesame.model.base.TaskCommon.resetForestRestrict();
         int count = 0;

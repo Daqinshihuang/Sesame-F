@@ -40,6 +40,7 @@ import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectModelField;
 import io.github.daqinshihuang.sesame.data.task.ModelTask;
 import io.github.daqinshihuang.sesame.entity.AlipayUser;
 import io.github.daqinshihuang.sesame.entity.UserEntity;
+import io.github.daqinshihuang.sesame.model.task.friend.FriendOperationBus;
 import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.MessageUtil;
@@ -184,6 +185,67 @@ public class FriendManage extends ModelTask {
             return;
         }
 
+        // ---------- 3.6 统一好友操作总线过滤：白名单 / 今日已删 / keepMin / 共享配额 ----------
+        String selfId = UserIdMap.getCurrentUid();
+        List<UserEntity> busFiltered = new ArrayList<>();
+        int skippedWhite = 0, skippedAlready = 0;
+        for (UserEntity ue : toDelete) {
+            // 白名单真相源 = 好友清理的 whiteList，单删也尊重它
+            if (FriendOperationBus.isWhitelisted(ue.getUserId())) {
+                skippedWhite++;
+                continue;
+            }
+            // 今日已被好友清理/单删删除过的人，不重复处置
+            if (selfId != null && FriendOperationBus.isDeletedToday(selfId, ue.getUserId())) {
+                skippedAlready++;
+                continue;
+            }
+            busFiltered.add(ue);
+        }
+        if (skippedWhite > 0 || skippedAlready > 0) {
+            String line = timePrefix() + "🧾 总线过滤：白名单跳过" + skippedWhite
+                    + "人、今日已删跳过" + skippedAlready + "人\n";
+            FileUtil.append2File(line, DELETE_LOG_FILE);
+            Log.record("好友管理🧾总线过滤：白名单跳过" + skippedWhite + "、今日已删跳过" + skippedAlready);
+        }
+        toDelete = busFiltered;
+
+        // keepMin 护栏：与好友清理共用「至少保留好友数」，删到下限就停
+        int keepMin = FriendOperationBus.getKeepMin();
+        if (keepMin > 0 && allFriends.size() > 0) {
+            int deletable = Math.max(0, allFriends.size() - keepMin);
+            if (toDelete.size() > deletable) {
+                String line = timePrefix() + "🛡️ 至少保留" + keepMin + "人，本轮单删由"
+                        + toDelete.size() + "人裁剪为" + deletable + "人\n";
+                FileUtil.append2File(line, DELETE_LOG_FILE);
+                Log.record("好友管理🛡️keepMin 裁剪：保留" + keepMin + "，本轮单删" + toDelete.size() + "→" + deletable);
+                toDelete = new ArrayList<>(toDelete.subList(0, deletable));
+            }
+        }
+
+        // 共享配额：合并到好友清理的 maxPerDay（0=不限），单删删除也计入这份额度
+        int maxPerDay = FriendOperationBus.getMaxPerDay();
+        int remaining = selfId == null ? Integer.MAX_VALUE : FriendOperationBus.remainingQuota(selfId, maxPerDay);
+        if (remaining <= 0) {
+            if (!Status.hasFlagToday("FriendManage::quotaFullLogged")) {
+                Status.flagToday("FriendManage::quotaFullLogged");
+                String line = timePrefix() + "🛑 共享每日删除配额(" + maxPerDay + ")已用完（含好友清理），本轮单删跳过\n";
+                FileUtil.append2File(line, DELETE_LOG_FILE);
+                Log.record("好友管理🛑共享配额已用完（maxPerDay=" + maxPerDay + "），本轮单删跳过");
+            }
+            return;
+        }
+        if (toDelete.size() > remaining) {
+            String line = timePrefix() + "🧮 共享配额剩余" + remaining + "，本轮单删由"
+                    + toDelete.size() + "人裁剪为" + remaining + "人\n";
+            FileUtil.append2File(line, DELETE_LOG_FILE);
+            Log.record("好友管理🧮共享配额裁剪：剩余" + remaining + "，本轮单删" + toDelete.size() + "→" + remaining);
+            toDelete = new ArrayList<>(toDelete.subList(0, remaining));
+        }
+        if (toDelete.isEmpty()) {
+            return;
+        }
+
         // ---------- 4. 删除限次: 每日最多 2 次 ----------
         int todayCount = Status.getIntFlagToday("FriendManage::delSingleDeleted");
         if (todayCount >= 2) {
@@ -246,6 +308,8 @@ public class FriendManage extends ModelTask {
 
                 if (ok) {
                     successCount++;
+                    // 计入统一好友操作总线：共享配额 + 本轮删除标记 + 今日已删集合
+                    FriendOperationBus.onRealDeletion(UserIdMap.getCurrentUid(), ue.getUserId());
                     FileUtil.append2File(time + " ✅ 删除成功 | " + ue.getShowName()
                             + " | userId=" + ue.getUserId() + " | account=" + account + " | 自动\n", DELETE_LOG_FILE);
                     Log.other("好友管理👋删除单向好友[" + ue.getShowName() + "]成功");

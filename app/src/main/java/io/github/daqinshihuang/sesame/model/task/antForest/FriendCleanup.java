@@ -16,6 +16,7 @@ import io.github.daqinshihuang.sesame.entity.FriendCleanupPending;
 import io.github.daqinshihuang.sesame.entity.FriendWatch;
 import io.github.daqinshihuang.sesame.entity.UserEntity;
 import io.github.daqinshihuang.sesame.hook.ApplicationHook;
+import io.github.daqinshihuang.sesame.model.task.friend.FriendOperationBus;
 import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.MessageUtil;
@@ -165,6 +166,10 @@ public final class FriendCleanup {
                 if (whiteList != null && whiteList.contains(userId)) {
                     continue;
                 }
+                // 今日已被单删/清理删除过的人，不再重复扫描处置（共享总线记账）
+                if (FriendOperationBus.isDeletedToday(selfId, userId)) {
+                    continue;
+                }
                 FriendWatch watch = watchMap.get(userId);
                 Candidate candidate = new Candidate();
                 candidate.selfId = selfId;
@@ -270,8 +275,6 @@ public final class FriendCleanup {
                 state.remove(STATE_PENDING);
             }
 
-            int deletedToday = today.equals(state.optString(STATE_DELETED_DATE, ""))
-                    ? state.optInt(STATE_DELETED_COUNT, 0) : 0;
             int success = 0;
             int failed = 0;
             int attempted = 0;
@@ -292,15 +295,19 @@ public final class FriendCleanup {
                     Log.record("好友清理⏹已达到至少保留" + keepMin + "人的下限，停止删除");
                     break;
                 }
-                if (maxPerDay > 0 && deletedToday + success >= maxPerDay) {
+                // 共享配额：好友清理与单删合并计数，已达 maxPerDay 就停（0=不限）
+                if (FriendOperationBus.remainingQuota(selfId, maxPerDay) <= 0) {
                     weekScanCompleted = false;
-                    Log.record("好友清理⏹已达到每日删除上限" + maxPerDay + "人，剩余候选下次继续");
+                    Log.record("好友清理⏹共享配额已达每日上限" + maxPerDay
+                            + "人（含单删已删" + FriendOperationBus.getDeletedToday(selfId)
+                            + "人），剩余候选下次继续");
                     break;
                 }
                 attempted++;
                 boolean ok = deleteWithRetry(c, retryIntervalMin, retryCount);
                 if (ok) {
                     success++;
+                    FriendOperationBus.onRealDeletion(selfId, c.userId);
                     Log.forest("好友清理🗑已删除[" + c.name + "]#" + String.join("；", c.reasons));
                 } else {
                     failed++;
@@ -313,11 +320,12 @@ public final class FriendCleanup {
             if (dryRun) {
                 Log.record("好友清理🧹预演结束：候选" + candidates.size() + "人，未执行删除");
             } else {
-                deletedToday += success;
+                // 今日累计取共享配额（含单删），保证两套删除的计数口径一致
+                int mergedDeletedToday = FriendOperationBus.getDeletedToday(selfId);
                 state.put(STATE_DELETED_DATE, today);
-                state.put(STATE_DELETED_COUNT, deletedToday);
+                state.put(STATE_DELETED_COUNT, mergedDeletedToday);
                 Log.record("好友清理🧹本轮结束：尝试" + attempted + "，成功" + success
-                        + "，失败" + failed + "，今日累计" + deletedToday);
+                        + "，失败" + failed + "，今日累计(含单删)" + mergedDeletedToday);
             }
             if (failed > 0) {
                 Log.record("好友清理🚫本轮有" + failed + "人删除失败，今天不再尝试（次数/间隔可在好友设置里调）");
