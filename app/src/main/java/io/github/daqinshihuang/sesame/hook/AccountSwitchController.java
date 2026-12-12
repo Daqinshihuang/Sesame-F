@@ -18,6 +18,7 @@ import io.github.daqinshihuang.sesame.data.AccountSwitchConfig;
 import io.github.daqinshihuang.sesame.data.ModelGroup;
 import io.github.daqinshihuang.sesame.data.task.ModelTask;
 import io.github.daqinshihuang.sesame.model.normal.base.BaseModel;
+import io.github.daqinshihuang.sesame.model.task.antGame.MiniGameVendorReporter;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.NotificationUtil;
 import io.github.daqinshihuang.sesame.util.StringUtil;
@@ -475,6 +476,8 @@ public final class AccountSwitchController {
         pendingSwitchResolved = true;
         intervalWaitLogged = false;
         roundWaitLastLogAt = 0;
+        // 切号后清掉跨账号的内存缓存（shryou 学习到的 uid 等），避免上一账号数据串到本账号
+        MiniGameVendorReporter.clearShryouUidCache();
         Log.record("自动切号🔄️ 账号开始运行: " + label(uid));
     }
 

@@ -3023,9 +3023,17 @@ public final class MiniGameVendorReporter {
         return md5(sb.toString());
     }
 
-    /** 流量学习到的 shryou 账号 uid（key=游戏 code，如 chengzhubiehuangzhang-zfb）。 */
+    /**
+     * 流量学习到的 shryou 账号 uid。
+     * <p>key 必须带当前账号 uid（格式 {@code <uid>::<game>}）：同进程切号后绝不能复用上一账号的 uid，
+     * 否则自动补报会把进度记到别人头上（与 {@link #XWZ_SESSIONS} 同一约束）。
+     */
     private static final Map<String, String> SHRYOU_UIDS = new HashMap<>();
     private static final String SHRYOU_UID_PREF = "sesame_shryou_uid";
+
+    private static String shryouKey(String game) {
+        return UserIdMap.getCurrentUid() + "::" + game;
+    }
 
     /**
      * 从游戏流量里学习 shryou 账号 uid。
@@ -3033,7 +3041,7 @@ public final class MiniGameVendorReporter {
      * <p>shryou 的登录链（{@code graph.llewan.com/v5/AliGame/UserReg} →
      * {@code exc.llewan.com/v5/GameUser/Auth}）请求体是 SDK 私有加密（{@code St_EgxMV_} 前缀），
      * 无法自行构造；但游戏自己上报 {@code docking/lewan/aliReport} 时带的是明文 uid，
-     * 这里把 game→uid 记下来，同一账号之后即可自动补报。
+     * 这里把 uid→game 记下来，同一账号之后即可自动补报。
      */
     public static void observeTraffic(String url, String body) {
         try {
@@ -3042,16 +3050,22 @@ public final class MiniGameVendorReporter {
             }
             String uid = findString(body, "uid");
             String game = findString(body, "game");
-            if (uid.isEmpty() || game.isEmpty() || uid.equals(SHRYOU_UIDS.get(game))) {
+            if (uid.isEmpty() || game.isEmpty()) {
                 return;
             }
-            SHRYOU_UIDS.put(game, uid);
+            String key = shryouKey(game);
+            if (uid.equals(SHRYOU_UIDS.get(key))) {
+                return;
+            }
+            SHRYOU_UIDS.put(key, uid);
             Context context = SimplePageManager.getContext();
             if (context != null) {
+                // 同时清掉历史上未带账号前缀的脏 key，避免旧数据被误读
                 context.getSharedPreferences(SHRYOU_UID_PREF, Context.MODE_PRIVATE)
-                        .edit().putString(game, uid).apply();
+                        .edit().remove(game).putString(key, uid).apply();
             }
-            Log.i("游戏任务 学习shryou uid[" + game + "]=" + uid);
+            Log.i("游戏任务 学习shryou uid[" + game + "]=" + uid
+                    + " 账号=" + UserIdMap.getCurrentUid());
         } catch (Throwable ignored) {
         }
     }
@@ -3060,7 +3074,8 @@ public final class MiniGameVendorReporter {
         if (game == null || game.isEmpty()) {
             return "";
         }
-        String uid = SHRYOU_UIDS.get(game);
+        String key = shryouKey(game);
+        String uid = SHRYOU_UIDS.get(key);
         if (uid != null && !uid.isEmpty()) {
             return uid;
         }
@@ -3069,12 +3084,20 @@ public final class MiniGameVendorReporter {
             return "";
         }
         uid = context.getSharedPreferences(SHRYOU_UID_PREF, Context.MODE_PRIVATE)
-                .getString(game, "");
+                .getString(key, "");
         if (uid != null && !uid.isEmpty()) {
-            SHRYOU_UIDS.put(game, uid);
+            SHRYOU_UIDS.put(key, uid);
             return uid;
         }
         return "";
+    }
+
+    /**
+     * 切号时清空 shryou 学习到的内存缓存（持久化已按账号隔离，无需清）。
+     * 由 {@code AccountSwitchController.onAccountSwitched} 调用，保证内存不会跨账号残留。
+     */
+    public static void clearShryouUidCache() {
+        SHRYOU_UIDS.clear();
     }
 
     /**
