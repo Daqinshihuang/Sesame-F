@@ -40,6 +40,10 @@ public class SesameDogRpcCall {
     public static final String API_LIST_RECORD = "mtop.alisports.play.sesamedog.listparticipateplayingrecord";
     public static final String API_CHANGE_RECORD = "mtop.alisports.play.sesamedog.changecurplayingrecord";
     public static final String API_QUERY_AWARD = "mtop.alisports.play.sesamedog.queryaward";
+    /** 任务开始上报: 浏览/点击类任务先报 preDone, 停留足够时间后再报 done。 */
+    public static final String API_TASK_PRE_DONE = "mtop.alisports.messi.taskcenter.preDone";
+    /** 任务完成上报: 请求体只有 taskId。 */
+    public static final String API_TASK_DONE = "mtop.alisports.activity.taskcenter.done";
 
     /** 需要 token 的调用。 */
     public interface TokenCall {
@@ -155,6 +159,35 @@ public class SesameDogRpcCall {
                     return MtopSender.send(API_QUERY_AWARD, VERSION, data.toString(), false, authHeaders(token));
                 } catch (Throwable t) {
                     Log.err(TAG, "queryAward err:", t);
+                    return null;
+                }
+            }
+        });
+    }
+
+    /**
+     * 上报「开始做任务」。浏览/点击类任务必须与 {@link #doneTask(String)} 配对,
+     * 两次调用间隔要达到任务要求的浏览秒数。
+     */
+    public static MtopSender.Result preDoneTask(final String taskId) {
+        return taskStateCall(API_TASK_PRE_DONE, taskId);
+    }
+
+    /** 上报「任务完成」。 */
+    public static MtopSender.Result doneTask(final String taskId) {
+        return taskStateCall(API_TASK_DONE, taskId);
+    }
+
+    private static MtopSender.Result taskStateCall(final String api, final String taskId) {
+        return withToken(new TokenCall() {
+            @Override
+            public MtopSender.Result run(String token) {
+                try {
+                    JSONObject data = new JSONObject();
+                    data.put("taskId", taskId == null ? "" : taskId);
+                    return MtopSender.send(api, VERSION, data.toString(), true, authHeaders(token));
+                } catch (Throwable t) {
+                    Log.err(TAG, "taskStateCall err: " + api, t);
                     return null;
                 }
             }

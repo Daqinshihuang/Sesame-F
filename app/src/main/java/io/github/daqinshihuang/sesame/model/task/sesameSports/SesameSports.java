@@ -44,7 +44,7 @@ import java.util.Locale;
  *   <li>前进消耗的是**体力**(抓包: singleConsumePoints=2000, 每次前进 forwardPoints=2000),
  *       体力由活动任务中心的任务发放(benefitHSFAddress=1.0.0-DOG_POINT);</li>
  *   <li>因此本任务按用户要求先「领体力」再跑: 跑前调 {@code dog.common.refreshPoints} 做一次
- *       刷新/结算(抓包里活动页点体力条就是这个接口), 再只读盘点任务中心的任务与可领体力;</li>
+ *       刷新/结算(抓包里活动页点体力条就是这个接口), 再自动完成支持的任务并领取任务中心体力;</li>
  *   <li>新增前置判断 {@code dog.common.obtainPlayState}, 只有 PLAYING 才前进。</li>
  * </ol>
  *
@@ -72,6 +72,10 @@ public class SesameSports extends ModelTask {
     private BooleanModelField autoSupplyPoints;
     /** 自动领取任务中心里已完成但未领取的任务奖励(体力/卡币, 接口抓包已确认) */
     private BooleanModelField autoClaimTaskReward;
+    /** 自动完成浏览/点击类任务(外部跳转、下单与多日游玩类不处理) */
+    private BooleanModelField autoDoTasks;
+    /** 单轮最多自动完成几个任务, 避免一次跑太久 */
+    private IntegerModelField maxTaskPerRun;
     /** 体力还有时自动切换到其他城市记录继续跑 */
     private BooleanModelField autoSwitchRecord;
     /** 单轮前进次数上限保护 */
@@ -94,6 +98,9 @@ public class SesameSports extends ModelTask {
         autoSupplyPoints = new BooleanModelField("autoSupplyPoints", "跑前先领体力(刷新结算)", true);
         autoClaimTaskReward = new BooleanModelField("autoClaimTaskReward",
                 "自动领取任务奖励(体力/卡币)", true);
+        autoDoTasks = new BooleanModelField("autoDoTasks",
+                "自动完成浏览商品/点击类任务(外部跳转不处理)", true);
+        maxTaskPerRun = new IntegerModelField("maxTaskPerRun", "单轮最多完成任务数(保护)", 20, 1, 40);
         autoSwitchRecord = new BooleanModelField("autoSwitchRecord", "体力富余时自动换城市继续跑", true);
         maxForwardPerRun = new IntegerModelField("maxForwardPerRun", "单轮前进次数上限(保护)",
                 DEFAULT_FORWARD_LIMIT, 1, HARD_FORWARD_LIMIT);
@@ -104,6 +111,8 @@ public class SesameSports extends ModelTask {
         ModelFields modelFields = new ModelFields();
         modelFields.addField(autoSupplyPoints);
         modelFields.addField(autoClaimTaskReward);
+        modelFields.addField(autoDoTasks);
+        modelFields.addField(maxTaskPerRun);
         modelFields.addField(autoSwitchRecord);
         modelFields.addField(maxForwardPerRun);
         return modelFields;
@@ -161,7 +170,12 @@ public class SesameSports extends ModelTask {
                 return;
             }
             if (!"PLAYING".equals(playState)) {
-                Log.record("体育乐游记⏸️ 活动状态=" + playState + "(非 PLAYING), 本次不前进");
+                if ("INITIALIZE".equals(playState)) {
+                    Log.record("体育乐游记: 活动状态=" + playState + "，该账号还没有开始玩，"
+                            + "请先在支付宝打开体育乐游记玩一次(走到第一站)再执行本任务");
+                } else {
+                    Log.record("体育乐游记⏸️ 活动状态=" + playState + "(非 PLAYING), 本次不前进");
+                }
                 flushDebug(0, 0, -1);
                 return;
             }
@@ -199,7 +213,12 @@ public class SesameSports extends ModelTask {
                     + " 单次消耗=" + unit
                     + (currentProgress < 0 ? "" : " 城市进度=" + percent(currentProgress)));
             if (!"PLAYING".equals(nodeState)) {
-                Log.record("体育乐游记⏸️ 当前节点状态=" + nodeState + ", 本次不前进");
+                if ("INITIALIZE".equals(nodeState)) {
+                    Log.record("体育乐游记: 当前节点状态=" + nodeState + "，该账号还没有开始玩，"
+                            + "请先在支付宝打开体育乐游记玩一次(走到第一站)再执行本任务");
+                } else {
+                    Log.record("体育乐游记⏸️ 当前节点状态=" + nodeState + ", 本次不前进");
+                }
                 flushDebug(0, 0, points);
                 return;
             }
@@ -315,8 +334,8 @@ public class SesameSports extends ModelTask {
     // ═══════════════════════════ 领体力 ═══════════════════════════
 
     /**
-     * 跑前补给: ①调 refreshPoints 刷新/结算体力; ②只读盘点任务中心, 有已完成未领取的任务时
-     * 视开关尝试领取, 领完再结算一次。返回结算后的体力(取不到返回 -1)。
+     * 跑前补给: ①调 refreshPoints 刷新/结算体力; ②任务中心先自动完成支持的浏览/点击任务,
+     * 刷新后视开关领取奖励, 领完再结算一次。返回结算后的体力(取不到返回 -1)。
      */
     private int supplyPoints(int points, int unit) {
         Log.record("体育乐游记: 跑前补给体力(刷新结算) | 当前体力=" + (points < 0 ? "?" : String.valueOf(points)));
@@ -339,15 +358,15 @@ public class SesameSports extends ModelTask {
                     + " 单次消耗=" + u
                     + (points >= 0 && p >= 0 ? "(本次结算 " + (p - points) + ")" : ""));
         }
-        int afterTask = supplyByTaskCenter();
+        int afterTask = supplyByTaskCenter(result >= 0 ? result : points);
         if (afterTask >= 0) {
             result = afterTask;
         }
         return result;
     }
 
-    /** 任务中心盘点(只读) + 可选领取; 返回领取后再结算的体力, 取不到 -1。 */
-    private int supplyByTaskCenter() {
+    /** 任务中心盘点 + 自动完成浏览/点击类任务 + 可选领取; 返回领取后的体力, 取不到 -1。 */
+    private int supplyByTaskCenter(int beforePoints) {
         MtopSender.Result r = SesameSportsRpcCall.taskModuleInfo();
         debug("taskModuleInfo", describeRaw(r));
         if (r == null || !r.ok) {
@@ -361,30 +380,31 @@ public class SesameSports extends ModelTask {
             Log.record("体育乐游记: 任务中心暂无任务");
             return -1;
         }
+        logTaskInventory(r, tasks, "任务中心");
+
+        // 先完成支持的浏览/点击任务, 再刷新任务中心, 最后领取新完成任务的奖励
+        if (autoDoTasks.getValue()) {
+            int completed = completeBrowsableTasks(tasks);
+            if (completed > 0) {
+                MtopSender.Result refreshed = SesameSportsRpcCall.taskModuleInfo();
+                debug("taskModuleInfo:afterDone", describeRaw(refreshed));
+                if (refreshed != null && refreshed.ok) {
+                    r = refreshed;
+                    tasks = SesameSportsRpcCall.parseTasks(r);
+                    logTaskInventory(r, tasks, "完成任务后刷新");
+                }
+            }
+        }
+
+        List<SesameSportsRpcCall.TaskItem> claimable = new ArrayList<>();
         int pending = 0;
         int pendingPoints = 0;
-        int claimed = 0;
-        int todo = 0;
-        int todoPoints = 0;
-        List<SesameSportsRpcCall.TaskItem> claimable = new ArrayList<>();
         for (SesameSportsRpcCall.TaskItem task : tasks) {
-            if (task.claimed()) {
-                claimed++;
-            } else if (task.done()) {
+            if (task.claimable()) {
                 pending++;
                 pendingPoints += task.reward;
                 claimable.add(task);
-            } else {
-                todo++;
-                todoPoints += task.reward;
             }
-        }
-        Log.record("体育乐游记: 任务中心 " + tasks.size() + " 个任务(今日已完成 "
-                + SesameSportsRpcCall.finishedToday(r) + " 个) | 已完成待领取 " + pending + " 个(约"
-                + pendingPoints + "体力) | 已领取 " + claimed + " 个 | 未完成 " + todo + " 个(约"
-                + todoPoints + "体力)");
-        for (SesameSportsRpcCall.TaskItem task : tasks) {
-            Log.debug("[" + TAG + "] task " + task);
         }
         if (claimable.isEmpty()) {
             return -1;
@@ -431,10 +451,99 @@ public class SesameSports extends ModelTask {
         debug("refreshPoints2", describeRaw(again));
         if (again != null && again.ok) {
             int p = pointsOf(again.body());
-            Log.record("体育乐游记: 领取后再结算 体力=" + (p < 0 ? "?" : String.valueOf(p)));
-            return p;
+            if (p >= 0) {
+                Log.record("体育乐游记: 领取后再结算 体力=" + p);
+                return p;
+            }
+        }
+        if (beforePoints >= 0 && gotPoints > 0) {
+            int estimated = beforePoints + gotPoints;
+            Log.record("体育乐游记: 领取后再结算接口未返回体力, 按 领前" + beforePoints + "+领取"
+                    + gotPoints + " 估算为 " + estimated);
+            return estimated;
         }
         return -1;
+    }
+
+    /** 打印任务中心盘点, 便于真机核对任务类型与待领取数量。 */
+    private void logTaskInventory(MtopSender.Result r, List<SesameSportsRpcCall.TaskItem> tasks, String prefix) {
+        int pending = 0;
+        int pendingPoints = 0;
+        int claimed = 0;
+        int todo = 0;
+        int todoPoints = 0;
+        for (SesameSportsRpcCall.TaskItem task : tasks) {
+            if (task.claimed()) {
+                claimed++;
+            } else if (task.done()) {
+                pending++;
+                pendingPoints += task.reward;
+            } else {
+                todo++;
+                todoPoints += task.reward;
+            }
+        }
+        Log.record("体育乐游记: " + prefix + " " + tasks.size() + " 个任务(今日已完成 "
+                + SesameSportsRpcCall.finishedToday(r) + " 个) | 已完成待领取 " + pending + " 个(约"
+                + pendingPoints + "体力) | 已领取 " + claimed + " 个 | 未完成 " + todo + " 个(约"
+                + todoPoints + "体力)");
+        for (SesameSportsRpcCall.TaskItem task : tasks) {
+            Log.debug("[" + TAG + "] task " + task);
+        }
+    }
+
+    /** 自动完成已验证支持的 BROWSE_PAGE / LINK_CLICK 任务, 单任务失败不影响后续任务。 */
+    private int completeBrowsableTasks(List<SesameSportsRpcCall.TaskItem> tasks) {
+        int max = maxTaskPerRun.getValue();
+        int attempted = 0;
+        int completed = 0;
+        int failed = 0;
+        int skipped = 0;
+        for (SesameSportsRpcCall.TaskItem task : tasks) {
+            if (!task.autoCompletable()) {
+                if (task.online && !task.done() && !task.claimed()) {
+                    skipped++;
+                }
+                continue;
+            }
+            if (attempted >= max) {
+                Log.record("体育乐游记: 已达单轮任务保护上限(" + max + " 个), 剩余任务下次继续");
+                break;
+            }
+            attempted++;
+            Log.record("体育乐游记: 自动完成任务: " + task.title + "(" + task.type + ", 浏览"
+                    + (task.browseTime > 0 ? task.browseTime : 3) + "秒, 任务 " + task.taskId + ")");
+            MtopSender.Result pre = SesameSportsRpcCall.preDoneTask(task.taskId);
+            debug("preDone:" + task.taskId, describeRaw(pre));
+            if (pre == null || !pre.ok) {
+                failed++;
+                Log.record("体育乐游记: 任务开始上报失败(" + task.title + "): "
+                        + (pre == null ? "无响应" : pre.brief() + " | " + pre.note) + ", 跳过完成上报");
+                TimeUtil.sleep(700L);
+                continue;
+            }
+            TimeUtil.sleep(task.browseWaitMs());
+            MtopSender.Result done = SesameSportsRpcCall.doneTask(task.taskId);
+            debug("done:" + task.taskId, describeRaw(done));
+            if (done != null && done.ok) {
+                completed++;
+                Log.record("体育乐游记: 任务已完成: " + task.title + "(" + task.taskId + ")");
+            } else {
+                failed++;
+                Log.record("体育乐游记: 任务未完成(" + task.title + "): "
+                        + (done == null ? "无响应" : done.brief() + " | " + done.note));
+            }
+            TimeUtil.sleep(700L);
+        }
+        if (attempted > 0) {
+            Log.record("体育乐游记: 本轮任务处理 " + attempted + " 个 | 完成 " + completed
+                    + " 个" + (failed > 0 ? " | 失败 " + failed + " 个" : ""));
+        }
+        if (skipped > 0) {
+            Log.record("体育乐游记: 跳过 " + skipped
+                    + " 个不支持自动处理的任务(需真实跳转外部页面/实际下单/连续多日游玩等)");
+        }
+        return completed;
     }
 
     // ═══════════════════════════ 前进 ═══════════════════════════

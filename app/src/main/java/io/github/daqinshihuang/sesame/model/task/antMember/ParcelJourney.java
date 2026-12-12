@@ -481,14 +481,16 @@ public class ParcelJourney extends ModelTask {
             }
             infoDirect++;
             attempted++;
-            // 先直接发奖（可能之前已报名），发不出去再走 报名 + 发奖
-            if (trigger(appletId, "send")) {
-                done++;
-                infoBeans += rewardOf(task);
-                Log.other("包裹游历📦[攒芝麻粒][" + title + "]#成功(补发)");
-                continue;
+            if (canAccess) {
+                // 已有报名记录时才先尝试补发，未报名则直接走报名，避免无谓的失败请求。
+                if (trigger(appletId, "send")) {
+                    done++;
+                    infoBeans += rewardOf(task);
+                    Log.other("包裹游历📦[攒芝麻粒][" + title + "]#成功(补发)");
+                    continue;
+                }
             }
-            if (!canAccess) {
+            if (task.optBoolean("needSignUp") && !canAccess) {
                 Log.i("包裹游历📦[攒芝麻粒][" + title + "]今日报名次数已用完#未成功");
                 continue;
             }

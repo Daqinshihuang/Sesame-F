@@ -58,7 +58,8 @@ class MiuixDdSettingsActivity : MiuixBaseActivity() {
     }
 
     override fun onBackPressed() {
-        saveAndFinish()
+        save()
+        super.onBackPressed()
     }
 
     fun saveAndFinish() {

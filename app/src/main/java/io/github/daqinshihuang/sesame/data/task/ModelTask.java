@@ -235,6 +235,24 @@ public abstract class ModelTask extends Model {
         return startTask(false);
     }
 
+    /** 本模型当前是否有一轮正在执行。 */
+    public boolean isRunning() {
+        return running.get();
+    }
+
+    private boolean waitForIdle(long timeoutMs) {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (running.get() && System.currentTimeMillis() < deadline) {
+            try {
+                Thread.sleep(50L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        return !running.get();
+    }
+
     /**
      * 启动一轮。不加 {@code synchronized}：互斥由 {@code running} 执行槽（CAS）保证，被挡住的只是执行
      * 线程自己，不像实例锁那样把整轮时间压给 {@link #stopTask()} 的调用方（宿主 onDestroy 在主线程）。
@@ -243,6 +261,9 @@ public abstract class ModelTask extends Model {
     public Boolean startTask(Boolean force) {
         if (force) {
             stopTask();
+            if (!waitForIdle(3000L)) {
+                Log.record(getName() + "⏭上一代仍在收尾，强制执行没能接管");
+            }
         }
         try {
             if (!isEnable() || !check()) {
@@ -298,6 +319,14 @@ public abstract class ModelTask extends Model {
             childTaskExecutor.clearAllChildTask();
         }
         childTaskMap.clear();
+        TaskRun run = startRun;
+        Thread runningThread = run == null ? null : run.thread;
+        if (runningThread != null) {
+            try {
+                runningThread.interrupt();
+            } catch (Throwable ignored) {
+            }
+        }
         // 这里刻意**不**把本实例从 MAIN_TASK_MAP 里摘掉：
         // 递增代际只是「通知」，旧线程要到下一个检查点才真正退出，
         // 提前摘掉会让 isAllTaskFinished() 误判为「任务已全部结束」，

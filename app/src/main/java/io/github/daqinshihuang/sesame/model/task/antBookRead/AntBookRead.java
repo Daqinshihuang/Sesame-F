@@ -189,8 +189,11 @@ public class AntBookRead extends ModelTask {
             String s = AntBookReadRpcCall.collectTaskPrize(taskId, taskType);
             JSONObject jo = new JSONObject(s);
             if (jo.optBoolean("success")) {
-                int coinNum = jo.getJSONObject("data").getInt("coinNum");
-                Log.other("阅读任务📖[" + name + "]#" + coinNum);
+                JSONObject data = jo.optJSONObject("data");
+                if (data != null) {
+                    int coinNum = data.optInt("coinNum");
+                    Log.other("阅读任务📖[" + name + "]#" + coinNum);
+                }
             }
         } catch (Throwable t) {
             Log.err(TAG, "collectTaskPrize err:", t);
@@ -222,11 +225,12 @@ public class AntBookRead extends ModelTask {
                 }
                 if (treasureBoxVo.has("countdown"))
                     return;
-                String status = treasureBoxVo.getString("status");
+                String status = treasureBoxVo.optString("status", "");
                 if ("CAN_OPEN".equals(status)) {
                     jo = new JSONObject(AntBookReadRpcCall.openTreasureBox());
-                    if (jo.optBoolean("success")) {
-                        int coinNum = jo.getJSONObject("data").getInt("coinNum");
+                    JSONObject openData = jo.optJSONObject("data");
+                    if (jo.optBoolean("success") && openData != null) {
+                        int coinNum = openData.optInt("coinNum");
                         Log.other("阅读任务📖[打开宝箱]#" + coinNum);
                     }
                 }

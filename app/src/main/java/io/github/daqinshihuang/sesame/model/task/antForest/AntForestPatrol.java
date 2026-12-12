@@ -732,6 +732,7 @@ public final class AntForestPatrol {
                             && "VISIT_FLOAT_BALL".equals(base.optString("taskProdPlayType"))) {
                         // 只自动做"浏览浮球"这类纯等待任务，其余需要真实业务动作的任务不碰
                         acted = true;
+                        monopolyVisitProtectExchange(monopolyBizInfo(base), title);
                         changed |= monopolyFinishTask(base, taskType, taskSceneCode, title);
                     }
                 }
@@ -788,6 +789,42 @@ public final class AntForestPatrol {
             Log.err(TAG, "monopolyBizInfo err:", t);
         }
         return new JSONObject();
+    }
+
+    /* 「去保护/了解保护地」任务先按跳转链接访问兑换页，再执行等待与完成流程。 */
+    private static void monopolyVisitProtectExchange(JSONObject bizInfo, String title) {
+        try {
+            if (bizInfo == null) {
+                return;
+            }
+            String jumpUrl = bizInfo.optString("taskJumpUrl");
+            if (!jumpUrl.contains("180020010001247580")) {
+                return;
+            }
+            String decoded;
+            try {
+                decoded = java.net.URLDecoder.decode(jumpUrl, "UTF-8");
+            } catch (Throwable t) {
+                decoded = jumpUrl;
+            }
+            Matcher matcher = Pattern.compile("[?&]projectId=(\\d+)").matcher(decoded);
+            if (!matcher.find()) {
+                return;
+            }
+            String projectId = matcher.group(1);
+            String source = "monopoly_exchange_mappage";
+            Matcher sourceMatcher = Pattern.compile("[?&]source=([^&]+)").matcher(decoded);
+            if (sourceMatcher.find()) {
+                source = sourceMatcher.group(1);
+            }
+            JSONObject jo = monopolyResponse(AntForestRpcCall.queryMonopolyTreeForExchange(projectId, source));
+            if (MessageUtil.checkResultCode(TAG, jo)) {
+                Log.record("新保护地🌲访问保护地页面[" + title + "]#projectId=" + projectId);
+            }
+            TimeUtil.sleep(500);
+        } catch (Throwable t) {
+            Log.err(TAG, "monopolyVisitProtectExchange err:", t);
+        }
     }
 
     /* 新版保护地任务是否在配置的黑名单里（键统一剥掉标题末尾的 "(n/N)" 次数后缀） */

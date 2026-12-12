@@ -560,12 +560,6 @@ public final class DdAccountSwitchBridge {
             } catch (Throwable ignored) {
             }
             try {
-                Field uiThreadField = Activity.class.getDeclaredField("mUiThread");
-                uiThreadField.setAccessible(true);
-                uiThreadField.set(this, Looper.getMainLooper().getThread());
-            } catch (Throwable ignored) {
-            }
-            try {
                 Field handlerField = Activity.class.getDeclaredField("mHandler");
                 handlerField.setAccessible(true);
                 handlerField.set(this, mainHandler);

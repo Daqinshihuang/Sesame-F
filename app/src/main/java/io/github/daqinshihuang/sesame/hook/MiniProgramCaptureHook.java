@@ -36,6 +36,7 @@ import org.json.JSONObject;
 import io.github.daqinshihuang.sesame.util.compat.XC_MethodHook;
 import io.github.daqinshihuang.sesame.util.compat.XposedBridge;
 import io.github.daqinshihuang.sesame.util.XHelpers;
+import io.github.daqinshihuang.sesame.model.task.antGame.GameCaptureExtractor;
 import io.github.daqinshihuang.sesame.model.task.antGame.MiniGameVendorReporter;
 import io.github.daqinshihuang.sesame.util.ClassUtil;
 import io.github.daqinshihuang.sesame.util.Log;
@@ -89,6 +90,8 @@ public final class MiniProgramCaptureHook {
 
     /** HttpURLConnection -> 请求体缓存（弱引用防泄漏） */
     private static final Map<Object, String> hucReqBodyMap =
+            Collections.synchronizedMap(new WeakHashMap<Object, String>());
+    private static final Map<Object, String> hucRequestRefererMap =
             Collections.synchronizedMap(new WeakHashMap<Object, String>());
     private static final Map<Object, Boolean> hucOutWrapped =
             Collections.synchronizedMap(new WeakHashMap<Object, Boolean>());
@@ -386,9 +389,7 @@ public final class MiniProgramCaptureHook {
                     String method = safeToString(XHelpers.callMethod(request, "method"));
                     String headers = extractOkHttpHeaders(request);
                     String bodyStr = peekOkHttpRequestBody(XHelpers.callMethod(request, "body"));
-                    if (url.contains("shryou.com") && !bodyStr.isEmpty()) {
-                        MiniGameVendorReporter.observeTraffic(url, bodyStr);
-                    }
+                    observeGameTraffic(url, bodyStr, headers);
                     String params = combineHeadersAndBody(headers, bodyStr);
                     enqueuePending("OKHTTP:" + url, "OKHTTP " + (method.isEmpty() ? "?" : method) + " " + url, params);
                 } catch (Throwable t) {
@@ -785,9 +786,7 @@ public final class MiniProgramCaptureHook {
                         if (url.isEmpty() || !isGameAnyUrl(url)) {
                             return;
                         }
-                        if (url.contains("shryou.com")) {
-                            MiniGameVendorReporter.observeTraffic(url, paramsStr);
-                        }
+                        observeGameTraffic(url, paramsStr, paramsStr);
                         writeRecord(String.valueOf(System.currentTimeMillis()),
                                 "CRV_PROXY.handleRequest " + url, paramsStr, "");
                     } catch (Throwable ignored) {
@@ -833,9 +832,7 @@ public final class MiniProgramCaptureHook {
                         if (url.isEmpty()) {
                             return;
                         }
-                        if (url.contains("shryou.com")) {
-                            MiniGameVendorReporter.observeTraffic(url, summary);
-                        }
+                        observeGameTraffic(url, summary, summary);
                         Object cb = CLS_XRIVER_REQ_PROXY.equals(className) ? null : findBridgeCallback(p.args);
                         String methodLine = "BRIDGE[" + shortCls + "." + mn + "] " + url;
                         if (cb != null) {
@@ -960,9 +957,7 @@ public final class MiniProgramCaptureHook {
                     String method = safeToString(callNoArg(req, "getRequestMethod"));
                     Object reqDataObj = callNoArg(req, "getReqData");
                     String body = (reqDataObj instanceof byte[]) ? formatPayloadBytes((byte[]) reqDataObj) : "";
-                    if (url.contains("shryou.com") && !body.isEmpty()) {
-                        MiniGameVendorReporter.observeTraffic(url, body);
-                    }
+                    observeGameTraffic(url, body, extractAlipayRequestHeaders(req));
                     enqueuePending("H5NET:" + url, "H5_NET " + (method.isEmpty() ? "?" : method) + " " + url, body);
                 } catch (Throwable ignored) {
                 } finally {
@@ -1191,9 +1186,7 @@ public final class MiniProgramCaptureHook {
         if (params.isEmpty() && !"GET".equalsIgnoreCase(method)) {
             return;
         }
-        if (url.contains("shryou.com") && !body.isEmpty()) {
-            MiniGameVendorReporter.observeTraffic(url, body);
-        }
+        observeGameTraffic(url, body, headers);
         writeRecord(String.valueOf(System.currentTimeMillis()),
                 tag + " " + (method.isEmpty() ? "?" : method) + " " + url, params, "");
     }
@@ -1300,9 +1293,7 @@ public final class MiniProgramCaptureHook {
         String body = (bodyObj instanceof byte[]) ? formatPayloadBytes((byte[]) bodyObj) : safeToString(bodyObj);
         String headers = extractAlipayRequestHeaders(req);
         String params = combineHeadersAndBody(headers, body);
-        if (url.contains("shryou.com") && !body.isEmpty()) {
-            MiniGameVendorReporter.observeTraffic(url, body);
-        }
+        observeGameTraffic(url, body, headers);
         writeRecord(String.valueOf(System.currentTimeMillis()),
                 "RV_REQ " + (method.isEmpty() ? "?" : method) + " " + url, params, "");
     }
@@ -1399,9 +1390,7 @@ public final class MiniProgramCaptureHook {
         if (!url.isEmpty() && !isGameAnyUrl(url)) {
             return;
         }
-        if (url.contains("shryou.com") && !paramsStr.isEmpty()) {
-            MiniGameVendorReporter.observeTraffic(url, paramsStr);
-        }
+        observeGameTraffic(url, paramsStr, paramsStr);
         writeRecord(String.valueOf(System.currentTimeMillis()),
                 tag + "[" + apiName + "] " + url, paramsStr, "");
     }
@@ -1478,6 +1467,23 @@ public final class MiniProgramCaptureHook {
         try {
             outCount = XposedBridge.hookAllMethods(clazz, "getOutputStream", new XC_MethodHook() {
                 @Override
+                protected void beforeHookedMethod(MethodHookParam p) {
+                    if (Boolean.TRUE.equals(IN_HOOK.get()) || !isDebugOn()
+                            || !(p.thisObject instanceof HttpURLConnection)) {
+                        return;
+                    }
+                    try {
+                        HttpURLConnection conn = (HttpURLConnection) p.thisObject;
+                        URL u = conn.getURL();
+                        String url = u == null ? "" : u.toString();
+                        if (isGameHttpUrl(url)) {
+                            hucRequestRefererMap.put(conn, requestReferer(conn));
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+
+                @Override
                 protected void afterHookedMethod(MethodHookParam p) {
                     if (Boolean.TRUE.equals(IN_HOOK.get()) || !isDebugOn()) {
                         return;
@@ -1500,7 +1506,11 @@ public final class MiniProgramCaptureHook {
                         if (Boolean.TRUE.equals(hucOutWrapped.put(conn, Boolean.TRUE))) {
                             return;
                         }
-                        p.setResult(new CapturingOutputStream((OutputStream) res, conn, url));
+                        String referer = hucRequestRefererMap.remove(conn);
+                        if (referer == null) {
+                            referer = requestReferer(conn);
+                        }
+                        p.setResult(new CapturingOutputStream((OutputStream) res, conn, url, referer));
                     } catch (Throwable ignored) {
                     } finally {
                         IN_HOOK.remove();
@@ -1658,9 +1668,7 @@ public final class MiniProgramCaptureHook {
                         String url = jo.optString("u", "");
                         String req = clip(deepPrettyJson(jo.optString("q", "")));
                         String resp = clip(deepPrettyJson(jo.optString("r", "")));
-                        if (url.contains("shryou.com") && !req.isEmpty()) {
-                            MiniGameVendorReporter.observeTraffic(url, req);
-                        }
+                        observeGameTraffic(url, req);
                         writeRecord(String.valueOf(System.currentTimeMillis()),
                                 type + " " + method + " " + url, req, resp);
                         // 消费掉内部抓包消息，不干扰页面控制台
@@ -1682,12 +1690,14 @@ public final class MiniProgramCaptureHook {
         private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         private final Object conn;
         private final String url;
+        private final String referer;
         private boolean flushed = false;
 
-        CapturingOutputStream(OutputStream out, Object conn, String url) {
+        CapturingOutputStream(OutputStream out, Object conn, String url, String referer) {
             super(out);
             this.conn = conn;
             this.url = url;
+            this.referer = referer;
         }
 
         @Override
@@ -1727,9 +1737,7 @@ public final class MiniProgramCaptureHook {
                 flushed = true;
                 String body = formatPayloadBytes(buffer.toByteArray());
                 hucReqBodyMap.put(conn, body);
-                if (url.contains("shryou.com") && !body.isEmpty()) {
-                    MiniGameVendorReporter.observeTraffic(url, body);
-                }
+                observeGameTraffic(url, body, referer);
             }
         }
     }
@@ -1882,6 +1890,28 @@ public final class MiniProgramCaptureHook {
                 + "\n方法: " + (methodLine == null ? "" : methodLine)
                 + "\n参数: " + (params == null ? "" : params)
                 + "\n数据: " + (data == null ? "" : data) + "\n");
+    }
+
+    private static String requestReferer(HttpURLConnection conn) {
+        try {
+            return safeToString(conn.getRequestProperty("referer"));
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static void observeGameTraffic(String url, String body) {
+        observeGameTraffic(url, body, "");
+    }
+
+    private static void observeGameTraffic(String url, String body, String context) {
+        if (url == null || body == null || body.isEmpty()) {
+            return;
+        }
+        if (url.contains("shryou.com")) {
+            MiniGameVendorReporter.observeTraffic(url, body);
+        }
+        GameCaptureExtractor.learn(url, body, context);
     }
 
     private static String combineHeadersAndBody(String headers, String body) {

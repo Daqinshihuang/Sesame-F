@@ -12,6 +12,7 @@ import io.github.daqinshihuang.sesame.data.ModelGroup;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.daqinshihuang.sesame.data.task.ModelTask;
 import io.github.daqinshihuang.sesame.util.Log;
+import io.github.daqinshihuang.sesame.util.TimeUtil;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -85,6 +86,9 @@ public class OtherTask extends ModelTask {
             }
             if (jSONArrayOptJSONArray != null) {
                 for (int i = 0; i < jSONArrayOptJSONArray.length(); i++) {
+                    if (i > 0) {
+                        sleep(1500 + (long) (Math.random() * 1000));
+                    }
                     JSONObject jSONObjectOptJSONObject5 = jSONArrayOptJSONArray.optJSONObject(i);
                     if (jSONObjectOptJSONObject5 != null && "init".equals(jSONObjectOptJSONObject5.optString("taskStatus")) && !"eventPush".equals(jSONObjectOptJSONObject5.optString("advanceType"))) {
                         JSONObject jSONObjectOptJSONObject6 = jSONObjectOptJSONObject5.optJSONObject("displayInfo");
@@ -135,11 +139,7 @@ public class OtherTask extends ModelTask {
         return jSONObject != null && (jSONObject.optBoolean("success") || jSONObject.optBoolean("isSuccess") || "SUCCESS".equalsIgnoreCase(jSONObject.optString("resultCode")) || "200".equals(jSONObject.optString("resultCode")) || "处理成功".equals(jSONObject.optString("desc")));
     }
 
-    private static void sleep(long j) {
-        try {
-            Thread.sleep(j);
-        } catch (InterruptedException unused) {
-            Thread.currentThread().interrupt();
-        }
+    private static void sleep(long millis) {
+        TimeUtil.sleep(millis);
     }
 }

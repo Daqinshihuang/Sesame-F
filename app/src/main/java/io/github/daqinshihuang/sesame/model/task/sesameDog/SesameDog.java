@@ -32,8 +32,10 @@ import java.io.OutputStreamWriter;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * 芝麻粒乐游记(芝麻狗)自动任务。
@@ -72,6 +74,8 @@ public class SesameDog extends ModelTask {
 
     /** 自动切换城市, 把每个记录都刷到当日上限 */
     private BooleanModelField autoSwitchCity;
+    /** 自动完成前进途中弹出的浏览/点击类活动任务 */
+    private BooleanModelField autoDoTask;
     /** 单城市前进次数上限保护 */
     private IntegerModelField maxForwardPerCity;
 
@@ -90,6 +94,7 @@ public class SesameDog extends ModelTask {
 
     public SesameDog() {
         autoSwitchCity = new BooleanModelField("autoSwitchCity", "自动切换城市刷到上限", true);
+        autoDoTask = new BooleanModelField("autoDoTask", "自动完成活动任务弹窗(浏览/点击类)", true);
         maxForwardPerCity = new IntegerModelField("maxForwardPerCity", "单城市前进次数上限(保护)",
                 DEFAULT_FORWARD_LIMIT, 1, HARD_FORWARD_LIMIT);
     }
@@ -98,6 +103,7 @@ public class SesameDog extends ModelTask {
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
         modelFields.addField(autoSwitchCity);
+        modelFields.addField(autoDoTask);
         modelFields.addField(maxForwardPerCity);
         return modelFields;
     }
@@ -172,7 +178,12 @@ public class SesameDog extends ModelTask {
                     + " 活动积分=" + (points < 0 ? "?" : String.valueOf(points))
                     + " 单次消耗=" + unit);
             if (!"PLAYING".equals(nodeState)) {
-                Log.record("芝麻粒乐游记⏸️ 当前节点状态=" + nodeState + ", 本次不前进");
+                if ("INITIALIZE".equals(nodeState)) {
+                    Log.record("芝麻粒乐游记: 当前节点状态=" + nodeState + "，该账号还没有开始玩，"
+                            + "请先在支付宝打开芝麻粒乐游记玩一次(走到第一站)再执行本任务");
+                } else {
+                    Log.record("芝麻粒乐游记⏸️ 当前节点状态=" + nodeState + ", 本次不前进");
+                }
                 flushDebug(0, 0);
                 return;
             }
@@ -279,6 +290,7 @@ public class SesameDog extends ModelTask {
     /** 把一条游玩记录刷到服务端上限(或安全上限)。 */
     private DrainResult drain(Record rec, int remain, int unit) {
         DrainResult out = new DrainResult();
+        Set<String> handledTasks = new HashSet<>();
         for (int i = 0; i < remain; i++) {
             MtopSender.Result r = SesameDogRpcCall.forward(rec.playingId);
             if (r == null) {
@@ -289,7 +301,9 @@ public class SesameDog extends ModelTask {
             if (r.ok) {
                 out.done++;
                 rec.drained++;
-                String state = progressOf(r.body());
+                JSONObject forwardBody = r.body();
+                handleForwardPopups(forwardBody, handledTasks, out);
+                String state = progressOf(forwardBody);
                 if (!StringUtil.isEmpty(state)) {
                     out.lastState = state;
                 }
@@ -319,6 +333,7 @@ public class SesameDog extends ModelTask {
         if (out.done > 0) {
             Log.record("芝麻粒乐游记: " + rec.label() + " 前进 " + out.done + " 次(站点进度 +"
                     + out.done * 5 + ", 活动积分 -" + out.done * unit + ")"
+                    + (out.tasksDone > 0 ? ", 自动完成任务 " + out.tasksDone + " 个" : "")
                     + (StringUtil.isEmpty(out.lastState) ? "" : " | " + out.lastState));
         }
         if (!out.reachedLimit && !out.stopByPoints && !out.hardFail && out.done >= remain && remain > 0) {
@@ -326,6 +341,88 @@ public class SesameDog extends ModelTask {
                     + " 次)但服务端未报上限; 该记录真实上限更大, 需要继续请调大「单城市前进次数上限」");
         }
         return out;
+    }
+
+    /**
+     * 处理 forward 返回里的任务弹窗/关卡事件。
+     *
+     * <p>真机现场: 走到「通行证」节点时 forward 仍返回成功, 但同时带出
+     * {@code showTaskPopup=true + taskPopupInfo(taskType=BROWSE_PAGE)}。
+     * 这里仅自动处理已验证支持的浏览/点击任务, 完成后继续下一次前进。
+     */
+    private void handleForwardPopups(JSONObject body, Set<String> handled, DrainResult out) {
+        if (body == null || !autoDoTask.getValue()) {
+            return;
+        }
+        JSONObject event = body.optJSONObject("eventInfo");
+        String eventId = event == null ? "" : event.optString("eventId");
+        if (!StringUtil.isEmpty(eventId)) {
+            // 卡片/关卡事件由活动页自行结算, 不走任务中心的 preDone/done, 这里只记录
+            Log.record("芝麻粒乐游记: 关卡事件 " + eventId + " " + event.optString("eventType"));
+        }
+        JSONObject popup = body.optJSONObject("taskPopupInfo");
+        if (popup == null) {
+            return;
+        }
+        String taskId = popup.optString("taskId");
+        if (StringUtil.isEmpty(taskId) || !handled.add("task:" + taskId)) {
+            return;
+        }
+        String type = popup.optString("taskType");
+        String title = popup.optString("taskTitle");
+        if (!"BROWSE_PAGE".equals(type) && !"LINK_CLICK".equals(type)) {
+            Log.record("芝麻粒乐游记: 跳过不支持自动处理的任务弹窗 " + title
+                    + "(" + type + ", 任务 " + taskId + ")");
+            return;
+        }
+        long waitMs = waitMsOf(title, type);
+        Log.record("芝麻粒乐游记: 发现任务弹窗: " + title + "(" + type + ", 任务 " + taskId
+                + "), 自动完成并继续前进");
+        MtopSender.Result pre = SesameDogRpcCall.preDoneTask(taskId);
+        debug("preDone:" + taskId, describeRaw(pre));
+        if (pre == null || !pre.ok) {
+            Log.record("芝麻粒乐游记: 任务开始上报失败(" + title + "): "
+                    + (pre == null ? "无响应" : pre.brief() + " | " + pre.note) + ", 跳过完成上报");
+            return;
+        }
+        // 与上游 completeTask 一样限制单次停留上限, 避免异常标题造成长时间阻塞
+        TimeUtil.sleep(Math.max(0L, Math.min(waitMs, 20000L)));
+        MtopSender.Result done = SesameDogRpcCall.doneTask(taskId);
+        debug("done:" + taskId, describeRaw(done));
+        if (done != null && done.ok) {
+            out.tasksDone++;
+            Log.record("芝麻粒乐游记: 任务已完成: " + title + "(" + taskId + ")");
+        } else {
+            Log.record("芝麻粒乐游记: 任务未完成: " + title + "(" + taskId + "): "
+                    + (done == null ? "无响应" : done.brief() + " | " + done.note));
+        }
+    }
+
+    /** 从「浏览商品5秒」这类标题里取停留时长; 解析不到按 5 秒处理。 */
+    private static long waitMsOf(String title, String type) {
+        int seconds = 5;
+        if (!StringUtil.isEmpty(title)) {
+            StringBuilder digits = new StringBuilder();
+            for (int i = 0; i < title.length(); i++) {
+                char c = title.charAt(i);
+                if (c >= '0' && c <= '9') {
+                    digits.append(c);
+                } else if (digits.length() > 0) {
+                    break;
+                }
+            }
+            if (digits.length() > 0) {
+                try {
+                    seconds = Integer.parseInt(digits.toString());
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        if (seconds <= 0) {
+            seconds = 5;
+        }
+        // 服务端按 preDone/done 的时间差判定, 多留 0.8s 避免临界失败
+        return seconds * 1000L + 800L;
     }
 
     private List<Record> listRecords() {
@@ -638,6 +735,7 @@ public class SesameDog extends ModelTask {
     private static final class DrainResult {
 
         int done;
+        int tasksDone;
         boolean reachedLimit;
         boolean stopByPoints;
         boolean hardFail;

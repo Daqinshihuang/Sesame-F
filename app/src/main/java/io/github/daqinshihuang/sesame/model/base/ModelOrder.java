@@ -13,6 +13,8 @@ import io.github.daqinshihuang.sesame.model.task.antBookRead.AntBookRead;
 import io.github.daqinshihuang.sesame.model.task.antDodo.AntDodo;
 import io.github.daqinshihuang.sesame.model.task.antFarm.AntFarm;
 import io.github.daqinshihuang.sesame.model.task.antForest.AntForestV2;
+import io.github.daqinshihuang.sesame.model.task.friend.FriendAddModel;
+import io.github.daqinshihuang.sesame.model.task.friend.FriendCleanupModel;
 import io.github.daqinshihuang.sesame.model.task.antMember.AntMember;
 import io.github.daqinshihuang.sesame.model.task.antOcean.AntOcean;
 import io.github.daqinshihuang.sesame.model.task.antOrchard.AntOrchard;
@@ -26,6 +28,7 @@ import io.github.daqinshihuang.sesame.model.task.greenFinance.GreenFinance;
 import io.github.daqinshihuang.sesame.model.task.healthIslandRewards.HealthIslandRewards;
 import io.github.daqinshihuang.sesame.model.task.localTheme.LocalTheme;
 import io.github.daqinshihuang.sesame.model.task.luckCard.LuckCardStatus;
+import io.github.daqinshihuang.sesame.model.task.manual.ManualTaskModel;
 import io.github.daqinshihuang.sesame.model.task.omegakoiTown.OmegakoiTown;
 import io.github.daqinshihuang.sesame.model.task.other.OtherTask;
 import io.github.daqinshihuang.sesame.model.task.friendManage.FriendManage;
@@ -46,6 +49,7 @@ public class ModelOrder {
     static {
         clazzList.add(BaseModel.class);
         clazzList.add(AntForestV2.class);
+        clazzList.add(FriendCleanupModel.class);
         clazzList.add(AncientTree.class);
         clazzList.add(AntFarm.class);
         clazzList.add(AntStall.class);
@@ -63,7 +67,9 @@ public class ModelOrder {
         clazzList.add(ConsumeGold.class);
         clazzList.add(goldenbeans.class);
         clazzList.add(OtherTask.class);
+        clazzList.add(ManualTaskModel.class);
         clazzList.add(FriendManage.class);
+        clazzList.add(FriendAddModel.class);
         clazzList.add(VideoRewards.class);
         clazzList.add(YouthPrivilege.class);
         clazzList.add(DayDaySave.class);

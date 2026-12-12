@@ -118,7 +118,12 @@ final class AntForestWater {
                 }
                 TimeUtil.sleep(1500);
 
-                String resultCode = jo.getString("resultCode");
+                String resultCode = jo.optString("resultCode", "");
+                if (resultCode.isEmpty()) {
+                    Log.forest("好友浇水🚿响应异常: " + jo.optString("error", "无错误码") + " " + jo.optString("resultDesc", ""));
+                    Log.i(TAG, "好友浇水响应: " + jo);
+                    break label;
+                }
                 switch (resultCode) {
                     case "SUCCESS":
                         //记录浇水次数

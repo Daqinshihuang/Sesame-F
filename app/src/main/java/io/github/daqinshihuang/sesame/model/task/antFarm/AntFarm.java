@@ -5331,6 +5331,29 @@ public class AntFarm extends ModelTask {
         public int toolCount, toolHoldLimit;
     }
 
+    /** 手动执行一次遣返小鸡，沿用当前遣返方式与好友名单。 */
+    public void manualSendBackAnimal() {
+        try {
+            sendBackAnimal();
+            Log.record("手动任务🐤已触发遣返小鸡");
+        } catch (Throwable t) {
+            Log.err(TAG, "manualSendBackAnimal err:", t);
+        }
+    }
+
+    /** 手动执行一轮庄园游戏改分，忽略自动开关与时间范围，保留单局轮次上限。 */
+    public void manualFarmGame() {
+        try {
+            recordFarmGame(GameType.starGame);
+            recordFarmGame(GameType.jumpGame);
+            recordFarmGame(GameType.flyGame);
+            recordFarmGame(GameType.hitGame);
+            Log.record("手动任务🎮已触发庄园游戏改分");
+        } catch (Throwable t) {
+            Log.err(TAG, "manualFarmGame err:", t);
+        }
+    }
+
     public interface HireAnimalType {
 
         int NONE = 0;

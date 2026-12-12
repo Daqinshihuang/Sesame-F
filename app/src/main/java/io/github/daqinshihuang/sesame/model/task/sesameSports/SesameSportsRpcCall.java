@@ -54,6 +54,10 @@ public class SesameSportsRpcCall {
     public static final String API_QUERY_AWARD = "mtop.alisports.play.dog.common.queryAward";
     public static final String API_CHOOSE_AWARD = "mtop.alisports.play.dog.common.chooseAwardPlay";
     public static final String API_TASK_MODULE = "mtop.alisports.messi.taskcenter.getTaskModuleInfo";
+    /** 任务开始上报: 浏览类任务先报 preDone, 停留够 browseTime 后再报 done。 */
+    public static final String API_TASK_PRE_DONE = "mtop.alisports.messi.taskcenter.preDone";
+    /** 任务完成上报: 请求体只有 taskId。 */
+    public static final String API_TASK_DONE = "mtop.alisports.activity.taskcenter.done";
 
     /**
      * 任务奖励(体力/卡币)领取接口。
@@ -268,6 +272,35 @@ public class SesameSportsRpcCall {
     }
 
     /**
+     * 上报「开始做任务」。浏览类任务必须与 {@link #doneTask(String)} 配对,
+     * 两次调用间隔要达到任务要求的浏览秒数。
+     */
+    public static MtopSender.Result preDoneTask(final String taskId) {
+        return taskStateCall(API_TASK_PRE_DONE, taskId);
+    }
+
+    /** 上报「任务完成」。 */
+    public static MtopSender.Result doneTask(final String taskId) {
+        return taskStateCall(API_TASK_DONE, taskId);
+    }
+
+    private static MtopSender.Result taskStateCall(final String api, final String taskId) {
+        return withToken(new TokenCall() {
+            @Override
+            public MtopSender.Result run(String token) {
+                try {
+                    JSONObject data = new JSONObject();
+                    data.put("taskId", taskId == null ? "" : taskId);
+                    return MtopSender.send(api, VERSION, data.toString(), true, authHeaders(token));
+                } catch (Throwable t) {
+                    Log.err(TAG, "taskStateCall err: " + api, t);
+                    return null;
+                }
+            }
+        });
+    }
+
+    /**
      * 领取某个已完成任务的奖励。抓包实测: 请求体只有 taskId, 且必须带 wua 签名。
      * token 失效时会自动作废缓存重试一次。
      */
@@ -326,22 +359,26 @@ public class SesameSportsRpcCall {
         public final String pitId;
         public final String type;
         public final String title;
+        public final String subHead;
         public final String status;
         public final int reward;
         public final int finishCount;
         public final int goalFinishCount;
+        public final int browseTime;
         public final boolean online;
 
-        TaskItem(String taskId, String pitId, String type, String title, String status, int reward,
-                 int finishCount, int goalFinishCount, boolean online) {
+        TaskItem(String taskId, String pitId, String type, String title, String subHead, String status, int reward,
+                 int finishCount, int goalFinishCount, int browseTime, boolean online) {
             this.taskId = taskId;
             this.pitId = pitId;
             this.type = type;
             this.title = title;
+            this.subHead = subHead;
             this.status = status;
             this.reward = reward;
             this.finishCount = finishCount;
             this.goalFinishCount = goalFinishCount;
+            this.browseTime = browseTime;
             this.online = online;
         }
 
@@ -360,10 +397,35 @@ public class SesameSportsRpcCall {
             return done() && !claimed() && online;
         }
 
+        /**
+         * 是否能靠「preDone → 等浏览秒数 → done」自动完成。
+         *
+         * <p>真机实测仅 BROWSE_PAGE 与 LINK_CLICK 可以; 外部页面/首页访问必须由目标页面上报,
+         * 下单类和多日游玩类也需要真实行为, 均不在这里硬做。
+         */
+        public boolean autoCompletable() {
+            if (!online || done() || claimed()) {
+                return false;
+            }
+            switch (type) {
+                case "BROWSE_PAGE":
+                case "LINK_CLICK":
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        /** preDone 到 done 之间需要停留的毫秒数。 */
+        public long browseWaitMs() {
+            int seconds = browseTime > 0 ? browseTime : 3;
+            return seconds * 1000L + 800L;
+        }
+
         @Override
         public String toString() {
             return title + "[" + type + ", " + reward + "体力, 完成 " + finishCount + "/" + goalFinishCount
-                    + ", status=" + status + "]";
+                    + ", status=" + status + ", 浏览=" + browseTime + "s]";
         }
     }
 
@@ -394,9 +456,12 @@ public class SesameSportsRpcCall {
                     continue;
                 }
                 String sub = task.optString("subAddInfo");
+                JSONObject taskData = task.optJSONObject("taskData");
+                int browseTime = taskData == null ? 0 : toInt(taskData.optString("browseTime"), 0);
                 list.add(new TaskItem(id, task.optString("pitId"), task.optString("taskType"),
-                        task.optString("taskMainHead"), task.optString("status"), rewardOf(sub),
-                        toInt(task.optString("finishCount"), 0), toInt(task.optString("goalFinishCount"), 0),
+                        task.optString("taskMainHead"), task.optString("taskSubHead"), task.optString("status"),
+                        rewardOf(sub), toInt(task.optString("finishCount"), 0),
+                        toInt(task.optString("goalFinishCount"), 0), browseTime,
                         "1".equals(task.optString("taskOnlineStatus"))));
             }
         }

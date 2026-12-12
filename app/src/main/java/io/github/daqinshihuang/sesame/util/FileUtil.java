@@ -32,6 +32,8 @@ public class FileUtil {
     public static final File LOG_DIRECTORY_FILE = getLogDirectoryFile();
     /** 宿主私有目录下的同名子目录，只放凭据类文件（令牌等），共享目录的替代 */
     private static volatile File privateDirectoryFile;
+    /** UI 进程没有 UserIdMap.currentUid，用最近一次 ConfigV2.load 的账号定位其数据目录。 */
+    private static volatile String lastConfigUserId;
     private static File cityCodeFile;
     private static File wuaFile;
     
@@ -468,6 +470,7 @@ public class FileUtil {
     }
     
     public static File getDefaultConfigV2File() {
+        lastConfigUserId = null;
         return new File(MAIN_DIRECTORY_FILE, "config_v2.json");
     }
     
@@ -476,6 +479,9 @@ public class FileUtil {
     }
     
     public static File getConfigV2File(String userId) {
+        if (isSafeUserId(userId)) {
+            lastConfigUserId = userId;
+        }
         File file = getFile(getUserDataDirectoryFile(userId), "config_v2.json");
         if (!file.exists() && isSafeUserId(userId)) {
             File oldFile = new File(CONFIG_DIRECTORY_FILE, "config_v2-" + userId + ".json");
@@ -544,6 +550,10 @@ public class FileUtil {
     
     public static File getFriendIdMapFile(String userId) {
         return getFile(getUserDataDirectoryFile(userId), "friend.json");
+    }
+
+    public static File getGameSpecsFile(String userId) {
+        return getFile(getUserDataDirectoryFile(userId), "gameSpecs.json");
     }
     
     public static File runtimeInfoFile(String userId) {
@@ -811,15 +821,67 @@ public class FileUtil {
         return friendWatchFile;
     }
 
-    /** 按账号隔离的好友统计文件：sesame/<userId>/friendWatch.json */
+    /** 按账号隔离的好友统计文件：sesame-F/config/<userId>/friendWatch.json */
     public static File getFriendWatchFile(String userId) {
-        File file = new File(CONFIG_DIRECTORY_FILE + "/" + userId, "friendWatch.json");
+        File file = getAccountDataFile(userId, "friendWatch.json");
         if (file.exists() && file.isDirectory()) {
             file.delete();
         }
         return file;
     }
-    
+
+    /** 当前运行账号；UI 进程回退到 ConfigV2 最近加载的账号，不使用其它账号的数据兜底。 */
+    public static String getCurrentDataUserId() {
+        String uid = io.github.daqinshihuang.sesame.util.idMap.UserIdMap.getCurrentUid();
+        if (isSafeUserId(uid)) {
+            return uid;
+        }
+        return isSafeUserId(lastConfigUserId) ? lastConfigUserId : "";
+    }
+
+    /** 账号私有数据文件；未识别账号使用独立的 default 目录，绝不写上游的全局文件。 */
+    public static File getAccountDataFile(String userId, String name) {
+        File dir = isSafeUserId(userId)
+                ? getUserDataDirectoryFile(userId) : new File(CONFIG_DIRECTORY_FILE, "default");
+        return getFile(dir, name);
+    }
+
+    private static File getCurrentAccountDataFile(String name) {
+        return getAccountDataFile(getCurrentDataUserId(), name);
+    }
+
+    public static File getFriendCleanupFile() {
+        return getCurrentAccountDataFile("friendCleanup.json");
+    }
+
+    public static File getFriendCleanupFile(String userId) {
+        return getAccountDataFile(userId, "friendCleanup.json");
+    }
+
+    public static File getFriendAddCandidatesFile() {
+        return getCurrentAccountDataFile("friendAddCandidates.json");
+    }
+
+    public static File getFriendAddCandidatesFile(String userId) {
+        return getAccountDataFile(userId, "friendAddCandidates.json");
+    }
+
+    public static File getFriendAddStateFile() {
+        return getCurrentAccountDataFile("friendAddState.json");
+    }
+
+    public static File getFriendAddStateFile(String userId) {
+        return getAccountDataFile(userId, "friendAddState.json");
+    }
+
+    public static File getFriendGroupListFile() {
+        return getCurrentAccountDataFile("friendGroupList.json");
+    }
+
+    public static File getFriendGroupListFile(String userId) {
+        return getAccountDataFile(userId, "friendGroupList.json");
+    }
+
     public static File getWuaFile() {
         if (wuaFile == null) {
             wuaFile = new File(MAIN_DIRECTORY_FILE, "wua.list");

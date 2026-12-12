@@ -10,6 +10,7 @@ public enum ModelGroup {
 
     BASE("BASE", "基础", "svg/group/base.svg")
     , FOREST("FOREST", "森林", "svg/group/forest.svg")
+    , FRIEND("FRIEND", "好友", "svg/group/forest.svg")
     , PROTECT("PROTECT", "保护", "svg/group/forest.svg")
     , SPECIES("SPECIES", "物种", "svg/group/forest.svg")
     , OCEAN("OCEAN", "海洋", "svg/group/forest.svg")

@@ -95,8 +95,12 @@ public class OmegakoiTown extends ModelTask {
             String s = OmegakoiTownRpcCall.getUserTasks();
             JSONObject jo = new JSONObject(s);
             if (jo.optBoolean("success")) {
-                JSONObject result = jo.getJSONObject("result");
-                JSONArray tasks = result.getJSONArray("tasks");
+                JSONObject result = jo.optJSONObject("result");
+                JSONArray tasks = result == null ? null : result.optJSONArray("tasks");
+                if (tasks == null) {
+                    Log.i(TAG, "getUserTasks: success 但无任务数据");
+                    return;
+                }
                 for (int i = 0; i < tasks.length(); i++) {
                     jo = tasks.getJSONObject(i);
                     boolean done = jo.getBoolean("done");
@@ -121,7 +125,7 @@ public class OmegakoiTown extends ModelTask {
                     }
                 }
             } else {
-                Log.record(jo.getString("resultDesc"));
+                Log.record(jo.optString("resultDesc", ""));
                 Log.i(s);
             }
         } catch (Throwable t) {
@@ -141,11 +145,19 @@ public class OmegakoiTown extends ModelTask {
                 boolean signed = result.optBoolean("signed");
                 if (!signed) {
                     jo = new JSONObject(OmegakoiTownRpcCall.signIn());
-                    JSONObject diffItem = jo.getJSONObject("result").getJSONArray("diffItems").getJSONObject(0);
-                    int amount = diffItem.getInt("amount");
-                    String itemId = diffItem.getString("itemId");
-                    RewardType rewardType = RewardType.valueOf(itemId);
-                    Log.other("小镇签到[" + rewardType.rewardName() + "]#" + amount);
+                    JSONObject signResult = jo.optJSONObject("result");
+                    JSONArray diffItems = signResult == null ? null : signResult.optJSONArray("diffItems");
+                    JSONObject diffItem = diffItems == null ? null : diffItems.optJSONObject(0);
+                    if (diffItem != null) {
+                        int amount = diffItem.optInt("amount");
+                        String itemId = diffItem.optString("itemId", "");
+                        try {
+                            RewardType rewardType = RewardType.valueOf(itemId);
+                            Log.other("小镇签到[" + rewardType.rewardName() + "]#" + amount);
+                        } catch (IllegalArgumentException e) {
+                            Log.i(TAG, "小镇签到未知奖励类型: " + itemId);
+                        }
+                    }
                 }
             }
         } catch (Throwable t) {
@@ -158,8 +170,12 @@ public class OmegakoiTown extends ModelTask {
             String s = OmegakoiTownRpcCall.houseProduct();
             JSONObject jo = new JSONObject(s);
             if (jo.optBoolean("success")) {
-                JSONObject result = jo.getJSONObject("result");
-                JSONArray userHouses = result.getJSONArray("userHouses");
+                JSONObject result = jo.optJSONObject("result");
+                JSONArray userHouses = result == null ? null : result.optJSONArray("userHouses");
+                if (userHouses == null) {
+                    Log.i(TAG, "houseProduct: success 但无房屋数据");
+                    return;
+                }
                 for (int i = 0; i < userHouses.length(); i++) {
                     jo = userHouses.getJSONObject(i);
                     JSONObject extraInfo = jo.getJSONObject("extraInfo");
@@ -174,17 +190,26 @@ public class OmegakoiTown extends ModelTask {
                         long id = jo.getLong("id");
                         jo = new JSONObject(OmegakoiTownRpcCall.collect(houseId, id));
                         if (jo.optBoolean("success")) {
-                            HouseType houseType = HouseType.valueOf(houseId);
-                            String itemId = jo.getJSONObject("result").getJSONArray("rewards").getJSONObject(0)
-                                    .getString("itemId");
-                            RewardType rewardType = RewardType.valueOf(itemId);
-                            Log.other("小镇收金🌇[" + houseType.houseName() + "]#" + String.format("%.2f", amount)
-                                    + rewardType.rewardName());
+                            JSONObject collectResult = jo.optJSONObject("result");
+                            JSONArray rewards = collectResult == null ? null : collectResult.optJSONArray("rewards");
+                            JSONObject reward = rewards == null ? null : rewards.optJSONObject(0);
+                            String itemId = reward == null ? "" : reward.optString("itemId", "");
+                            if (itemId.isEmpty()) {
+                                continue;
+                            }
+                            try {
+                                HouseType houseType = HouseType.valueOf(houseId);
+                                RewardType rewardType = RewardType.valueOf(itemId);
+                                Log.other("小镇收金🌇[" + houseType.houseName() + "]#" + String.format("%.2f", amount)
+                                        + rewardType.rewardName());
+                            } catch (IllegalArgumentException e) {
+                                Log.i(TAG, "小镇收金未知类型: houseId=" + houseId + ", itemId=" + itemId);
+                            }
                         }
                     }
                 }
             } else {
-                Log.record(jo.getString("resultDesc"));
+                Log.record(jo.optString("resultDesc", ""));
                 Log.i(s);
             }
         } catch (Throwable t) {

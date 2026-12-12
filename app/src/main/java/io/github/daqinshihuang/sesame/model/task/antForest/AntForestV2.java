@@ -697,6 +697,26 @@ public class AntForestV2 extends ModelTask {
         }
     }
 
+    /** 手动执行一次 6 秒拼手速；模式关闭时按上游语义回落到兼容模式。 */
+    public void manualWhackMole(int games) {
+        try {
+            AntForestGame.manualWhackMole(games);
+            Log.record("手动任务🎮已触发森林打地鼠");
+        } catch (Throwable t) {
+            Log.err(TAG, "manualWhackMole err:", t);
+        }
+    }
+
+    /** 手动执行一次能量雨，不强制兑换能量雨卡。 */
+    public void manualEnergyRain() {
+        try {
+            AntForestGame.manualEnergyRain();
+            Log.record("手动任务🌧️已触发能量雨");
+        } catch (Throwable t) {
+            Log.err(TAG, "manualEnergyRain err:", t);
+        }
+    }
+
     /** 每页条数：200 条/页；普通账号当日明细 1~2 页即可翻完，翻页在 reachedOlder 处提前结束。 */
     private static final int ENERGY_RECORD_PAGE_SIZE = 200;
 

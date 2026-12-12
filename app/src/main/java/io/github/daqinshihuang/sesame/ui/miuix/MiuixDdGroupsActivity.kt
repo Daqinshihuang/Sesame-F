@@ -78,13 +78,10 @@ class MiuixDdGroupsActivity : MiuixBaseActivity() {
             addAction(DdHostEntry.ACTION_WATER_RANK_UPDATED)
         }
         runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                // 发送方是钉钉进程(不同 UID)，必须用 EXPORTED 才能收到；
-                // 钉钉侧发送时已 setPackage(模块包名)，其他应用无法定向伪造。
-                registerReceiver(cacheReceiver, filter, Context.RECEIVER_EXPORTED)
-            } else {
-                registerReceiver(cacheReceiver, filter)
-            }
+            // 发送方是钉钉进程(不同 UID)，必须用 EXPORTED；钉钉侧发送时已 setPackage(模块包名)。
+            androidx.core.content.ContextCompat.registerReceiver(
+                this, cacheReceiver, filter, androidx.core.content.ContextCompat.RECEIVER_EXPORTED
+            )
         }
         setAppContent { DdGroupsContent(this, config, userId, cacheReload.intValue) }
     }
@@ -97,7 +94,7 @@ class MiuixDdGroupsActivity : MiuixBaseActivity() {
 
     override fun onBackPressed() {
         persist()
-        finish()
+        super.onBackPressed()
     }
 
     /** 落盘并通知钉钉进程重载；群配置改动即时生效。 */

@@ -648,8 +648,8 @@ final class AntForestProp {
                         boolean hasExpireTime2 = jsonObject2.has("recentExpireTime");
                         if (hasExpireTime1 && hasExpireTime2) {
                             long endTime = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(durationTime1);
-                            long recentExpireTime = jsonObject2.getLong("recentExpireTime");
-                            if (endTime < recentExpireTime) {
+                            long recentExpireTime = jsonObject2.optLong("recentExpireTime", Long.MAX_VALUE);
+                            if (recentExpireTime != Long.MAX_VALUE && endTime < recentExpireTime) {
                                 return -1;
                             } else {
                                 return durationTime2 - durationTime1;

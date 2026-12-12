@@ -250,9 +250,11 @@ final class AntForestEnergy {
             }
             userHomeObject = new JSONObject(response);
             long end = System.currentTimeMillis();
-            long serverTime = userHomeObject.getLong("now");
-            // 对时偏差只反映本机时钟，喂给 offsetTimeMath 即可，不写日志
-            AntForestV2.offsetTimeMath.nextInteger((int) ((start + end) / 2 - serverTime));
+            long serverTime = userHomeObject.optLong("now", 0);
+            // 异常响应可能缺少 now，仅在拿到有效服务端时间时校准。
+            if (serverTime > 0) {
+                AntForestV2.offsetTimeMath.nextInteger((int) ((start + end) / 2 - serverTime));
+            }
             //兼容组队模式
             if (AntForestTeam.isTeam(userHomeObject)) {
                 JSONObject teamHomeResult = userHomeObject.optJSONObject("teamHomeResult");
@@ -287,8 +289,10 @@ final class AntForestEnergy {
             }
             userHomeObject = new JSONObject(response);
             long end = System.currentTimeMillis();
-            long serverTime = userHomeObject.getLong("now");
-            AntForestV2.offsetTimeMath.nextInteger((int) ((start + end) / 2 - serverTime));
+            long serverTime = userHomeObject.optLong("now", 0);
+            if (serverTime > 0) {
+                AntForestV2.offsetTimeMath.nextInteger((int) ((start + end) / 2 - serverTime));
+            }
             // 对时偏差喂给 offsetTimeMath 即可，不写日志
         } catch (Throwable t) {
             Log.printStackTrace(t);
@@ -329,6 +333,9 @@ final class AntForestEnergy {
         if (AntForestV2.hasErrorWait || io.github.daqinshihuang.sesame.model.base.TaskCommon.skipForestActionIfRestricted("收能量")) {
             return null;
         }
+        if (Status.hasFlagToday("forest::notFriend::" + userId)) {
+            return null;
+        }
         try {
             JSONObject userHomeObject = queryFriendHome(userId);
             if (userHomeObject != null) {
@@ -346,10 +353,22 @@ final class AntForestEnergy {
         }
         try {
             if (!MessageUtil.checkResultCode(TAG, userHomeObject)) {
+                String code = userHomeObject.optString("resultCode", "");
+                String memo = userHomeObject.optString("memo", "");
+                if ("302".equals(code) || "NOT_FRIEND".equals(code) || "非好友".equals(memo)) {
+                    if (!Status.hasFlagToday("forest::notFriend::" + userId)) {
+                        Status.flagToday("forest::notFriend::" + userId);
+                        Log.forest("[" + UserIdMap.getMaskName(userId) + "]已不是好友，今日不再尝试收取");
+                    }
+                }
                 return userHomeObject;
             }
 
-            long serverTime = userHomeObject.getLong("now");
+            long serverTime = userHomeObject.optLong("now", -1);
+            if (serverTime <= 0) {
+                Log.forest("[" + UserIdMap.getMaskName(userId) + "]好友主页无有效时间戳，本轮跳过");
+                return null;
+            }
             boolean isSelf = Objects.equals(userId, host.selfId);
             String userName;
             boolean isCollectEnergy;
@@ -751,13 +770,21 @@ final class AntForestEnergy {
                     return;
                 }
                 JSONObject jo = new JSONObject(rpcEntity.getResponseString());
-                String resultCode = jo.getString("resultCode");
+                String resultCode = jo.optString("resultCode", "");
                 if (!"SUCCESS".equalsIgnoreCase(resultCode)) {
                     if ("PARAM_ILLEGAL2".equals(resultCode)) {
-                        Log.forest("[" + username + "]" + "能量已被收取,取消重试 错误:" + jo.getString("resultDesc"));
+                        Log.forest("[" + username + "]" + "能量已被收取,取消重试 错误:" + jo.optString("resultDesc", ""));
                         return;
                     }
-                    Log.forest("[" + username + "]" + jo.getString("resultDesc"));
+                    String resultDesc = jo.optString("resultDesc", "");
+                    if (resultDesc.contains("手速") || resultDesc.contains("太频繁") || resultDesc.contains("稍后再试")) {
+                        long coolDown = TimeUtil.isEnergyPeakTime()
+                                ? 4500L + RandomUtil.nextInt(0, 3000)
+                                : 2500L + RandomUtil.nextInt(0, 2000);
+                        Log.forest("[" + username + "]限流提示[" + resultDesc + "]#冷却" + (coolDown / 1000) + "秒后重试");
+                        TimeUtil.sleep(coolDown);
+                    }
+                    Log.forest("[" + username + "]" + resultDesc);
                     if (tryCount < host.tryCountInt) {
                         collectEnergyEntity.setNeedRetry();
                         collectEnergy(collectEnergyEntity, username);

@@ -86,7 +86,7 @@ public class ConsumeGold extends ModelTask {
                 if (doubleCheck)
                     taskV2Index(taskSceneCode);
             } else {
-                Log.record(jo.getString("resultDesc"));
+                Log.record(jo.optString("resultDesc", ""));
                 Log.i(s);
             }
         } catch (Throwable t) {

@@ -489,6 +489,13 @@ public class AntForestRpcCall {
                 "[{\"projectId\":\"" + projectId + "\",\"source\":\"monopoly_exchange_mappage\",\"version\":\"20240704\"}]");
     }
 
+    /* 新版保护地任务前置访问：source 取自任务跳转链接。 */
+    public static String queryMonopolyTreeForExchange(String projectId, String source) {
+        String src = (source == null || source.isEmpty()) ? "monopoly_exchange_mappage" : source;
+        return ApplicationHook.requestString("alipay.antforest.forest.h5.queryTreeForExchange",
+                "[{\"projectId\":\"" + projectId + "\",\"source\":\"" + src + "\",\"version\":\"20240704\"}]");
+    }
+
     /* 新版保护地：兑换解锁证书，消耗能量；projectId 按数字下发，sToken 为 13 位毫秒时间戳 */
     public static String exchangeMonopolyTree(String projectId) {
         return ApplicationHook.requestString("alipay.antmember.forest.h5.exchangeTree",

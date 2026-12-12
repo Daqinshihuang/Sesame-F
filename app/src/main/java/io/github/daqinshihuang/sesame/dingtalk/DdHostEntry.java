@@ -494,11 +494,8 @@ public class DdHostEntry {
             filter.addAction(ACTION_QUERY_MEMBERS);
             filter.addAction(ACTION_QUERY_WATER_RANK);
             filter.addAction(ACTION_QUERY_SWITCH_ACCOUNTS);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                appContext.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
-            } else {
-                appContext.registerReceiver(receiver, filter);
-            }
+            androidx.core.content.ContextCompat.registerReceiver(appContext, receiver, filter,
+                    androidx.core.content.ContextCompat.RECEIVER_EXPORTED);
             DdRuntime.log("启动", "广播已注册");
         } catch (Throwable t) {
             Log.printStackTrace(t);

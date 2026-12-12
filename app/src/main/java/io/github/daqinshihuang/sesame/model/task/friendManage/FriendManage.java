@@ -81,7 +81,7 @@ public class FriendManage extends ModelTask {
 
     @Override
     public ModelGroup getGroup() {
-        return ModelGroup.OTHER;
+        return ModelGroup.FRIEND;
     }
 
     @Override

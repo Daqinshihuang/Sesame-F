@@ -206,7 +206,7 @@ public class ConfigV2 {
 
     /** 本进程是否有相对上次同步的字段级改动（供 UI 判断是否需要落盘/提示，不受磁盘未知键影响） */
     public static synchronized boolean hasFieldChanges() {
-        return !valueBaseline.isEmpty() && !collectChangedFields().isEmpty();
+        return !collectChangedFields().isEmpty();
     }
 
     public static synchronized Boolean save(String userId, Boolean force) {
@@ -560,7 +560,7 @@ public class ConfigV2 {
 
     /**
      * 收集本进程相对上次同步改过的字段（key = {@code modelCode|fieldCode}，值是值的浅拷贝，
-     * 便于重载磁盘内容后原样压回）。没有基线的字段一律不算本进程改动——宁可少合并，也不拿旧值覆盖新值。
+     * 便于重载磁盘内容后原样压回）。新增字段没有基线时与代码默认值比较，避免第一次修改无法落盘。
      */
     private static Map<String, Object> collectChangedFields() {
         Map<String, Object> changed = new LinkedHashMap<>();
@@ -571,7 +571,10 @@ public class ConfigV2 {
                 }
                 String key = fieldKey(modelEntry.getKey(), field.getCode());
                 String baseline = valueBaseline.get(key);
-                if (baseline == null || baseline.equals(stableValueText(field.getValue()))) {
+                if (baseline == null) {
+                    baseline = stableValueText(field.getDefaultValue());
+                }
+                if (baseline.equals(stableValueText(field.getValue()))) {
                     continue;
                 }
                 changed.put(key, copyFieldValue(field.getValue()));

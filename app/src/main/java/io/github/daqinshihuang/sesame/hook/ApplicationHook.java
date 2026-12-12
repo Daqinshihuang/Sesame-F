@@ -62,6 +62,9 @@ import io.github.daqinshihuang.sesame.model.base.TaskCommon;
 import io.github.daqinshihuang.sesame.model.extensions.TestRpc;
 import io.github.daqinshihuang.sesame.model.normal.base.BaseModel;
 import io.github.daqinshihuang.sesame.model.task.antMember.AntMemberRpcCall;
+import io.github.daqinshihuang.sesame.model.task.friend.FriendAddRunner;
+import io.github.daqinshihuang.sesame.model.task.friend.FriendCleanupModel;
+import io.github.daqinshihuang.sesame.model.task.manual.ManualTaskRunner;
 import io.github.daqinshihuang.sesame.model.task.protectEcology.ProtectEcology;
 import io.github.daqinshihuang.sesame.rpc.bridge.NewRpcBridge;
 import io.github.daqinshihuang.sesame.rpc.bridge.OldRpcBridge;
@@ -151,7 +154,7 @@ public class ApplicationHook {
      * method 由宿主侧按枚举校验，等价于固定动作。
      */
     private static final java.util.Set<String> CONTROL_OPS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "restart", "reloadConfig", "execute", "status", "openProfile", "forestQuery", "walkPath",
+            "restart", "reloadConfig", "execute", "manualTask", "status", "openProfile", "forestQuery", "walkPath",
             "syncAccounts", "refreshNotice", "switchExecute", "refreshCooperateList"));
     /** 森林查询允许的 method，与扩展页按钮一一对应 */
     private static final java.util.Set<String> FOREST_QUERY_METHODS = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -2518,6 +2521,12 @@ public class ApplicationHook {
                     hook.executeGroup(group);
                 }
                 return null;
+            case "manualTask":
+                // group 承载手动任务类型；与 execute 一样只在当前账号的后台线程执行
+                if (StringUtil.isEmpty(userId) || Objects.equals(UserIdMap.getCurrentUid(), userId)) {
+                    hook.executeManualTask(group);
+                }
+                return null;
             case "switchExecute":
                 /*
                  * 跨账号执行：切到 userId 指定的账号跑 group 指定的模块，跑完切回执行前的账号。
@@ -2667,9 +2676,17 @@ public class ApplicationHook {
         new Thread(() -> {
             try {
                 ConfigV2.load(UserIdMap.getCurrentUid());
+                ModelGroup requestedGroup = StringUtil.isEmpty(groupCode) ? null : ModelGroup.getByCode(groupCode);
+                if (ModelGroup.BASE == requestedGroup || ModelGroup.FRIEND == requestedGroup) {
+                    FriendCleanupModel cleanup = Model.getModel(FriendCleanupModel.class);
+                    if (cleanup != null && cleanup.isEnable()) {
+                        cleanup.onManualExecute();
+                    }
+                    FriendAddRunner.clearIntervalGate();
+                }
                 if (StringUtil.isEmpty(groupCode)) {
                     initHandler(false);
-                } else if (ModelGroup.BASE == ModelGroup.getByCode(groupCode)) {
+                } else if (ModelGroup.BASE == requestedGroup) {
                     ModelTask.stopAllTask();
                     // 同分组分支：先打提示，避免被森林的同步执行挡在后面
                     Log.record("开始执行全部任务");
@@ -2687,6 +2704,18 @@ public class ApplicationHook {
                 Log.printStackTrace(TAG, th);
             }
         }, "Sesame-Execute").start();
+    }
+
+    /** 手动按钮与分组执行共用配置加载时机，但绝不进入自动任务调度链。 */
+    private void executeManualTask(String task) {
+        new Thread(() -> {
+            try {
+                ConfigV2.load(UserIdMap.getCurrentUid());
+                ManualTaskRunner.run(task);
+            } catch (Throwable th) {
+                Log.printStackTrace(TAG, th);
+            }
+        }, "Sesame-ManualTask").start();
     }
 
     /** 回一条「宿主在线」给模块 App：必须定向，否则第三方伪造也能让 App 误判宿主活着 */

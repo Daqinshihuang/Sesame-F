@@ -20,8 +20,12 @@ import java.util.List;
 public class FriendWatch extends IdAndName {
 
     private static final String TAG = FriendWatch.class.getSimpleName();
+    private static final String META_LAST_COLLECT_WEEK = "__lastCollectWeek";
 
     private String startTime;
+
+    /** 首次统计时间；旧数据只有日期字符串时按当天 0 点恢复。 */
+    private long startTimeMillis;
 
     private int allGet;
 
@@ -30,6 +34,9 @@ public class FriendWatch extends IdAndName {
     private int dayGet;
 
     private int monthGet;
+
+    /** 好友总能量，-1 表示尚未从能量榜获取。 */
+    private int totalEnergy = -1;
 
     public String headImageUrl;
 
@@ -47,6 +54,14 @@ public class FriendWatch extends IdAndName {
 
     public String getStartTime() {
         return startTime;
+    }
+
+    public long getStartTimeMillis() {
+        return startTimeMillis;
+    }
+
+    public int getTotalEnergy() {
+        return totalEnergy;
     }
 
     public int getAllGet() {
@@ -86,11 +101,13 @@ public class FriendWatch extends IdAndName {
             return new JSONObject();
         }
         try {
-            return new JSONObject(body);
+            return migrateLegacyWeekKeys(userId, new JSONObject(body));
         } catch (JSONException e) {
             Log.printStackTrace(e);
             JSONObject restored = restoreFromBak(userId);
-            return restored != null ? restored : new JSONObject();
+            return restored != null
+                    ? migrateLegacyWeekKeys(userId, restored, getBakFile(userId).lastModified())
+                    : new JSONObject();
         }
     }
 
@@ -117,10 +134,44 @@ public class FriendWatch extends IdAndName {
     }
 
     /* 写主文件后同步写备份, 主文件损坏时可回退 */
-    private static void writeJo(String userId, JSONObject jo) {
+    private static boolean writeJo(String userId, JSONObject jo) {
         String body = jo.toString();
-        FileUtil.write2File(body, FileUtil.getFriendWatchFile(userId));
-        FileUtil.write2File(body, getBakFile(userId));
+        boolean mainWritten = FileUtil.write2File(body, FileUtil.getFriendWatchFile(userId));
+        boolean backupWritten = FileUtil.write2File(body, getBakFile(userId));
+        return mainWritten && backupWritten;
+    }
+
+    /** 旧条目首次读取时认领原文件所属周，避免迁移写盘把上周数据伪装成本周数据。 */
+    private static JSONObject migrateLegacyWeekKeys(String userId, JSONObject jo) {
+        return migrateLegacyWeekKeys(userId, jo, FileUtil.getFriendWatchFile(userId).lastModified());
+    }
+
+    private static JSONObject migrateLegacyWeekKeys(String userId, JSONObject jo, long sourceLastModified) {
+        try {
+            String fileWeek = getWeekKey(sourceLastModified);
+            if (StringUtil.isEmpty(fileWeek)) {
+                return jo;
+            }
+            boolean changed = false;
+            Iterator<String> ids = jo.keys();
+            while (ids.hasNext()) {
+                String id = ids.next();
+                if (id.startsWith("__")) {
+                    continue;
+                }
+                JSONObject friend = jo.optJSONObject(id);
+                if (friend != null && StringUtil.isEmpty(friend.optString("weekKey", ""))) {
+                    friend.put("weekKey", fileWeek);
+                    changed = true;
+                }
+            }
+            if (changed) {
+                writeJo(userId, jo);
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "migrate friend watch week keys err:", t);
+        }
+        return jo;
     }
 
     /** 兼容旧调用方：未传 name 时回退好友表查询（等价于 friendWatch(id, collectedEnergy, null)） */
@@ -152,10 +203,19 @@ public class FriendWatch extends IdAndName {
                 joSingle.put("name", name);
                 joSingle.put("allGet", 0);
                 joSingle.put("startTime", TimeUtil.getDateStr());
+                joSingle.put("startTimeMillis", System.currentTimeMillis());
             } else if (StringUtil.isEmpty(joSingle.optString("name"))) {
                 //条目已存在但名字缺失(历史null写入), 补名
                 joSingle.put("name", name);
             }
+            String thisWeek = getWeekKey();
+            String entryWeek = joSingle.optString("weekKey",
+                    getWeekKey(FileUtil.getFriendWatchFile(userId).lastModified()));
+            if (!thisWeek.equals(entryWeek)) {
+                joSingle.put("weekGet", 0);
+            }
+            joSingle.put("weekKey", thisWeek);
+            joFriendWatch.put(META_LAST_COLLECT_WEEK, thisWeek);
             joSingle.put("dayGet", joSingle.optInt("dayGet", 0) + collectedEnergy);
             joSingle.put("weekGet", joSingle.optInt("weekGet", 0) + collectedEnergy);
             joSingle.put("monthGet", joSingle.optInt("monthGet", 0) + collectedEnergy);
@@ -185,6 +245,8 @@ public class FriendWatch extends IdAndName {
                 joSingle.put("name", resolveName(id));
                 joSingle.put("allGet", 0);
                 joSingle.put("startTime", TimeUtil.getDateStr());
+                joSingle.put("startTimeMillis", System.currentTimeMillis());
+                joSingle.put("weekKey", getWeekKey());
             }
             String field = watered ? "wateredCount" : "wateringCount";
             joSingle.put(field, joSingle.optInt(field, 0) + 1);
@@ -201,10 +263,16 @@ public class FriendWatch extends IdAndName {
 
     /* 从能量榜响应全量写入好友ta的总能量: 已有条目更新, 未统计的新建条目并尽量回填用户名, 返回写入条数 */
     public static int updateEnergySummation(JSONObject friendsObject) {
+        return updateEnergySummation(UserIdMap.getCurrentUid(), friendsObject);
+    }
+
+    public static synchronized int updateEnergySummation(String accountUid, JSONObject friendsObject) {
+        if (StringUtil.isEmpty(accountUid) || friendsObject == null) {
+            return 0;
+        }
         int count = 0;
         try {
-            String userId = UserIdMap.getCurrentUid();
-            JSONObject joFriendWatch = readJo(userId);
+            JSONObject joFriendWatch = readJo(accountUid);
             boolean changed = false;
             String[] rankingKeys = {"friendRanking", "totalDatas"};
             for (String key : rankingKeys) {
@@ -218,7 +286,8 @@ public class FriendWatch extends IdAndName {
                         continue;
                     }
                     String fid = item.optString("userId", "");
-                    if (fid.isEmpty()) {
+                    int energy = item.optInt("energySummation", -1);
+                    if (fid.isEmpty() || energy < 0) {
                         continue;
                     }
                     JSONObject friend = joFriendWatch.optJSONObject(fid);
@@ -227,6 +296,8 @@ public class FriendWatch extends IdAndName {
                         friend = new JSONObject();
                         friend.put("name", resolveName(fid));
                         friend.put("startTime", TimeUtil.getDateStr());
+                        friend.put("startTimeMillis", System.currentTimeMillis());
+                        friend.put("weekKey", getWeekKey());
                         friend.put("dayGet", 0);
                         friend.put("weekGet", 0);
                         friend.put("monthGet", 0);
@@ -236,13 +307,14 @@ public class FriendWatch extends IdAndName {
                         //历史无名条目顺带补名
                         friend.put("name", resolveName(fid));
                     }
-                    friend.put("totalEnergy", item.optInt("energySummation"));
+                    friend.put("totalEnergy", energy);
                     changed = true;
                     count++;
                 }
             }
-            if (changed) {
-                writeJo(userId, joFriendWatch);
+            if (changed && !writeJo(accountUid, joFriendWatch)) {
+                Log.error(TAG, "updateEnergySummation: 统计文件写盘失败");
+                return 0;
             }
         } catch (Throwable t) {
             Log.err(TAG, "updateEnergySummation err:", t);
@@ -280,8 +352,9 @@ public class FriendWatch extends IdAndName {
         if (!newDay) {
             return;
         }
-        //周口径沿用原触发规则: 仅周一清零; 总收在收取时已直接累加, 此处不再滚入
-        boolean newWeek = cNow.get(Calendar.DAY_OF_WEEK) == Calendar.MONDAY;
+        // 周口径按 ISO 周键滚动，跨周未在周一运行也不会把上周数据带过来。
+        String currentWeek = getWeekKey();
+        String fileWeek = getWeekKey(last);
         try {
             JSONObject joFriendWatch = readJo(userId);
             if (joFriendWatch == null || joFriendWatch.length() == 0) {
@@ -293,11 +366,18 @@ public class FriendWatch extends IdAndName {
             Iterator<String> ids = joFriendWatch.keys();
             while (ids.hasNext()) {
                 String id = ids.next();
-                JSONObject joSingle = joFriendWatch.getJSONObject(id);
+                if (id.startsWith("__")) {
+                    continue;
+                }
+                JSONObject joSingle = joFriendWatch.optJSONObject(id);
+                if (joSingle == null) {
+                    continue;
+                }
                 joSingle.put("dayGet", 0);
-                if (newWeek) {
+                if (!currentWeek.equals(joSingle.optString("weekKey", fileWeek))) {
                     joSingle.put("weekGet", 0);
                 }
+                joSingle.put("weekKey", currentWeek);
                 if (newMonth) {
                     joSingle.put("monthGet", 0);
                 }
@@ -342,9 +422,14 @@ public class FriendWatch extends IdAndName {
             //加载该账号好友表用于昵称回填(不影响其他账号, load为按userId读文件)
             UserIdMap.load(userId);
             Iterator<String> ids = joFriendWatch.keys();
+            String currentWeek = getWeekKey();
+            String fileWeek = getWeekKey(FileUtil.getFriendWatchFile(userId).lastModified());
             boolean needSave = false;
             while (ids.hasNext()) {
                 String id = ids.next();
+                if (id.startsWith("__")) {
+                    continue;
+                }
                 JSONObject friend = joFriendWatch.optJSONObject(id);
                 if (friend == null) {
                     friend = new JSONObject();
@@ -364,8 +449,14 @@ public class FriendWatch extends IdAndName {
                 }
                 FriendWatch friendWatch = new FriendWatch(id, name);
                 friendWatch.startTime = friend.optString("startTime", "无");
+                friendWatch.startTimeMillis = friend.optLong("startTimeMillis", 0L);
+                if (friendWatch.startTimeMillis <= 0) {
+                    friendWatch.startTimeMillis = parseStartMillis(friendWatch.startTime);
+                }
+                friendWatch.totalEnergy = friend.optInt("totalEnergy", -1);
                 friendWatch.dayGet = friend.optInt("dayGet", 0);
-                friendWatch.weekGet = friend.optInt("weekGet", 0);
+                friendWatch.weekGet = currentWeek.equals(friend.optString("weekKey", fileWeek))
+                        ? friend.optInt("weekGet", 0) : 0;
                 friendWatch.monthGet = friend.optInt("monthGet", 0);
                 friendWatch.allGet = friend.optInt("allGet", 0);
                 //name保持纯用户名(头像右侧第一行+搜索用), 统计内容放bodyText
@@ -424,6 +515,95 @@ public class FriendWatch extends IdAndName {
             Log.err(TAG, "FriendWatch getList: ", t);
         }
         return list;
+    }
+
+    /** 删除好友后同步移除当前账号的统计记录。 */
+    public static void remove(String id) {
+        remove(UserIdMap.getCurrentUid(), id);
+    }
+
+    public static synchronized void remove(String accountUid, String id) {
+        if (StringUtil.isEmpty(accountUid) || StringUtil.isEmpty(id)) {
+            return;
+        }
+        try {
+            JSONObject jo = readJo(accountUid);
+            if (jo.has(id)) {
+                jo.remove(id);
+                writeJo(accountUid, jo);
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "remove friend watch err:", t);
+        }
+    }
+
+    /** 本周是否确有收取记录；没有可靠数据时周清理必须跳过，避免把旧值/空值当成 0。 */
+    public static boolean hasWeekData() {
+        return hasWeekData(UserIdMap.getCurrentUid());
+    }
+
+    public static boolean hasWeekData(String accountUid) {
+        if (StringUtil.isEmpty(accountUid)) {
+            return false;
+        }
+        try {
+            JSONObject jo = readJo(accountUid);
+            String currentWeek = getWeekKey();
+            if (currentWeek.equals(jo.optString(META_LAST_COLLECT_WEEK, ""))) {
+                return true;
+            }
+            String fileWeek = getWeekKey(FileUtil.getFriendWatchFile(accountUid).lastModified());
+            Iterator<String> ids = jo.keys();
+            while (ids.hasNext()) {
+                String id = ids.next();
+                if (id.startsWith("__")) {
+                    continue;
+                }
+                JSONObject friend = jo.optJSONObject(id);
+                if (friend != null && friend.optInt("weekGet", 0) > 0
+                        && currentWeek.equals(friend.optString("weekKey", fileWeek))) {
+                    return true;
+                }
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "hasWeekData err:", t);
+        }
+        return false;
+    }
+
+    private static String getWeekKey() {
+        return getWeekKey(System.currentTimeMillis());
+    }
+
+    private static String getWeekKey(long timeMillis) {
+        if (timeMillis <= 0) {
+            return "";
+        }
+        java.time.LocalDate date = java.time.Instant.ofEpochMilli(timeMillis)
+                .atZone(java.time.ZoneId.systemDefault()).toLocalDate();
+        int weekYear = date.get(java.time.temporal.IsoFields.WEEK_BASED_YEAR);
+        int week = date.get(java.time.temporal.IsoFields.WEEK_OF_WEEK_BASED_YEAR);
+        return weekYear + "-W" + (week < 10 ? "0" + week : String.valueOf(week));
+    }
+
+    private static long parseStartMillis(String startTime) {
+        if (StringUtil.isEmpty(startTime) || "无".equals(startTime)) {
+            return 0;
+        }
+        try {
+            java.text.SimpleDateFormat format = new java.text.SimpleDateFormat(
+                    "yyyy-MM-dd", java.util.Locale.getDefault());
+            format.setLenient(false);
+            java.util.Date date = format.parse(startTime.substring(0, Math.min(10, startTime.length())));
+            return date == null ? 0 : date.getTime();
+        } catch (Throwable ignored) {
+            try {
+                java.util.Date date = java.text.DateFormat.getDateInstance().parse(startTime);
+                return date == null ? 0 : date.getTime();
+            } catch (Throwable ignoredAgain) {
+                return 0;
+            }
+        }
     }
 
     /**

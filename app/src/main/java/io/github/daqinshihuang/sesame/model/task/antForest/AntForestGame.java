@@ -184,6 +184,32 @@ public final class AntForestGame {
     }
 
     /**
+     * 手动执行打地鼠：沿用完整对局与失败次数限制，只临时绕过「今日已执行」标记。
+     * 调用方已在注入进程后台线程中，故同步等待本轮结束后再恢复原有标记。
+     */
+    public static void manualWhackMole(int games) {
+        final String executedFlag = "forest::whackMole::executed";
+        boolean restoreExecutedFlag = Status.hasFlagToday(executedFlag);
+        try {
+            int mode = whackModeName == null ? 0 : whackModeName.getValue();
+            if (mode == 0) {
+                mode = 1;
+            }
+            WhackMole.setTotalGames(Math.max(1, Math.min(20, games)));
+            int count = whackModeCount == null ? 15 : whackModeCount.getValue();
+            WhackMole.setMoleCount(count);
+            if (restoreExecutedFlag) {
+                Status.clearFlag(executedFlag);
+            }
+            WhackMole.startSuspend(mode == 1 ? WhackMole.Mode.COMPATIBLE : WhackMole.Mode.AGGRESSIVE);
+        } finally {
+            if (restoreExecutedFlag) {
+                Status.flagToday(executedFlag);
+            }
+        }
+    }
+
+    /**
      * 开一局能量雨并结算。
      *
      * <p>只有 50g 的游戏局能证明救援队已换到额度；任务列表回读不可作判据（上报异步，回读必然抢跑）。
@@ -290,6 +316,15 @@ public final class AntForestGame {
         if (!isEnergyRainEnabled()) {
             return;
         }
+        collectEnergyRain();
+    }
+
+    /** 手动入口只绕过自动开关，不强制兑换次卡，保留每日标志、服务端额度判断与有界轮询检查。 */
+    public static void manualEnergyRain() {
+        collectEnergyRain();
+    }
+
+    private static void collectEnergyRain() {
         try {
             // 1. 开掉当前额度（含受赠局、跨轮才生效的送出局）
             drainEnergyRainQuota();

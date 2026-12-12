@@ -70,6 +70,15 @@ public abstract class BaseTask {
     public synchronized Boolean startTask(Boolean force) {
         if (force) {
             stopTask();
+            long deadline = System.currentTimeMillis() + 3000L;
+            while (running.get() && System.currentTimeMillis() < deadline) {
+                try {
+                    Thread.sleep(50L);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
         }
         // 抢执行槽：旧代没退出就放弃本轮，交给下一次调度，而不是在锁里等它跑完
         if (!running.compareAndSet(false, true)) {

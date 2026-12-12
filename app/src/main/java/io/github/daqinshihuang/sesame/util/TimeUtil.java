@@ -4,6 +4,11 @@ import android.annotation.SuppressLint;
 
 import java.text.DateFormat;
 import java.text.SimpleDateFormat;
+import java.time.DayOfWeek;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.temporal.IsoFields;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
@@ -13,6 +18,34 @@ import java.util.List;
  * @since 2023/07/17
  */
 public class TimeUtil {
+
+    /** ISO 周键，如 2026-W45。 */
+    public static String getWeekKey() {
+        return getWeekKey(System.currentTimeMillis());
+    }
+
+    public static String getWeekKey(long timeMillis) {
+        LocalDate date = Instant.ofEpochMilli(timeMillis).atZone(ZoneId.systemDefault()).toLocalDate();
+        int weekYear = date.get(IsoFields.WEEK_BASED_YEAR);
+        int week = date.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR);
+        return weekYear + "-W" + (week < 10 ? "0" + week : String.valueOf(week));
+    }
+
+    public static boolean isWeekend() {
+        DayOfWeek dayOfWeek = LocalDate.now().getDayOfWeek();
+        return dayOfWeek == DayOfWeek.SATURDAY || dayOfWeek == DayOfWeek.SUNDAY;
+    }
+
+    /** 蚂蚁森林收能量高峰：每天 7:00–7:30。 */
+    public static boolean isEnergyPeakTime() {
+        return isEnergyPeakTime(System.currentTimeMillis());
+    }
+
+    public static boolean isEnergyPeakTime(long timeMillis) {
+        Calendar calendar = Calendar.getInstance();
+        calendar.setTimeInMillis(timeMillis);
+        return calendar.get(Calendar.HOUR_OF_DAY) == 7 && calendar.get(Calendar.MINUTE) < 30;
+    }
 
     public static Boolean checkNowInTimeRange(String timeRange) {
         return checkInTimeRange(System.currentTimeMillis(), timeRange);
@@ -186,12 +219,21 @@ public class TimeUtil {
 
     public static void sleep(long millis) {
         try {
-            Thread.sleep(millis);
+            long deadline = System.currentTimeMillis() + millis;
+            while (true) {
+                long left = deadline - System.currentTimeMillis();
+                if (left <= 0) {
+                    break;
+                }
+                Thread.sleep(Math.min(left, 200L));
+                if (RunGeneration.isStale()) {
+                    break;
+                }
+            }
         } catch (InterruptedException e) {
-            // 复位中断并正常返回：抛异常会被上层成片的 catch (Throwable) 吞掉，使停止语义失效
-            Thread.currentThread().interrupt();
+            // 线程池会复用线程，不能残留中断位影响下一代任务。
+            Thread.interrupted();
         }
-        // 检查点：本代已作废即结束本轮
         if (RunGeneration.isStale()) {
             throw new TaskCancelledException();
         }
