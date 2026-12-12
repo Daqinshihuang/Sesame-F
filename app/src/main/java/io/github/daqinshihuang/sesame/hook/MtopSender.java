@@ -9,10 +9,12 @@ package io.github.daqinshihuang.sesame.hook;
 
 import android.content.Context;
 
+import io.github.daqinshihuang.sesame.mtop.bridge.MtopCaller;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.StringUtil;
 import io.github.daqinshihuang.sesame.util.XHelpers;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.lang.reflect.Constructor;
@@ -99,6 +101,14 @@ public final class MtopSender {
                               Map<String, String> headers) {
         SELF_CALL.set(Boolean.TRUE);
         try {
+            // alisports 活动统一走框架 MtopService：由宿主服务持有已初始化的 MtopContext，
+            // 避免回退 Mtop.instance 得到空壳实例后出现 MTOPCONTEXT_INIT_ERROR。
+            if (apiName != null && apiName.startsWith("mtop.alisports.")) {
+                Result serviceResult = sendViaService(apiName, version, dataText, needWua, headers);
+                if (serviceResult != null) {
+                    return serviceResult;
+                }
+            }
             // 兜底: 若启动时 mtopsdk 未加载导致捕获 hook 没装上, 这里用当前 ClassLoader 补装一次
             // (ClassLoader 加载钩会在类真正加载时再补, 这里覆盖「类已加载但钩未装」的窗口)
             if (templateBuilder == null) {
@@ -820,6 +830,66 @@ public final class MtopSender {
     }
 
     // ═══════════════════════════ 发送与解析 ═══════════════════════════
+
+    /** 通过支付宝框架服务发 alisports 请求；服务不可用/无响应时返回 null，让旧通道兜底。 */
+    private static Result sendViaService(String apiName, String version, String dataText, boolean needWua,
+                                         Map<String, String> headers) {
+        String response;
+        try {
+            JSONObject headerJson = new JSONObject();
+            headerJson.put("alty_ext", "version=2");
+            headerJson.put("Referer", "https://2018073060792690.hybrid.alipay-eco.com/index.html");
+            if (headers != null) {
+                for (Map.Entry<String, String> entry : headers.entrySet()) {
+                    if (entry.getKey() != null && entry.getValue() != null) {
+                        headerJson.put(entry.getKey(), entry.getValue());
+                    }
+                }
+            }
+            response = MtopCaller.call(ApplicationHook.getClassLoader(), apiName, version, dataText,
+                    headerJson.toString(), true, needWua, DEFAULT_TIMEOUT_MS);
+        } catch (Throwable t) {
+            Log.err(TAG, "MtopService 调用异常 " + apiName, t);
+            return null;
+        }
+        if (StringUtil.isEmpty(response)) {
+            return null;
+        }
+        try {
+            JSONObject root = new JSONObject(response);
+            JSONArray ret = root.optJSONArray("ret");
+            boolean ok = false;
+            StringBuilder retText = new StringBuilder();
+            if (ret != null) {
+                for (int i = 0; i < ret.length(); i++) {
+                    String value = ret.optString(i, "");
+                    if (i > 0) {
+                        retText.append(", ");
+                    }
+                    retText.append(value);
+                    if (value.toUpperCase(Locale.ROOT).contains("SUCCESS")) {
+                        ok = true;
+                    }
+                }
+            }
+            Object dataValue = root.opt("data");
+            JSONObject data = null;
+            if (dataValue instanceof JSONObject) {
+                data = (JSONObject) dataValue;
+            } else if (dataValue != null && dataValue != JSONObject.NULL) {
+                data = new JSONObject();
+                data.put("data", dataValue);
+            }
+            String retCode = ret == null ? "" : ret.optString(0, "");
+            String reason = ok ? "" : (retText.length() > 0 ? retText.toString() : root.optString("message", "接口返回失败"));
+            Log.debug("[" + TAG + "] ← " + apiName + " " + (ok ? "OK" : "FAIL") + " "
+                    + mask(reason, 300) + " | mtop-service");
+            return new Result(ok, apiName, retCode, root.optString("message", ""), retText.toString(),
+                    data, reason, "mtop-service");
+        } catch (Throwable t) {
+            return fail(apiName, "MtopService 响应解析失败: " + t, "mtop-service");
+        }
+    }
 
     private static Result doSend(Object builder, String apiName, String note) {
         Object response;

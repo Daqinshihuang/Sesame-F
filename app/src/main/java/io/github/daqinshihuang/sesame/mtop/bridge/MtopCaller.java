@@ -41,6 +41,12 @@ public class MtopCaller {
     public static String call(ClassLoader loader, String apiName, String dataText,
                               String headersJson,
                               boolean usePost, boolean needWua, int timeoutMs) {
+        return call(loader, apiName, "1.0", dataText, headersJson, usePost, needWua, timeoutMs);
+    }
+
+    public static String call(ClassLoader loader, String apiName, String apiVersion, String dataText,
+                              String headersJson,
+                              boolean usePost, boolean needWua, int timeoutMs) {
         MtopIntervalLimit.enterIntervalLimit(apiName);
 
         try {
@@ -63,7 +69,7 @@ public class MtopCaller {
 
             Object map = XHelpers.newInstance(jsonCls);
             put.invoke(map, "apiName", apiName);
-            put.invoke(map, "apiVersion", "1.0");
+            put.invoke(map, "apiVersion", apiVersion == null || apiVersion.isEmpty() ? "1.0" : apiVersion);
             put.invoke(map, "dataText", dataText);
             put.invoke(map, "usePost", resolveMethodEnum(loader, usePost));
             put.invoke(map, "type", "originaljson");
