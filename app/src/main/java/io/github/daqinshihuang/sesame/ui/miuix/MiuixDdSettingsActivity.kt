@@ -77,8 +77,8 @@ class MiuixDdSettingsActivity : MiuixBaseActivity() {
         save(showToast = false)
     }
 
-    fun save(showToast: Boolean = true) {
-        val target = config ?: return
+    fun save(showToast: Boolean = true): Boolean {
+        val target = config ?: return false
         val ok = runCatching { target.save(userId) }.getOrDefault(false)
         // 与 GR 一致：保存后通知钉钉进程重载配置，否则要等进程重启才生效
         if (ok) {
@@ -94,6 +94,7 @@ class MiuixDdSettingsActivity : MiuixBaseActivity() {
         if (showToast) {
             ToastUtil.show(this, if (ok) "保存成功！" else "保存失败，改动未落盘")
         }
+        return ok
     }
 }
 
@@ -179,11 +180,38 @@ private fun DdSettingsContent(
                 CardColumn {
                     group.codes.forEach { code ->
                         config.get(code)?.let { field ->
-                            FieldItem(
-                                field = field,
-                                onFieldChanged = { refreshKey++ },
-                                refreshKey = refreshKey
-                            )
+                            if (code == DdConfigV2.F_ENABLED) {
+                                var enabled by remember { mutableStateOf(config.enabledValue()) }
+                                BooleanSwitch(
+                                    title = "启用钉钉",
+                                    checked = enabled,
+                                    summary = "拨动后立即保存；开启后立即执行一轮"
+                                ) { checked ->
+                                    val previous = config.enabledValue()
+                                    field.setObjectValue(checked)
+                                    if (activity.save(showToast = false)) {
+                                        enabled = checked
+                                        ToastUtil.show(activity, if (checked) "钉钉已启用" else "钉钉已关闭")
+                                        if (checked) {
+                                            runCatching {
+                                                activity.sendBroadcast(
+                                                    Intent(DdHostEntry.ACTION_RUN).setPackage(DdHostEntry.PACKAGE_NAME)
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        // 写盘失败时同时回退字段与开关，避免界面显示已开、重进却仍关闭
+                                        field.setObjectValue(previous)
+                                        ToastUtil.show(activity, "保存失败，请检查「所有文件访问权限」")
+                                    }
+                                }
+                            } else {
+                                FieldItem(
+                                    field = field,
+                                    onFieldChanged = { refreshKey++ },
+                                    refreshKey = refreshKey
+                                )
+                            }
                         }
                     }
                 }
