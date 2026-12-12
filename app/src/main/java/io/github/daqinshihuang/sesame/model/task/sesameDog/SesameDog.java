@@ -142,8 +142,8 @@ public class SesameDog extends ModelTask {
             }
             JSONObject routeBody = pageroute.body();
             String route = routeBody == null ? "" : routeBody.optString("routeRedirectType");
-            if (!StringUtil.isEmpty(route) && !"DOG_HOME".equals(route)) {
-                Log.record("芝麻粒乐游记⏸️ 活动路由=" + route + "(非 DOG_HOME), 本次不执行");
+            if (!StringUtil.isEmpty(route) && !"DOG_HOME".equals(route) && !"APPLET_HOME".equals(route)) {
+                Log.record("芝麻粒乐游记⏸️ 活动路由=" + route + "(非 DOG_HOME/APPLET_HOME), 本次不执行");
                 flushDebug(0, 0);
                 return;
             }

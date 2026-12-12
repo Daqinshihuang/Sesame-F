@@ -162,32 +162,62 @@ public final class KeepAliveHelper {
         if (isHeartbeatFresh(otherHeartbeat)) {
             return;
         }
+        // 心跳状态写进日志：不存在说明对端进程从未加载本模块，过期说明曾经运行后掉线，
+        // 便于用户区分「LSPosed 未启用 / 未手动启动过」与「唤醒失败」。
+        sink.log(heartbeatDiagnostic(otherHeartbeat) + "，尝试唤醒");
         wake(context, otherPackage, wakeTargets, sink);
+    }
+
+    private static String heartbeatDiagnostic(File file) {
+        try {
+            if (file == null || !file.exists()) {
+                return "对方心跳不存在";
+            }
+            long ageMin = (System.currentTimeMillis() - file.lastModified()) / 60_000L;
+            return "对方心跳已过期（" + ageMin + " 分钟前）";
+        } catch (Throwable t) {
+            return "对方心跳状态未知";
+        }
     }
 
     /** 不检查心跳，直接尝试拉起对端；供开机和静态闹钟恢复入口复用。 */
     public static void wake(Context context, String otherPackage,
                             List<WakeTarget> wakeTargets, Sink sink) {
         String lastError = null;
-        boolean sent = false;
+        boolean anySent = false;
+        StringBuilder missed = new StringBuilder();
         if (wakeTargets != null) {
-            // 逐个发送而不是命中即停：不同版本里可用的接收器不同，
-            // 不存在的组件不会抛异常，只有全部发送才能覆盖各版本。
+            // 逐个发送而不是命中即停：不同版本里可用的接收器不同；
+            // 但只有组件真实存在才算“已发送”——向清单里不存在的组件发广播不会抛异常、
+            // 会被系统静默丢弃，若不校验就会误判已发送，从而跳过下面的 startActivity 兜底。
             for (WakeTarget target : wakeTargets) {
                 try {
-                    sendWakeBroadcast(context, target);
-                    sent = true;
+                    if (sendWakeBroadcast(context, target)) {
+                        anySent = true;
+                    } else {
+                        if (missed.length() > 0) {
+                            missed.append(", ");
+                        }
+                        missed.append(target.component.getClassName());
+                    }
                 } catch (Throwable t) {
                     lastError = t.getClass().getSimpleName() + " " + t.getMessage();
                 }
             }
         }
-        if (sent) {
-            sink.log("检测到对方未运行，已发送静默唤醒广播");
+        if (anySent) {
+            if (missed.length() > 0) {
+                sink.log("检测到对方未运行，已发送静默唤醒广播（部分接收器不存在: "
+                        + missed + "）");
+            } else {
+                sink.log("检测到对方未运行，已发送静默唤醒广播");
+            }
             return;
         }
         if (lastError != null) {
             sink.log("静默唤醒广播被拒绝: " + lastError);
+        } else if (missed.length() > 0) {
+            sink.log("静默唤醒接收器不存在（" + missed + "），改为启动对方界面");
         }
         // 静默方式都不可用时，最后尝试启动对端界面
         Intent launch;
@@ -212,15 +242,32 @@ public final class KeepAliveHelper {
     /**
      * 显式广播到对方已导出的接收器。
      * FLAG_INCLUDE_STOPPED_PACKAGES 允许投递给被停止的应用，这是能拉起被杀进程的关键。
+     *
+     * @return 组件存在且广播已提交返回 true；组件不存在（被新版本移除 / 禁用）返回 false，
+     * 此时调用方不能算作“已发送”，必须走启动界面兜底，否则对方进程永远拉不起来。
      */
-    private static void sendWakeBroadcast(Context context, WakeTarget target) {
+    private static boolean sendWakeBroadcast(Context context, WakeTarget target) {
+        // 先确认接收器组件真实存在：向清单中不存在的组件发广播不会抛异常、会被静默丢弃，
+        // 必须显式校验，否则无法区分“真的发出去了”和“被系统吃掉了”。
+        try {
+            context.getPackageManager().getReceiverInfo(target.component, 0);
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            return false;
+        } catch (Throwable t) {
+            return false;
+        }
         Intent intent = new Intent();
         intent.setComponent(target.component);
         if (target.action != null && !target.action.isEmpty()) {
             intent.setAction(target.action);
         }
         intent.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
-        context.sendBroadcast(intent);
+        try {
+            context.sendBroadcast(intent);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     /** 心跳超过固定阈值未更新，说明对端进程已不在运行。 */
