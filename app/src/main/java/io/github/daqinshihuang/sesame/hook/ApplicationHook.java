@@ -326,7 +326,7 @@ public class ApplicationHook {
 
     private static XC_MethodHook.Unhook rpcResponseUnhook;
 
-    // ---- MTOP dump hook: 捕获宿主 mtopsdk 实例供 MtopSender 复用(芝麻狗/体育游乐记等主动发 MTOP) ----
+    // ---- MTOP dump hook: 捕获宿主 mtopsdk 实例供 MtopSender 复用(芝麻狗/体育乐游记等主动发 MTOP) ----
     /** MTOP 抓包 hook 安装标记 */
     private static volatile boolean mtopDumpHooksInstalled = false;
 
@@ -1175,7 +1175,7 @@ public class ApplicationHook {
                 }
                 setWakenAtTimeAlarm();
                 installRpcRecordHook();
-                // 捕获宿主 mtopsdk 实例供 MtopSender 复用(芝麻狗/体育游乐记等); capture 常驻,
+                // 捕获宿主 mtopsdk 实例供 MtopSender 复用(芝麻狗/体育乐游记等); capture 常驻,
                 // 仅请求/响应明文 dump 受「抓包记录」开关门控, 避免刷屏
                 installMtopDumpHooks(classLoader);
                 NotificationUtil.start(service);
@@ -1333,7 +1333,7 @@ public class ApplicationHook {
 
     /**
      * 安装 MTOP 抓包 hook: hook mtopsdk MtopBuilder 的全部 syncRequest/asyncRequest 重载,
-     * 顺势捕获宿主 Mtop 实例/ttid/请求头(含 wua、asac), 供芝麻狗/体育游乐记等主动发 MTOP 的模块复用。
+     * 顺势捕获宿主 Mtop 实例/ttid/请求头(含 wua、asac), 供芝麻狗/体育乐游记等主动发 MTOP 的模块复用。
      * <p>capture 始终执行(功能必需, 不受调试开关影响); 仅请求/响应明文 dump 用「抓包记录」门控避免刷屏。
      * 幂等; mtopsdk 启动早期未加载时自动重试(每 4s, 最多 5 次)。
      */

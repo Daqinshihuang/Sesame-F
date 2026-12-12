@@ -36,9 +36,9 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 体育游乐记(alisports「dog」活动)自动任务。
+ * 体育乐游记(alisports「dog」活动)自动任务。
  *
- * <p>与上一轮芝麻粒游乐记(芝麻狗)的关键差异:
+ * <p>与上一轮芝麻粒乐游记(芝麻狗)的关键差异:
  * <ol>
  *   <li>接口前缀从 {@code mtop.alisports.play.sesamedog.*} 换成 {@code mtop.alisports.play.dog.common.*};</li>
  *   <li>前进消耗的是**体力**(抓包: singleConsumePoints=2000, 每次前进 forwardPoints=2000),
@@ -87,7 +87,7 @@ public class SesameSports extends ModelTask {
 
     @Override
     public String getName() {
-        return "体育游乐记";
+        return "体育乐游记";
     }
 
     public SesameSports() {
@@ -112,7 +112,7 @@ public class SesameSports extends ModelTask {
     @Override
     public Boolean check() {
         if (TaskCommon.IS_ENERGY_TIME) {
-            Log.other("任务暂停⏸️体育游乐记:当前为仅收能量时间");
+            Log.other("任务暂停⏸️体育乐游记:当前为仅收能量时间");
             return false;
         }
         return true;
@@ -124,44 +124,44 @@ public class SesameSports extends ModelTask {
             // 任务对象跨轮复用, 排障缓冲区必须每轮重置, 否则第二轮起会被 MAX_DEBUG_CHARS 掐掉
             debugDump = null;
             debugWarnCount = 0;
-            Log.record("体育游乐记: 开始 | " + MtopSender.stateText() + " " + SesameDogAuth.stateText());
+            Log.record("体育乐游记: 开始 | " + MtopSender.stateText() + " " + SesameDogAuth.stateText());
             debug("base", MtopSender.stateText() + " " + SesameDogAuth.stateText());
 
             // 0) 路由探测: 活动改版/下线就别跑了
             MtopSender.Result pageroute = SesameSportsRpcCall.pageroute();
             debug("pageroute", describeRaw(pageroute));
             if (pageroute == null) {
-                Log.record("体育游乐记⏸️ 活动探测失败: 无可用的授权 token");
+                Log.record("体育乐游记⏸️ 活动探测失败: 无可用的授权 token");
                 flushDebug(0, 0, -1);
                 return;
             }
             if (!pageroute.ok) {
                 warn("pageroute", pageroute);
-                Log.record("体育游乐记⏸️ 活动探测失败: " + pageroute.brief() + " | " + pageroute.note);
+                Log.record("体育乐游记⏸️ 活动探测失败: " + pageroute.brief() + " | " + pageroute.note);
                 flushDebug(0, 0, -1);
                 return;
             }
             JSONObject routeBody = pageroute.body();
             String route = routeBody == null ? "" : routeBody.optString("routeRedirectType");
             if (!StringUtil.isEmpty(route) && !"DOG_HOME".equals(route)) {
-                Log.record("体育游乐记⏸️ 活动路由=" + route + "(非 DOG_HOME), 本次不执行");
+                Log.record("体育乐游记⏸️ 活动路由=" + route + "(非 DOG_HOME), 本次不执行");
                 flushDebug(0, 0, -1);
                 return;
             }
 
-            // 1) 活动状态: 体育游乐记特有前置, 非 PLAYING 不前进
+            // 1) 活动状态: 体育乐游记特有前置, 非 PLAYING 不前进
             MtopSender.Result stateResult = SesameSportsRpcCall.playState();
             debug("playState", describeRaw(stateResult));
             String playState = playStateOf(stateResult);
             if (StringUtil.isEmpty(playState)) {
                 warn("playState", stateResult);
-                Log.record("体育游乐记⏸️ 活动状态读取失败: "
+                Log.record("体育乐游记⏸️ 活动状态读取失败: "
                         + (stateResult == null ? "无响应" : stateResult.brief() + " | " + stateResult.note));
                 flushDebug(0, 0, -1);
                 return;
             }
             if (!"PLAYING".equals(playState)) {
-                Log.record("体育游乐记⏸️ 活动状态=" + playState + "(非 PLAYING), 本次不前进");
+                Log.record("体育乐游记⏸️ 活动状态=" + playState + "(非 PLAYING), 本次不前进");
                 flushDebug(0, 0, -1);
                 return;
             }
@@ -170,13 +170,13 @@ public class SesameSports extends ModelTask {
             MtopSender.Result index = SesameSportsRpcCall.index();
             debug("index", describeRaw(index));
             if (index == null) {
-                Log.record("体育游乐记⏸️ 未取到 alisports 授权 token, 本轮无法前进");
+                Log.record("体育乐游记⏸️ 未取到 alisports 授权 token, 本轮无法前进");
                 flushDebug(0, 0, -1);
                 return;
             }
             if (!index.ok) {
                 warn("index", index);
-                Log.record("体育游乐记⏸️ 首页返回失败: " + index.brief() + " | " + index.note);
+                Log.record("体育乐游记⏸️ 首页返回失败: " + index.brief() + " | " + index.note);
                 flushDebug(0, 0, -1);
                 return;
             }
@@ -193,13 +193,13 @@ public class SesameSports extends ModelTask {
             int points = pointsOf(indexBody);
             int unit = singleConsumeOf(indexBody);
             int pointsBefore = points;
-            Log.record("体育游乐记: 当前城市=" + (StringUtil.isEmpty(cityName) ? "?" : cityName)
+            Log.record("体育乐游记: 当前城市=" + (StringUtil.isEmpty(cityName) ? "?" : cityName)
                     + " 记录=" + playingId + " 状态=" + nodeState
                     + " 体力=" + (points < 0 ? "?" : String.valueOf(points))
                     + " 单次消耗=" + unit
                     + (currentProgress < 0 ? "" : " 城市进度=" + percent(currentProgress)));
             if (!"PLAYING".equals(nodeState)) {
-                Log.record("体育游乐记⏸️ 当前节点状态=" + nodeState + ", 本次不前进");
+                Log.record("体育乐游记⏸️ 当前节点状态=" + nodeState + ", 本次不前进");
                 flushDebug(0, 0, points);
                 return;
             }
@@ -212,7 +212,7 @@ public class SesameSports extends ModelTask {
                 }
             }
             if (points >= 0 && points < unit) {
-                Log.record("体育游乐记⏸️ 体力不足(" + points + " < " + unit + "), 请先在活动页完成任务并在"
+                Log.record("体育乐游记⏸️ 体力不足(" + points + " < " + unit + "), 请先在活动页完成任务并在"
                         + "任务中心领取体力, 领取后重跑本任务");
                 flushDebug(0, 0, points);
                 return;
@@ -221,7 +221,7 @@ public class SesameSports extends ModelTask {
             // 4) 参与记录: 一个记录=一个城市
             List<Record> records = listRecords(playingId, cityName);
             if (records.isEmpty()) {
-                Log.record("体育游乐记⏸️ 没有可用的游玩记录");
+                Log.record("体育乐游记⏸️ 没有可用的游玩记录");
                 flushDebug(0, 0, points);
                 return;
             }
@@ -239,7 +239,7 @@ public class SesameSports extends ModelTask {
                 } else {
                     order.add(records.get(0));
                 }
-                Log.record("体育游乐记: 自动换城市已关闭, 只跑当前城市记录");
+                Log.record("体育乐游记: 自动换城市已关闭, 只跑当前城市记录");
             }
 
             String currentId = playingId;
@@ -248,11 +248,11 @@ public class SesameSports extends ModelTask {
             int consecutiveFail = 0;
             for (Record rec : order) {
                 if (totalForward >= ceiling) {
-                    Log.record("体育游乐记: 已达单轮前进保护上限(" + ceiling + " 次), 本轮结束");
+                    Log.record("体育乐游记: 已达单轮前进保护上限(" + ceiling + " 次), 本轮结束");
                     break;
                 }
                 if (rec.finished) {
-                    Log.record("体育游乐记: 跳过 " + rec.label() + "(该城市已走完)");
+                    Log.record("体育乐游记: 跳过 " + rec.label() + "(该城市已走完)");
                     continue;
                 }
                 if (!rec.playingId.equals(currentId)) {
@@ -260,25 +260,25 @@ public class SesameSports extends ModelTask {
                     debug("change:" + rec.playingId, describeRaw(change));
                     if (change == null || !change.ok) {
                         warn("change", change);
-                        Log.record("体育游乐记⚠️ 切换到 " + rec.label() + " 失败: "
+                        Log.record("体育乐游记⚠️ 切换到 " + rec.label() + " 失败: "
                                 + (change == null ? "无响应" : change.brief()));
                         continue;
                     }
                     currentId = rec.playingId;
                     switched++;
-                    Log.record("体育游乐记: 已切换城市 → " + rec.label());
+                    Log.record("体育乐游记: 已切换城市 → " + rec.label());
                     TimeUtil.sleep(SWITCH_INTERVAL_MS);
                 }
                 DrainResult dr = drain(rec, ceiling - totalForward, unit, points);
                 points = dr.balance;
                 totalForward += dr.done;
                 if (dr.stopByPoints) {
-                    Log.record("体育游乐记: 体力耗尽, 本轮结束");
+                    Log.record("体育乐游记: 体力耗尽, 本轮结束");
                     break;
                 }
                 if (dr.hardFail) {
                     if (++consecutiveFail >= 2) {
-                        Log.record("体育游乐记⏸️ 接口连续失败, 本轮提前结束");
+                        Log.record("体育乐游记⏸️ 接口连续失败, 本轮提前结束");
                         break;
                     }
                 } else {
@@ -291,18 +291,18 @@ public class SesameSports extends ModelTask {
                 MtopSender.Result back = SesameSportsRpcCall.changeRecord(playingId);
                 debug("restore:" + playingId, describeRaw(back));
                 if (back != null && back.ok) {
-                    Log.record("体育游乐记: 已切回原当前城市记录 " + playingId);
+                    Log.record("体育乐游记: 已切回原当前城市记录 " + playingId);
                 }
             }
 
             // 6) 汇总
             if (totalForward == 0 && switched == 0) {
-                Log.record("体育游乐记: 没有可前进的城市记录(体力不足或城市均已走完)");
+                Log.record("体育乐游记: 没有可前进的城市记录(体力不足或城市均已走完)");
             } else {
-                Log.record("体育游乐记: 本轮完成 | 切换城市 " + switched + " 个 | 前进 " + totalForward
+                Log.record("体育乐游记: 本轮完成 | 切换城市 " + switched + " 个 | 前进 " + totalForward
                         + " 次 | 体力 " + (pointsBefore < 0 ? "?" : String.valueOf(pointsBefore))
                         + " → " + (points < 0 ? "?" : String.valueOf(points)));
-                Log.record("体育游乐记: 记录情况 " + remainText(records));
+                Log.record("体育乐游记: 记录情况 " + remainText(records));
             }
             flushDebug(totalForward, switched, points);
         } catch (Throwable t) {
@@ -319,15 +319,15 @@ public class SesameSports extends ModelTask {
      * 视开关尝试领取, 领完再结算一次。返回结算后的体力(取不到返回 -1)。
      */
     private int supplyPoints(int points, int unit) {
-        Log.record("体育游乐记: 跑前补给体力(刷新结算) | 当前体力=" + (points < 0 ? "?" : String.valueOf(points)));
+        Log.record("体育乐游记: 跑前补给体力(刷新结算) | 当前体力=" + (points < 0 ? "?" : String.valueOf(points)));
         int result = -1;
         MtopSender.Result r = SesameSportsRpcCall.refreshPoints();
         debug("refreshPoints", describeRaw(r));
         if (r == null) {
-            Log.record("体育游乐记⚠️ 刷新体力无响应(授权 token 不可用)");
+            Log.record("体育乐游记⚠️ 刷新体力无响应(授权 token 不可用)");
         } else if (!r.ok) {
             warn("refreshPoints", r);
-            Log.record("体育游乐记⚠️ 刷新体力失败: " + r.brief() + " | " + r.note);
+            Log.record("体育乐游记⚠️ 刷新体力失败: " + r.brief() + " | " + r.note);
         } else {
             JSONObject body = r.body();
             int p = pointsOf(body);
@@ -335,7 +335,7 @@ public class SesameSports extends ModelTask {
             if (p >= 0) {
                 result = p;
             }
-            Log.record("体育游乐记: 刷新结算后 体力=" + (p < 0 ? "?" : String.valueOf(p))
+            Log.record("体育乐游记: 刷新结算后 体力=" + (p < 0 ? "?" : String.valueOf(p))
                     + " 单次消耗=" + u
                     + (points >= 0 && p >= 0 ? "(本次结算 " + (p - points) + ")" : ""));
         }
@@ -352,13 +352,13 @@ public class SesameSports extends ModelTask {
         debug("taskModuleInfo", describeRaw(r));
         if (r == null || !r.ok) {
             warn("taskModuleInfo", r);
-            Log.record("体育游乐记: 任务中心读取失败("
+            Log.record("体育乐游记: 任务中心读取失败("
                     + (r == null ? "无响应" : r.brief() + " | " + r.note) + "), 跳过任务体力盘点");
             return -1;
         }
         List<SesameSportsRpcCall.TaskItem> tasks = SesameSportsRpcCall.parseTasks(r);
         if (tasks.isEmpty()) {
-            Log.record("体育游乐记: 任务中心暂无任务");
+            Log.record("体育乐游记: 任务中心暂无任务");
             return -1;
         }
         int pending = 0;
@@ -379,7 +379,7 @@ public class SesameSports extends ModelTask {
                 todoPoints += task.reward;
             }
         }
-        Log.record("体育游乐记: 任务中心 " + tasks.size() + " 个任务(今日已完成 "
+        Log.record("体育乐游记: 任务中心 " + tasks.size() + " 个任务(今日已完成 "
                 + SesameSportsRpcCall.finishedToday(r) + " 个) | 已完成待领取 " + pending + " 个(约"
                 + pendingPoints + "体力) | 已领取 " + claimed + " 个 | 未完成 " + todo + " 个(约"
                 + todoPoints + "体力)");
@@ -390,7 +390,7 @@ public class SesameSports extends ModelTask {
             return -1;
         }
         if (!autoClaimTaskReward.getValue()) {
-            Log.record("体育游乐记: 有 " + pending + " 个任务已完成但未领取(约" + pendingPoints
+            Log.record("体育乐游记: 有 " + pending + " 个任务已完成但未领取(约" + pendingPoints
                     + "体力), 请在活动页/任务中心点「领取」, 领取后重跑本任务即可用掉这些体力");
             return -1;
         }
@@ -409,21 +409,21 @@ public class SesameSports extends ModelTask {
                 if (k > 0) {
                     gotKabi += k;
                 }
-                Log.record("体育游乐记: 已领取任务奖励 " + (p >= 0 ? p + "体力" : "?")
+                Log.record("体育乐游记: 已领取任务奖励 " + (p >= 0 ? p + "体力" : "?")
                         + (k > 0 ? " + " + k + "卡币" : "") + "(" + task.title + ", 任务卡面额 "
                         + task.reward + "体力; 连续任务按档发放)");
                 TimeUtil.sleep(1500L);
             } else if (SesameSportsRpcCall.isAlreadyClaimed(claim)) {
-                Log.record("体育游乐记: 任务已领取过, 跳过(" + task.title + ")");
+                Log.record("体育乐游记: 任务已领取过, 跳过(" + task.title + ")");
             } else {
                 failed++;
                 warn("claim", claim);
-                Log.record("体育游乐记⚠️ 领取任务奖励失败(" + task.title + "): "
+                Log.record("体育乐游记⚠️ 领取任务奖励失败(" + task.title + "): "
                         + (claim == null ? "无响应" : claim.brief() + " | " + claim.note));
             }
         }
         if (claimable.size() > 1) {
-            Log.record("体育游乐记: 本轮领奖合计 " + gotPoints + "体力"
+            Log.record("体育乐游记: 本轮领奖合计 " + gotPoints + "体力"
                     + (gotKabi > 0 ? " + " + gotKabi + "卡币" : "")
                     + (failed > 0 ? ", 失败 " + failed + " 个(详见模块日志)" : ""));
         }
@@ -431,7 +431,7 @@ public class SesameSports extends ModelTask {
         debug("refreshPoints2", describeRaw(again));
         if (again != null && again.ok) {
             int p = pointsOf(again.body());
-            Log.record("体育游乐记: 领取后再结算 体力=" + (p < 0 ? "?" : String.valueOf(p)));
+            Log.record("体育乐游记: 领取后再结算 体力=" + (p < 0 ? "?" : String.valueOf(p)));
             return p;
         }
         return -1;
@@ -446,13 +446,13 @@ public class SesameSports extends ModelTask {
         for (int i = 0; i < budget; i++) {
             if (balance >= 0 && balance < unit) {
                 out.stopByPoints = true;
-                Log.record("体育游乐记: 体力不足(" + balance + " < " + unit + "), 停止前进");
+                Log.record("体育乐游记: 体力不足(" + balance + " < " + unit + "), 停止前进");
                 break;
             }
             MtopSender.Result r = SesameSportsRpcCall.forward(rec.playingId);
             if (r == null) {
                 out.hardFail = true;
-                Log.record("体育游乐记⚠️ " + rec.label() + " 前进失败: 无响应(授权 token 不可用)");
+                Log.record("体育乐游记⚠️ " + rec.label() + " 前进失败: 无响应(授权 token 不可用)");
                 break;
             }
             if (r.ok) {
@@ -496,7 +496,7 @@ public class SesameSports extends ModelTask {
                         if (progress >= 1.0d) {
                             rec.finished = true;
                             out.recordFinished = true;
-                            Log.record("体育游乐记: " + rec.label() + " 已走完全程");
+                            Log.record("体育乐游记: " + rec.label() + " 已走完全程");
                             break;
                         }
                     }
@@ -504,18 +504,18 @@ public class SesameSports extends ModelTask {
             } else if (r.isDailyLimit()) {
                 out.reachedLimit = true;
                 rec.finished = true;
-                Log.record("体育游乐记: " + rec.label() + " 已达服务端上限(本次前进 " + out.done + " 次)");
+                Log.record("体育乐游记: " + rec.label() + " 已达服务端上限(本次前进 " + out.done + " 次)");
                 debug("forward:limit:" + rec.playingId, describeRaw(r));
                 break;
             } else if (r.isPointsNotEnough()) {
                 out.stopByPoints = true;
-                Log.record("体育游乐记: " + rec.label() + " 前进被拒(体力不足): " + r.brief());
+                Log.record("体育乐游记: " + rec.label() + " 前进被拒(体力不足): " + r.brief());
                 debug("forward:points:" + rec.playingId, describeRaw(r));
                 break;
             } else {
                 out.hardFail = true;
                 warn("forward", r);
-                Log.record("体育游乐记⚠️ " + rec.label() + " 前进失败: " + r.brief() + " | " + r.note);
+                Log.record("体育乐游记⚠️ " + rec.label() + " 前进失败: " + r.brief() + " | " + r.note);
                 debug("forward:fail:" + rec.playingId, describeRaw(r));
                 break;
             }
@@ -525,13 +525,13 @@ public class SesameSports extends ModelTask {
         }
         out.balance = balance;
         if (out.done > 0) {
-            Log.record("体育游乐记: " + rec.label() + " 前进 " + out.done + " 次(消耗体力 " + out.done * unit
+            Log.record("体育乐游记: " + rec.label() + " 前进 " + out.done + " 次(消耗体力 " + out.done * unit
                     + ", 剩余体力约 " + (balance < 0 ? "?" : String.valueOf(balance)) + ")"
                     + (StringUtil.isEmpty(out.lastState) ? "" : " | " + out.lastState));
         }
         if (!out.reachedLimit && !out.stopByPoints && !out.hardFail && !out.recordFinished
                 && out.done >= budget && budget > 0) {
-            Log.record("体育游乐记⚠️ " + rec.label() + " 已达单轮保护上限(" + budget
+            Log.record("体育乐游记⚠️ " + rec.label() + " 已达单轮保护上限(" + budget
                     + " 次)但未报上限; 需要继续请调大「单轮前进次数上限」");
         }
         return out;
@@ -545,7 +545,7 @@ public class SesameSports extends ModelTask {
         debug("listRecords", describeRaw(r));
         if (r == null || !r.ok) {
             warn("listRecords", r);
-            Log.record("体育游乐记⚠️ 城市记录拉取失败: "
+            Log.record("体育乐游记⚠️ 城市记录拉取失败: "
                     + (r == null ? "无响应" : r.brief() + " | " + r.note));
         } else {
             JSONObject body = r.body();
@@ -579,7 +579,7 @@ public class SesameSports extends ModelTask {
     }
 
     private void logRecords(List<Record> records) {
-        Log.record("体育游乐记: 城市记录 " + records.size() + " 条 | " + remainText(records));
+        Log.record("体育乐游记: 城市记录 " + records.size() + " 条 | " + remainText(records));
         for (Record rec : records) {
             Log.debug("[" + TAG + "] record " + rec.playingId + " " + rec.cityName + "/" + rec.siteName
                     + " progress=" + rec.progress + " used=" + rec.usedPoints + " unlock=" + rec.unlockPoints
@@ -789,7 +789,7 @@ public class SesameSports extends ModelTask {
             StringBuilder sb = new StringBuilder();
             sb.append("\n===== ")
                     .append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date()))
-                    .append(" 体育游乐记 | 前进=").append(totalForward).append(" 切换城市=").append(switched)
+                    .append(" 体育乐游记 | 前进=").append(totalForward).append(" 切换城市=").append(switched)
                     .append(" 剩余体力=").append(points)
                     .append(" 开关[跑前领体力=").append(autoSupplyPoints.getValue())
                     .append(", 自动领任务体力=").append(autoClaimTaskReward.getValue())
@@ -805,7 +805,7 @@ public class SesameSports extends ModelTask {
                 fos.close();
             }
             if (debugWarnCount > 0) {
-                Log.record("体育游乐记: 本轮有 " + debugWarnCount + " 处异常, 排障转储 → " + file.getAbsolutePath());
+                Log.record("体育乐游记: 本轮有 " + debugWarnCount + " 处异常, 排障转储 → " + file.getAbsolutePath());
             }
         } catch (Throwable t) {
             Log.err(TAG, "flushDebug err:", t);

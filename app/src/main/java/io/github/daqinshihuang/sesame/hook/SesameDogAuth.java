@@ -47,7 +47,7 @@ public final class SesameDogAuth {
     /** auth_code 兜底换取(宿主版本可用时) */
     public static final String API_ALIPAY_GRANT = "mtop.alisports.passport.account.auth.alipaygrant";
 
-    /** 芝麻粒游乐记(芝麻狗)小程序 appId */
+    /** 芝麻粒乐游记(芝麻狗)小程序 appId */
     public static final String APP_ID = "2018073060792690";
     private static final String VERSION = "2.0";
     private static final String ALISP_APP_KEY = "alisp500055";

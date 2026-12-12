@@ -19,11 +19,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 体育游乐记(alisports「dog」活动, appId=2018073060792690) MTOP 接口封装。
+ * 体育乐游记(alisports「dog」活动, appId=2018073060792690) MTOP 接口封装。
  *
  * <p>参数模板全部对齐真机抓包(见 temp/.sports 报告):
  * <ul>
- *   <li>接口前缀是 {@code mtop.alisports.play.dog.common.*}(上一轮芝麻粒游乐记是
+ *   <li>接口前缀是 {@code mtop.alisports.play.dog.common.*}(上一轮芝麻粒乐游记是
  *       {@code mtop.alisports.play.sesamedog.*}, 两者不同, 但授权方式一致);</li>
  *   <li>请求头必须带 {@code alty_ext=version=2} 与 {@code alty_sso_token=<sso token>};</li>
  *   <li>{@code forward} / {@code refreshPoints} 需要 {@code needWua=true}(wua/asac 由宿主安全 SDK 生成);</li>
@@ -98,7 +98,7 @@ public class SesameSportsRpcCall {
     }
 
     /**
-     * 活动状态: 返回 PLAYING 才能前进(体育游乐记特有前置)。
+     * 活动状态: 返回 PLAYING 才能前进(体育乐游记特有前置)。
      * 抓包: data 直接是字符串 {@code "PLAYING"}。
      */
     public static MtopSender.Result playState() {
@@ -442,7 +442,7 @@ public class SesameSportsRpcCall {
 
     // ═══════════════════════════ 公共 ═══════════════════════════
 
-    /** 体育游乐记接口统一请求头: alty_ext + alty_sso_token。 */
+    /** 体育乐游记接口统一请求头: alty_ext + alty_sso_token。 */
     public static java.util.Map<String, String> authHeaders(String token) {
         return SesameDogAuth.ssoHeaders(token);
     }
@@ -474,7 +474,7 @@ public class SesameSportsRpcCall {
             if (last == null || last.ok || !last.isAuthExpired()) {
                 return last;
             }
-            Log.record("体育游乐记: 接口返回 " + last.brief() + ", 作废 token 后重试一次");
+            Log.record("体育乐游记: 接口返回 " + last.brief() + ", 作废 token 后重试一次");
             SesameDogAuth.invalidate();
         }
         return last;

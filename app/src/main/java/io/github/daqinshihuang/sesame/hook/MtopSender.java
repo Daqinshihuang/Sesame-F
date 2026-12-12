@@ -33,7 +33,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>Sure-Xu 原先只有「抓包 dump」hook(ApplicationHook 里 hook MtopBuilder 的
  * syncRequest/asyncRequest 与静态 {@code Mtop.build}), 业务层无法自己发 MTOP 请求。
- * 芝麻狗/芝麻粒游乐记等 alisports 活动只提供 MTOP 接口, 因此这里反射复用宿主
+ * 芝麻狗/芝麻粒乐游记等 alisports 活动只提供 MTOP 接口, 因此这里反射复用宿主
  * (支付宝进程内)已经存在的 mtopsdk 实例: 宿主实例自带 appKey/会话/设备环境/安全签名
  * (wua、asac), 比自建实例可靠得多, 也不需要 root 或独立签名能力。
  *

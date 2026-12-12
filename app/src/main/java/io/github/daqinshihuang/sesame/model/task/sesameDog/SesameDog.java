@@ -36,7 +36,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 芝麻粒游乐记(芝麻狗)自动任务。
+ * 芝麻粒乐游记(芝麻狗)自动任务。
  *
  * <p>能力: 直接复用宿主会话拿 alisports 授权(无需授权码), 对每个已参与的城市游玩记录
  * 「前进」到当日上限; 一个城市刷满(接口返回 SESAME_DOG_DAILY_LIMIT)后自动切换下一个城市记录继续刷,
@@ -85,7 +85,7 @@ public class SesameDog extends ModelTask {
 
     @Override
     public String getName() {
-        return "芝麻粒游乐记";
+        return "芝麻粒乐游记";
     }
 
     public SesameDog() {
@@ -105,7 +105,7 @@ public class SesameDog extends ModelTask {
     @Override
     public Boolean check() {
         if (TaskCommon.IS_ENERGY_TIME) {
-            Log.other("任务暂停⏸️芝麻粒游乐记:当前为仅收能量时间");
+            Log.other("任务暂停⏸️芝麻粒乐游记:当前为仅收能量时间");
             return false;
         }
         return true;
@@ -117,27 +117,27 @@ public class SesameDog extends ModelTask {
             // 任务对象跨轮复用, 排障缓冲区必须每轮重置, 否则第二轮起会被 MAX_DEBUG_CHARS 掐掉
             debugDump = null;
             debugWarnCount = 0;
-            Log.record("芝麻粒游乐记: 开始 | " + MtopSender.stateText() + " " + SesameDogAuth.stateText());
+            Log.record("芝麻粒乐游记: 开始 | " + MtopSender.stateText() + " " + SesameDogAuth.stateText());
             debug("base", MtopSender.stateText() + " " + SesameDogAuth.stateText());
 
             // 0) 路由探测: 活动改版/下线就别刷了
             MtopSender.Result pageroute = SesameDogRpcCall.pageroute();
             debug("pageroute", describeRaw(pageroute));
             if (pageroute == null) {
-                Log.record("芝麻粒游乐记⏸️ 活动探测失败: 无可用的授权 token");
+                Log.record("芝麻粒乐游记⏸️ 活动探测失败: 无可用的授权 token");
                 flushDebug(0, 0);
                 return;
             }
             if (!pageroute.ok) {
                 warn("pageroute", pageroute);
-                Log.record("芝麻粒游乐记⏸️ 活动探测失败: " + pageroute.brief() + " | " + pageroute.note);
+                Log.record("芝麻粒乐游记⏸️ 活动探测失败: " + pageroute.brief() + " | " + pageroute.note);
                 flushDebug(0, 0);
                 return;
             }
             JSONObject routeBody = pageroute.body();
             String route = routeBody == null ? "" : routeBody.optString("routeRedirectType");
             if (!StringUtil.isEmpty(route) && !"DOG_HOME".equals(route)) {
-                Log.record("芝麻粒游乐记⏸️ 活动路由=" + route + "(非 DOG_HOME), 本次不执行");
+                Log.record("芝麻粒乐游记⏸️ 活动路由=" + route + "(非 DOG_HOME), 本次不执行");
                 flushDebug(0, 0);
                 return;
             }
@@ -146,13 +146,13 @@ public class SesameDog extends ModelTask {
             MtopSender.Result index = SesameDogRpcCall.index();
             debug("index", describeRaw(index));
             if (index == null) {
-                Log.record("芝麻粒游乐记⏸️ 未取到 alisports 授权 token, 本轮无法前进");
+                Log.record("芝麻粒乐游记⏸️ 未取到 alisports 授权 token, 本轮无法前进");
                 flushDebug(0, 0);
                 return;
             }
             if (!index.ok) {
                 warn("index", index);
-                Log.record("芝麻粒游乐记⏸️ 首页返回失败: " + index.brief() + " | " + index.note);
+                Log.record("芝麻粒乐游记⏸️ 首页返回失败: " + index.brief() + " | " + index.note);
                 flushDebug(0, 0);
                 return;
             }
@@ -167,17 +167,17 @@ public class SesameDog extends ModelTask {
             }
             int points = pointsOf(indexBody);
             int unit = singleConsumeOf(indexBody);
-            Log.record("芝麻粒游乐记: 当前城市=" + (StringUtil.isEmpty(cityName) ? "?" : cityName)
+            Log.record("芝麻粒乐游记: 当前城市=" + (StringUtil.isEmpty(cityName) ? "?" : cityName)
                     + " 记录=" + playingId + " 状态=" + nodeState
                     + " 活动积分=" + (points < 0 ? "?" : String.valueOf(points))
                     + " 单次消耗=" + unit);
             if (!"PLAYING".equals(nodeState)) {
-                Log.record("芝麻粒游乐记⏸️ 当前节点状态=" + nodeState + ", 本次不前进");
+                Log.record("芝麻粒乐游记⏸️ 当前节点状态=" + nodeState + ", 本次不前进");
                 flushDebug(0, 0);
                 return;
             }
             if (points >= 0 && points < unit) {
-                Log.record("芝麻粒游乐记⏸️ 活动积分不足(" + points + " < " + unit + "), 无法前进");
+                Log.record("芝麻粒乐游记⏸️ 活动积分不足(" + points + " < " + unit + "), 无法前进");
                 flushDebug(0, 0);
                 return;
             }
@@ -186,7 +186,7 @@ public class SesameDog extends ModelTask {
             List<Record> records = listRecords();
             if (records.isEmpty()) {
                 if (StringUtil.isEmpty(playingId)) {
-                    Log.record("芝麻粒游乐记⏸️ 没有可用的游玩记录");
+                    Log.record("芝麻粒乐游记⏸️ 没有可用的游玩记录");
                     flushDebug(0, 0);
                     return;
                 }
@@ -205,7 +205,7 @@ public class SesameDog extends ModelTask {
                 } else if (!records.isEmpty()) {
                     order.add(records.get(0));
                 }
-                Log.record("芝麻粒游乐记: 自动切换城市已关闭, 只刷当前记录");
+                Log.record("芝麻粒乐游记: 自动切换城市已关闭, 只刷当前记录");
             }
 
             String currentId = playingId;
@@ -215,7 +215,7 @@ public class SesameDog extends ModelTask {
             for (Record rec : order) {
                 int remain = rec.remain(ceiling);
                 if (remain <= 0) {
-                    Log.record("芝麻粒游乐记: 跳过 " + rec.label() + "(今日已前进 "
+                    Log.record("芝麻粒乐游记: 跳过 " + rec.label() + "(今日已前进 "
                             + Math.max(0, rec.todayCount) + " 次, 已达上限)");
                     continue;
                 }
@@ -224,24 +224,24 @@ public class SesameDog extends ModelTask {
                     debug("change:" + rec.playingId, describeRaw(change));
                     if (change == null || !change.ok) {
                         warn("change", change);
-                        Log.record("芝麻粒游乐记⚠️ 切换到 " + rec.label() + " 失败: "
+                        Log.record("芝麻粒乐游记⚠️ 切换到 " + rec.label() + " 失败: "
                                 + (change == null ? "无响应" : change.brief()));
                         continue;
                     }
                     currentId = rec.playingId;
                     switched++;
-                    Log.record("芝麻粒游乐记: 已切换城市记录 → " + rec.label() + "(待刷 " + remain + " 次)");
+                    Log.record("芝麻粒乐游记: 已切换城市记录 → " + rec.label() + "(待刷 " + remain + " 次)");
                     TimeUtil.sleep(SWITCH_INTERVAL_MS);
                 }
                 DrainResult drain = drain(rec, remain, unit);
                 totalForward += drain.done;
                 if (drain.stopByPoints) {
-                    Log.record("芝麻粒游乐记: 活动积分耗尽, 本轮结束");
+                    Log.record("芝麻粒乐游记: 活动积分耗尽, 本轮结束");
                     break;
                 }
                 if (drain.hardFail) {
                     if (++consecutiveFail >= 2) {
-                        Log.record("芝麻粒游乐记⏸️ 接口连续失败, 本轮提前结束");
+                        Log.record("芝麻粒乐游记⏸️ 接口连续失败, 本轮提前结束");
                         break;
                     }
                 } else {
@@ -254,17 +254,17 @@ public class SesameDog extends ModelTask {
                 MtopSender.Result back = SesameDogRpcCall.changeRecord(playingId);
                 debug("restore:" + playingId, describeRaw(back));
                 if (back != null && back.ok) {
-                    Log.record("芝麻粒游乐记: 已切回原当前记录 " + playingId);
+                    Log.record("芝麻粒乐游记: 已切回原当前记录 " + playingId);
                 }
             }
 
             // 4) 汇总
             if (totalForward == 0 && switched == 0) {
-                Log.record("芝麻粒游乐记: 所有城市记录均已达上限(或积分不足), 无需要前进的城市");
+                Log.record("芝麻粒乐游记: 所有城市记录均已达上限(或积分不足), 无需要前进的城市");
             } else {
-                Log.record("芝麻粒游乐记: 本轮完成 | 切换城市 " + switched + " 个 | 前进 " + totalForward
+                Log.record("芝麻粒乐游记: 本轮完成 | 切换城市 " + switched + " 个 | 前进 " + totalForward
                         + " 次 | 消耗活动积分约 " + totalForward * unit);
-                Log.record("芝麻粒游乐记: 记录情况 " + remainText(records, ceiling));
+                Log.record("芝麻粒乐游记: 记录情况 " + remainText(records, ceiling));
             }
             flushDebug(totalForward, switched);
         } catch (Throwable t) {
@@ -283,7 +283,7 @@ public class SesameDog extends ModelTask {
             MtopSender.Result r = SesameDogRpcCall.forward(rec.playingId);
             if (r == null) {
                 out.hardFail = true;
-                Log.record("芝麻粒游乐记⚠️ " + rec.label() + " 前进失败: 无响应(授权 token 不可用)");
+                Log.record("芝麻粒乐游记⚠️ " + rec.label() + " 前进失败: 无响应(授权 token 不可用)");
                 break;
             }
             if (r.ok) {
@@ -297,18 +297,18 @@ public class SesameDog extends ModelTask {
             } else if (r.isDailyLimit()) {
                 out.reachedLimit = true;
                 rec.full = true;
-                Log.record("芝麻粒游乐记: " + rec.label() + " 已刷到今日上限(本次前进 " + out.done + " 次)");
+                Log.record("芝麻粒乐游记: " + rec.label() + " 已刷到今日上限(本次前进 " + out.done + " 次)");
                 debug("forward:limit:" + rec.playingId, describeRaw(r));
                 break;
             } else if (r.isPointsNotEnough()) {
                 out.stopByPoints = true;
-                Log.record("芝麻粒游乐记: " + rec.label() + " 前进被拒(活动积分不足): " + r.brief());
+                Log.record("芝麻粒乐游记: " + rec.label() + " 前进被拒(活动积分不足): " + r.brief());
                 debug("forward:points:" + rec.playingId, describeRaw(r));
                 break;
             } else {
                 out.hardFail = true;
                 warn("forward", r);
-                Log.record("芝麻粒游乐记⚠️ " + rec.label() + " 前进失败: " + r.brief() + " | " + r.note);
+                Log.record("芝麻粒乐游记⚠️ " + rec.label() + " 前进失败: " + r.brief() + " | " + r.note);
                 debug("forward:fail:" + rec.playingId, describeRaw(r));
                 break;
             }
@@ -317,12 +317,12 @@ public class SesameDog extends ModelTask {
             }
         }
         if (out.done > 0) {
-            Log.record("芝麻粒游乐记: " + rec.label() + " 前进 " + out.done + " 次(站点进度 +"
+            Log.record("芝麻粒乐游记: " + rec.label() + " 前进 " + out.done + " 次(站点进度 +"
                     + out.done * 5 + ", 活动积分 -" + out.done * unit + ")"
                     + (StringUtil.isEmpty(out.lastState) ? "" : " | " + out.lastState));
         }
         if (!out.reachedLimit && !out.stopByPoints && !out.hardFail && out.done >= remain && remain > 0) {
-            Log.record("芝麻粒游乐记⚠️ " + rec.label() + " 已达本地保护上限(" + remain
+            Log.record("芝麻粒乐游记⚠️ " + rec.label() + " 已达本地保护上限(" + remain
                     + " 次)但服务端未报上限; 该记录真实上限更大, 需要继续请调大「单城市前进次数上限」");
         }
         return out;
@@ -334,7 +334,7 @@ public class SesameDog extends ModelTask {
         debug("listRecords", describeRaw(r));
         if (r == null || !r.ok) {
             warn("listRecords", r);
-            Log.record("芝麻粒游乐记⚠️ 参与记录拉取失败: " + (r == null ? "无响应" : r.brief()));
+            Log.record("芝麻粒乐游记⚠️ 参与记录拉取失败: " + (r == null ? "无响应" : r.brief()));
             return list;
         }
         JSONObject body = r.body();
@@ -371,7 +371,7 @@ public class SesameDog extends ModelTask {
     // ═══════════════════════════ 展示/工具 ═══════════════════════════
 
     private void logRecords(List<Record> records, int ceiling) {
-        Log.record("芝麻粒游乐记: 参与记录 " + records.size() + " 条 | " + remainText(records, ceiling));
+        Log.record("芝麻粒乐游记: 参与记录 " + records.size() + " 条 | " + remainText(records, ceiling));
         for (Record rec : records) {
             Log.debug("[" + TAG + "] record " + rec.playingId + " " + rec.cityName + "/" + rec.siteName
                     + " today=" + rec.todayCount + " last=" + rec.lastDate + " remain=" + rec.remain(ceiling));
@@ -546,7 +546,7 @@ public class SesameDog extends ModelTask {
             File file = new File(dir, "sesame_dog_debug.log");
             StringBuilder sb = new StringBuilder();
             sb.append("\n===== ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date()))
-                    .append(" 芝麻粒游乐记 | 前进=").append(totalForward).append(" 切换=").append(switched)
+                    .append(" 芝麻粒乐游记 | 前进=").append(totalForward).append(" 切换=").append(switched)
                     .append(" 开关[autoSwitchCity=").append(autoSwitchCity.getValue())
                     .append(", cap=").append(maxForwardPerCity.getValue()).append("] =====");
             sb.append(debugDump);
@@ -559,7 +559,7 @@ public class SesameDog extends ModelTask {
                 fos.close();
             }
             if (debugWarnCount > 0) {
-                Log.record("芝麻粒游乐记: 本轮有 " + debugWarnCount + " 处异常, 排障转储 → " + file.getAbsolutePath());
+                Log.record("芝麻粒乐游记: 本轮有 " + debugWarnCount + " 处异常, 排障转储 → " + file.getAbsolutePath());
             }
         } catch (Throwable t) {
             Log.err(TAG, "flushDebug err:", t);

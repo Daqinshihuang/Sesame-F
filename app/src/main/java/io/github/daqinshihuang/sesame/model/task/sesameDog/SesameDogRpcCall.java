@@ -15,7 +15,7 @@ import io.github.daqinshihuang.sesame.util.StringUtil;
 import org.json.JSONObject;
 
 /**
- * 芝麻粒游乐记(芝麻狗) MTOP 接口封装。
+ * 芝麻粒乐游记(芝麻狗) MTOP 接口封装。
  *
  * <p>参数模板全部对齐真机抓包(见 temp/.tool-results/dog_log_report.txt):
  * <ul>
