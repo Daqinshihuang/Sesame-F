@@ -73,7 +73,16 @@ public class ModelField<T> implements Serializable {
             reset();
             return;
         }
-        value = JsonUtil.parseObject(objectValue, valueType);
+        try {
+            value = JsonUtil.parseObject(objectValue, valueType);
+        } catch (Exception e) {
+            // 配置项类型不兼容（典型：老版本或其它上游分支把该字段存成了数组/对象，
+            // 当前版本字段类型却是 Map 等）。不能让一个坏字段拖垮整份配置加载，
+            // 也不能保留进程里上一个账号残留的旧值——复位到默认值并记一条清晰日志。
+            Log.err("ModelField", "配置字段[" + code + "]类型不兼容，已复位为默认值：实际="
+                    + objectValue.getClass().getName() + "，期望=" + valueType, e);
+            reset();
+        }
     }
 
     @JsonIgnore

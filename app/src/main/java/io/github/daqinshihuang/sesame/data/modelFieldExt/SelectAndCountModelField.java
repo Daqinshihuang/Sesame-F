@@ -9,6 +9,8 @@ import io.github.daqinshihuang.sesame.data.ModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.common.SelectModelFieldFunc;
 import io.github.daqinshihuang.sesame.entity.IdAndName;
 
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -60,6 +62,33 @@ public class SelectAndCountModelField extends ModelField<Map<String, Integer>> i
     @Override
     public String getType() {
         return "SELECT_AND_COUNT";
+    }
+
+    @Override
+    public void setObjectValue(Object objectValue) {
+        // 兼容历史配置：该字段曾以 Set/数组形式持久化（老版本或其它上游分支），
+        // 当前版本改为 Map<id, count>。把数组里的每个 id 迁移为 {id: 默认次数}，
+        // 保住用户勾选，而不是直接丢弃；默认次数取本字段允许的最小值 valueRangeMin。
+        if (objectValue instanceof Collection<?> || objectValue instanceof Object[]) {
+            Map<String, Integer> migrated = new LinkedHashMap<>();
+            int def = (int) valueRangeMin;
+            if (objectValue instanceof Collection<?>) {
+                for (Object o : (Collection<?>) objectValue) {
+                    if (o != null) {
+                        migrated.put(String.valueOf(o), def);
+                    }
+                }
+            } else {
+                for (Object o : (Object[]) objectValue) {
+                    if (o != null) {
+                        migrated.put(String.valueOf(o), def);
+                    }
+                }
+            }
+            super.setObjectValue(migrated);
+            return;
+        }
+        super.setObjectValue(objectValue);
     }
 
     public List<? extends IdAndName> getExpandValue() {
