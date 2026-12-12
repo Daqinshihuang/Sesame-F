@@ -7,6 +7,7 @@
 - 包名：`io.github.daqinshihuang.sesame`
 - 目标仓库：<https://github.com/Daqinshihuang/Sesame-F>
 - 运行环境：Android 8.0（API 26）及以上，LSPosed/LSPatch 等兼容 libxposed API 102 的框架
+- QQ 交流群：658552430（方便大家反馈问题与建议）
 
 ## 为了大家的资金安全与个人信息安全，强烈建议
 

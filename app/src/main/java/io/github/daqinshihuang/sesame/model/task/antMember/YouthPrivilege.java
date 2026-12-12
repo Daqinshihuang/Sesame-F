@@ -101,6 +101,15 @@ public class YouthPrivilege extends ModelTask {
         new YouthPrivilege().runInternal();
     }
 
+    /**
+     * 仅执行青春签到（供独立模型「青春特权签到」复用）。
+     * 与 runFromExtension 共用同一份 doCheckIn 逻辑与每日标记 FLAG_CHECK_IN，
+     * 确保同一天 / 同一轮只发一次签到请求，避免两套入口重复调用。
+     */
+    public static void runCheckInOnly() {
+        new YouthPrivilege().doCheckIn();
+    }
+
     private void runInternal() {
         try {
             Log.i("青春特权执行开始");
