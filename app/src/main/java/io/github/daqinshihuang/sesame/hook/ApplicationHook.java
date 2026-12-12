@@ -342,6 +342,12 @@ public class ApplicationHook {
 
     private static final long MTOP_DUMP_DEDUP_MS = 1000L;
 
+    /** ClassLoader 加载钩安装标记: 监听到 mtopsdk 类加载时立即补装捕获 hook */
+    private static volatile boolean mtopLoaderHookInstalled = false;
+
+    /** 防止 installMtopDumpHooks 在 loadClass 钩回调里递归重入 */
+    private static final ThreadLocal<Boolean> mtopHookGuard = new ThreadLocal<>();
+
     private static BroadcastReceiver broadcastReceiver = null;
 
     private static volatile boolean broadcastReceiverRegistered = false;
@@ -1340,10 +1346,14 @@ public class ApplicationHook {
      * <p>capture 始终执行(功能必需, 不受调试开关影响); 仅请求/响应明文 dump 用「抓包记录」门控避免刷屏。
      * 幂等; mtopsdk 启动早期未加载时自动重试(每 4s, 最多 5 次)。
      */
-    private static void installMtopDumpHooks(final ClassLoader cl) {
-        if (mtopDumpHooksInstalled || cl == null) {
+    static void installMtopDumpHooks(final ClassLoader cl) {
+        if (mtopDumpHooksInstalled || cl == null || Boolean.TRUE.equals(mtopHookGuard.get())) {
             return;
         }
+        // 先装 ClassLoader 加载钩: 若 mtopsdk 由插件 ClassLoader 加载或启动早期尚未加载, 等它真正
+        // 加载时会回调本方法补装(不再仅依赖固定次数的轮询)。幂等。
+        installMtopLoaderHook();
+        mtopHookGuard.set(Boolean.TRUE);
         try {
             Class<?> mtopBuilderClazz = XHelpers.findClassIfExists("mtopsdk.mtop.intf.MtopBuilder", cl);
             if (mtopBuilderClazz == null) {
@@ -1352,15 +1362,78 @@ public class ApplicationHook {
                 return;
             }
             int overloads = hookAllMtopSendMethods(mtopBuilderClazz);
-            if (overloads == 0) {
-                // 发送方法一个都没挂上, 退化为 hook 静态 Mtop.build(MtopBuilder)
-                Log.i(TAG, "no sync/async send method hooked, enable Mtop.build fallback");
-                hookMtopBuild(cl);
-            }
+            // 兜底: 无论发送方法是否挂上都 hook 静态 Mtop.build; 部分宿主只走 build 不发 sync/async
+            hookMtopBuild(cl);
             mtopDumpHooksInstalled = true;
             Log.debug(TAG + ", install mtop dump hooks successfully, sendOverloads=" + overloads);
         } catch (Throwable t) {
             Log.err(TAG, "install mtop dump hooks err:", t);
+        } finally {
+            mtopHookGuard.remove();
+        }
+    }
+
+    /**
+     * 监听 ClassLoader 加载 mtopsdk.mtop.intf.MtopBuilder / Mtop: 支付宝的 mtopsdk 可能由插件
+     * ClassLoader 加载、且加载时机晚于模块初始化, 仅靠启动时轮询会漏装(表现为「模板builder=无」
+     * → 拿到未初始化 MtopContext 的回退实例 → MTOPCONTEXT_INIT_ERROR)。这里在类真正加载的瞬间
+     * 用该类的 ClassLoader 补装捕获 hook, 保证任何时机/任何加载器都能抓到宿主 builder。
+     */
+    private static void installMtopLoaderHook() {
+        if (mtopLoaderHookInstalled) {
+            return;
+        }
+        mtopLoaderHookInstalled = true;
+        try {
+            XHelpers.findAndHookMethod(ClassLoader.class, "loadClass", String.class, boolean.class,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            onMtopClassLoaded(param);
+                        }
+                    });
+            try {
+                // 部分宿主/插件用单参 loadClass
+                XHelpers.findAndHookMethod(ClassLoader.class, "loadClass", String.class,
+                        new XC_MethodHook() {
+                            @Override
+                            protected void afterHookedMethod(MethodHookParam param) {
+                                onMtopClassLoaded(param);
+                            }
+                        });
+            } catch (Throwable ignored) {
+            }
+            try {
+                Class<?> baseDex = Class.forName("dalvik.system.BaseDexClassLoader");
+                XHelpers.findAndHookMethod(baseDex, "findClass", String.class, new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        onMtopClassLoaded(param);
+                    }
+                });
+            } catch (Throwable ignored) {
+            }
+            Log.i(TAG, "mtop loader hook installed");
+        } catch (Throwable t) {
+            Log.err(TAG, "install mtop loader hook err:", t);
+        }
+    }
+
+    private static void onMtopClassLoaded(XC_MethodHook.MethodHookParam param) {
+        try {
+            Object name = param.args != null && param.args.length > 0 ? param.args[0] : null;
+            if (!(name instanceof String)) {
+                return;
+            }
+            String cn = (String) name;
+            if (!cn.equals("mtopsdk.mtop.intf.MtopBuilder") && !cn.equals("mtopsdk.mtop.intf.Mtop")) {
+                return;
+            }
+            Object result = param.getResult();
+            if (result instanceof Class) {
+                installMtopDumpHooks(((Class<?>) result).getClassLoader());
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -1385,6 +1458,22 @@ public class ApplicationHook {
     private static int hookAllMtopSendMethods(Class<?> clazz) {
         int hooked = 0;
         try {
+            // 构造器兜底: 有些宿主只 new MtopBuilder 不走 syncRequest/asyncRequest 的 hook,
+            // 在构造时就能捕获(模板 builder / ttid / 请求头)
+            for (java.lang.reflect.Constructor<?> ctor : clazz.getDeclaredConstructors()) {
+                try {
+                    ctor.setAccessible(true);
+                    XHelpers.hookMember(ctor, new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                            MtopSender.captureBuilder(param.thisObject, param.args);
+                        }
+                    });
+                    hooked++;
+                } catch (Throwable t) {
+                    Log.i(TAG, "hook MtopBuilder ctor err: " + t);
+                }
+            }
             for (java.lang.reflect.Method m : clazz.getDeclaredMethods()) {
                 String n = m.getName();
                 if (!n.equals("syncRequest") && !n.equals("asyncRequest")
@@ -1434,7 +1523,7 @@ public class ApplicationHook {
                         protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
                             // 仅对真正的 MtopBuilder 参数 dump, 避免 Mtop.build 内部半成品请求刷出空 REQ
                             if (param.args != null && param.args.length > 0 && param.args[0] != null
-                                    && param.args[0].getClass().getName().equals("mtopsdk.mtop.intf.MtopBuilder")) {
+                                    && isMtopBuilderClassName(param.args[0].getClass().getName())) {
                                 MtopSender.captureBuilder(param.args[0], param.args);
                                 if (dumpEnabled()) {
                                     logMtopRequestDump(param.args[0], "MTOP");
@@ -1451,6 +1540,12 @@ public class ApplicationHook {
         } catch (Throwable t) {
             Log.err(TAG, "locate Mtop.build err:", t);
         }
+    }
+
+    /** 判定类名是否为宿主 MtopBuilder(含子类/不同包前缀), 放宽捕获范围兼容各版本。 */
+    private static boolean isMtopBuilderClassName(String cn) {
+        return cn != null && (cn.equals("mtopsdk.mtop.intf.MtopBuilder")
+                || cn.startsWith("mtopsdk.mtop.intf.MtopBuilder") || cn.contains("MtopBuilder"));
     }
 
     /** 打印 MTOP 请求的 api/版本/环境字段/完整 dataText(对照外部抓包软件可视化信息)。 */

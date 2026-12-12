@@ -9,9 +9,12 @@ import io.github.daqinshihuang.sesame.data.ModelField;
 import io.github.daqinshihuang.sesame.data.ModelFields;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.IntegerModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectModelField;
+import io.github.daqinshihuang.sesame.hook.ApplicationHook;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.Status;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
+import io.github.daqinshihuang.sesame.util.XHelpers;
+import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
 
 /**
  * 统一好友操作总线：让「好友清理」「好友管理(单删)」「自动加好友」三套互不感知的逻辑
@@ -133,6 +136,37 @@ public final class FriendOperationBus {
             return false;
         }
         return st.deletedToday.contains(userId);
+    }
+
+    // ———— 本地缓存清理（删除成功后共用） ————
+
+    /**
+     * 同步清理支付宝本地好友缓存（通讯录删除后 afterDeleteFriend 的第一步），
+     * 避免下一轮 initUser 又从 AliAccountDaoOp.getAllFriends() 把已删好友读回来，
+     * 当成单向候选重复删除（服务端会返回 305「对方不是好友」）。
+     * 好友清理与好友管理共用；任何异常都吞掉，不影响服务端已成功的删除结果。
+     */
+    public static void removeLocalFriendCache(String userId) {
+        if (userId == null || userId.isEmpty()) {
+            return;
+        }
+        try {
+            ClassLoader classLoader = ApplicationHook.getClassLoader();
+            if (classLoader != null) {
+                Class<?> cacheClass = XHelpers.findClass(
+                        "com.alipay.mobile.socialcommonsdk.bizdata.UserIndependentCache", classLoader);
+                Class<?> daoClass = XHelpers.findClass(
+                        "com.alipay.mobile.socialcommonsdk.bizdata.contact.data.AliAccountDaoOp", classLoader);
+                Object dao = XHelpers.callStaticMethod(cacheClass, "getCacheObj", daoClass);
+                XHelpers.callMethod(dao, "deleteAccountById", userId);
+            }
+        } catch (Throwable t) {
+            Log.i(TAG, "removeLocalFriendCache err: " + userId);
+        }
+        try {
+            UserIdMap.remove(userId);
+        } catch (Throwable ignored) {
+        }
     }
 
     // ———— 共享配额 ————

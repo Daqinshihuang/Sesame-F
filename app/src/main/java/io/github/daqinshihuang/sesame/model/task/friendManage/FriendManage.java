@@ -310,6 +310,9 @@ public class FriendManage extends ModelTask {
                     successCount++;
                     // 计入统一好友操作总线：共享配额 + 本轮删除标记 + 今日已删集合
                     FriendOperationBus.onRealDeletion(UserIdMap.getCurrentUid(), ue.getUserId());
+                    // 同步清掉支付宝本地好友缓存，否则下一轮 initUser 又把已删的人读回来
+                    // 当成单向候选重复删除（服务端返回 305「对方不是好友」），看起来像「删不掉」。
+                    FriendOperationBus.removeLocalFriendCache(ue.getUserId());
                     FileUtil.append2File(time + " ✅ 删除成功 | " + ue.getShowName()
                             + " | userId=" + ue.getUserId() + " | account=" + account + " | 自动\n", DELETE_LOG_FILE);
                     Log.other("好友管理👋删除单向好友[" + ue.getShowName() + "]成功");

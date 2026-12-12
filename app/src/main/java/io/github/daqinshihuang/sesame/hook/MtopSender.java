@@ -76,6 +76,9 @@ public final class MtopSender {
     /** 标记「本模块自己发的请求」, 避免 dump hook 把我们自己的空壳 builder 当成宿主模板 */
     private static final ThreadLocal<Boolean> SELF_CALL = new ThreadLocal<>();
 
+    /** 捕获未完成的诊断探针是否已写入运行日志(每进程只写一次, 避免刷屏) */
+    private static volatile boolean probeReported = false;
+
     // ═══════════════════════════ 对外 API ═══════════════════════════
 
     /** 当前线程是否正在执行本基座发出的请求(dump hook 用来打标, 也用来跳过模板捕获)。 */
@@ -96,6 +99,14 @@ public final class MtopSender {
                               Map<String, String> headers) {
         SELF_CALL.set(Boolean.TRUE);
         try {
+            // 兜底: 若启动时 mtopsdk 未加载导致捕获 hook 没装上, 这里用当前 ClassLoader 补装一次
+            // (ClassLoader 加载钩会在类真正加载时再补, 这里覆盖「类已加载但钩未装」的窗口)
+            if (templateBuilder == null) {
+                try {
+                    ApplicationHook.installMtopDumpHooks(ApplicationHook.getClassLoader());
+                } catch (Throwable ignore) {
+                }
+            }
             Object mtop = resolveMtop();
             if (mtop == null) {
                 return fail(apiName, "未捕获到宿主 Mtop 实例(需宿主先发过一次 MTOP 请求; 下次执行会自动重试)", "");
@@ -120,6 +131,11 @@ public final class MtopSender {
                     + " | " + headerNote + " | cfg=" + join(notes));
 
             Result result = doSend(builder, apiName, joinNotes(notes, headerNote));
+            // 捕获未完成(模板builder为空)却失败时, 把诊断探针写进运行日志, 便于无 debug 文件时定位
+            if (!result.ok && templateBuilder == null && !probeReported) {
+                probeReported = true;
+                Log.record("芝麻狗MTOP⚠️ 捕获未完成(模板builder为空), 宿主 builder 未抓到, 诊断: " + probe());
+            }
             if (result.ok || !needWua || !result.isSecurityFail()) {
                 return result;
             }
@@ -160,7 +176,7 @@ public final class MtopSender {
         }
         try {
             String cn = builder.getClass().getName();
-            if (!CLS_BUILDER.equals(cn) && !cn.startsWith(CLS_BUILDER)) {
+            if (!CLS_BUILDER.equals(cn) && !cn.startsWith(CLS_BUILDER) && !cn.contains("MtopBuilder")) {
                 return;
             }
             if (templateBuilder == null) {

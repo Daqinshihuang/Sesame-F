@@ -509,29 +509,15 @@ public final class FriendCleanup {
 
     /**
      * 同步清理支付宝本地好友缓存（通讯录删除按钮的 afterDeleteFriend 里做的第一件事），
-     * 避免本轮/本小时后再次把已删好友当成候选。失败不影响服务端删除结果。
+     * 避免本轮/下一轮再次把已删好友当成候选。失败不影响服务端删除结果。
      */
     private static void removeLocalFriend(Candidate candidate) {
-        String userId = candidate.userId;
+        // 共用缓存清理（清支付宝本地缓存 + UserIdMap 镜像），与好友管理保持一致
+        FriendOperationBus.removeLocalFriendCache(candidate.userId);
         try {
-            ClassLoader classLoader = ApplicationHook.getClassLoader();
-            Class<?> cacheClass = XHelpers.findClass(
-                    "com.alipay.mobile.socialcommonsdk.bizdata.UserIndependentCache", classLoader);
-            Class<?> daoClass = XHelpers.findClass(
-                    "com.alipay.mobile.socialcommonsdk.bizdata.contact.data.AliAccountDaoOp", classLoader);
-            Object dao = XHelpers.callStaticMethod(cacheClass, "getCacheObj", daoClass);
-            XHelpers.callMethod(dao, "deleteAccountById", userId);
-        } catch (Throwable t) {
-            Log.i(TAG, "removeLocalFriend err: " + userId);
-        }
-        try {
-            UserIdMap.remove(userId);
-        } catch (Throwable ignored) {
-        }
-        try {
-            // 删除成功后同步清掉待删除名单和好友统计，避免页面继续显示
-            FriendCleanupPending.remove(candidate.selfId, userId);
-            FriendWatch.remove(candidate.selfId, userId);
+            // 好友清理特有的待删除名单/好友统计同步清理，避免页面继续显示
+            FriendCleanupPending.remove(candidate.selfId, candidate.userId);
+            FriendWatch.remove(candidate.selfId, candidate.userId);
         } catch (Throwable ignored) {
         }
     }
