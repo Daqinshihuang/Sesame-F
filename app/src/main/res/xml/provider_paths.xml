@@ -4,4 +4,6 @@
     <files-path name="internal_logs" path="log/" />
     <!-- 分享日志时的缓存副本：日志目录可能位于钉钉媒体目录，不在上面两条路径内 -->
     <cache-path name="shared_logs" path="shared_logs/" />
+    <!-- 应用内更新：校验通过的 APK 通过 FileProvider 交给系统安装器读取 -->
+    <files-path name="app_update" path="update/" />
 </paths>

@@ -94,9 +94,9 @@ import io.github.daqinshihuang.sesame.data.AppConfig
 import io.github.daqinshihuang.sesame.data.ConfigV2
 import io.github.daqinshihuang.sesame.data.RunType
 import io.github.daqinshihuang.sesame.data.ViewAppInfo
+import io.github.daqinshihuang.sesame.update.AppUpdateManager
 import io.github.daqinshihuang.sesame.util.FileUtil
 import io.github.daqinshihuang.sesame.util.GitHubApkVerifier
-import io.github.daqinshihuang.sesame.util.GitHubUpdateChecker
 import io.github.daqinshihuang.sesame.util.LanguageUtil
 import io.github.daqinshihuang.sesame.util.Log
 import io.github.daqinshihuang.sesame.util.PermissionUtil
@@ -120,7 +120,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
 
 /** GitHub 检测到新版更新：首页 banner 版本号后显示「有新版」；检测回调置位触发重组 */
-private val hasUpdateState = mutableStateOf(false)
+internal val hasUpdateState = mutableStateOf(false)
 
 /** 全 App 共享的滑块模式状态：普通 Java 字段无法触发 Compose 重组，切换必须走这里。 */
 private val sliderModeState = mutableStateOf(AppConfig.INSTANCE.sliderMode ?: true)
@@ -320,8 +320,8 @@ class MiuixMainActivity : MiuixBaseActivity() {
         }
         updateSubTitle(ViewAppInfo.getRunType())
         // GitHub 更新检测：发现新版时在首页横幅正中显示「有新版」
-        GitHubUpdateChecker.checkUpdate {
-            runOnUiThread { hasUpdateState.value = true }
+        AppUpdateManager.checkOnLaunch(this) {
+            hasUpdateState.value = true
         }
         GitHubApkVerifier.verifyAsync(this) { state ->
             runOnUiThread { githubBuildState.value = state }
@@ -346,6 +346,7 @@ class MiuixMainActivity : MiuixBaseActivity() {
                     onExit = { finishAffinity() }
                 )
             }
+            UpdateDialogHost(this)
         }
     }
 
@@ -769,13 +770,7 @@ fun HomeTab(activity: MiuixMainActivity) {
                                 RoundedCornerShape(percent = 50)
                             )
                             .clickable {
-                                // 检测成功时 GitHubUpdateChecker 已填好 Release 地址
-                                val url = GitHubUpdateChecker.getLatestReleaseUrl()
-                                try {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                } catch (e: Exception) {
-                                    Log.debug("open release: " + e)
-                                }
+                                AppUpdateManager.openDialog(context)
                             }
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     )
