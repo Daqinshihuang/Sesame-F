@@ -177,3 +177,45 @@ dependencies {
     implementation "top.yukonga.miuix.kmp:miuix-glass:0.9.5-rc06"
     implementation "androidx.compose.material:material-icons-extended:1.7.8"
 }
+
+// 构建产物归档：每次 assembleNormalDebug / assembleNormalRelease 后复制到项目根目录的 dist/<当前分支>/，
+// 方便按分支安装验证；dist/ 已写入 .gitignore。分支名中的 / 会保留为子目录层级。
+def distBranch = providers.exec {
+    commandLine 'git', 'rev-parse', '--abbrev-ref', 'HEAD'
+    ignoreExitValue = true
+}.standardOutput.asText.map { text ->
+    def branch = text.trim()
+    branch.isEmpty() ? 'unknown' : branch
+}
+
+def copyApksToDist = tasks.register('copyApksToDist') {
+    group = 'verification'
+    description = '复制构建出的 APK 到 dist/<分支名>/ 便于验证'
+    doLast {
+        def branch = distBranch.get().replace('..', '_').replaceAll('[\\\\:*?"<>|]', '_')
+        def distDir = rootProject.layout.projectDirectory.dir("dist/${branch}").asFile
+        if (!distDir.exists() && !distDir.mkdirs()) {
+            throw new GradleException("无法创建 dist 目录: ${distDir}")
+        }
+        ['debug', 'release'].each { buildType ->
+            def srcDir = layout.buildDirectory.dir("outputs/apk/normal/${buildType}").get().asFile
+            if (srcDir.isDirectory()) {
+                srcDir.listFiles()?.findAll { it.isFile() && it.name.endsWith('.apk') }?.each { apk ->
+                    def target = new File(distDir, apk.name)
+                    java.nio.file.Files.copy(
+                            apk.toPath(),
+                            target.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                    )
+                    logger.lifecycle("APK 已复制到: ${target}")
+                }
+            }
+        }
+    }
+}
+
+tasks.configureEach { task ->
+    if (task.name == 'assembleNormalDebug' || task.name == 'assembleNormalRelease') {
+        task.finalizedBy(copyApksToDist)
+    }
+}
