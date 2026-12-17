@@ -73,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -552,7 +553,8 @@ fun MainScreen(activity: MiuixMainActivity) {
     // 底栏沉浸后内容会延伸到系统导航栏下方，滚动区域末尾补上导航栏高度，避免最后一行被按键永久遮住
     val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val pageBackground = MiuixTheme.colorScheme.surface
-    val pageAccent = MiuixTheme.colorScheme.primary
+    // 首页内置渐变背景（试点）：只作用于首页，其余页签保持纯色
+    val homeBackdrop = LiquidGlass.homeBackdrop
     // 底栏采样真实滚动内容（官方 layerBackdrop 录制）；底栏是内容层的兄弟节点，不会录进快照。
     val contentBackdrop = rememberLayerBackdrop(backgroundColor = pageBackground)
     // 卡片不能消费自己所在的 LayerBackdrop（自采样会被官方跳过）；
@@ -597,16 +599,16 @@ fun MainScreen(activity: MiuixMainActivity) {
                 if (useGlassBackdrop) {
                     // 卡片不能采样自己所在的图层，之前 cardBackdrop 只带底色，
                     // 卡片实际「模糊的是一块纯色」，所以看起来永远是磨砂白卡。
-                    // 这里单独铺一层可采样的底：页面底色 + 首页光带，让卡片也有真实背景可透。
+                    // 这里单独铺一层可采样的底：页面底色 + 首页渐变背景，让卡片也有真实背景可透。
                     Box(
                         Modifier
                             .fillMaxSize()
                             .layerBackdrop(cardBackdrop)
                             .drawBehind {
-                                drawGlassBackdropBands(
+                                drawHomeBackdrop(
+                                    style = homeBackdrop,
                                     active = selectedTab == 0,
-                                    pageBackground = pageBackground,
-                                    accent = pageAccent
+                                    pageBackground = pageBackground
                                 )
                             }
                     )
@@ -616,19 +618,25 @@ fun MainScreen(activity: MiuixMainActivity) {
                         .fillMaxSize()
                         .then(
                             if (useGlassBackdrop) Modifier.layerBackdrop(contentBackdrop)
-                            else Modifier.background(pageBackground)
+                            else Modifier.drawBehind {
+                                drawHomeBackdrop(
+                                    style = homeBackdrop,
+                                    active = selectedTab == 0,
+                                    pageBackground = pageBackground
+                                )
+                            }
                         )
                 ) {
                     if (useGlassBackdrop && selectedTab == 0) {
-                        // 与卡片采样层同款光带：让首页真正「有东西可透」，否则透明玻璃在纯色底上等于白块
+                        // 与卡片采样层同款背景：让首页真正「有东西可透」，否则透明玻璃在纯色底上等于白块
                         Box(
                             Modifier
                                 .fillMaxSize()
                                 .drawBehind {
-                                    drawGlassBackdropBands(
+                                    drawHomeBackdrop(
+                                        style = homeBackdrop,
                                         active = true,
-                                        pageBackground = pageBackground,
-                                        accent = pageAccent
+                                        pageBackground = pageBackground
                                     )
                                 }
                         )
@@ -688,32 +696,55 @@ fun MainScreen(activity: MiuixMainActivity) {
 }
 
 /**
- * 首页玻璃采样底：顶部一层极淡白雾 + 底部主题色冷雾。
- * <p>玻璃必须「有东西可透」，纯色底上再透明也只是白块；这两道光带同时画给卡片采样层与实际内容层，
- * 保证卡片折射到的背景和用户看到的一致。
+ * 首页内置渐变背景：底色 + 三处大面积低频色块。
+ * <p>玻璃必须「有东西可透」，纯色底上再透明也只是白块；色块同时画给卡片采样层与实际内容层，
+ * 保证卡片折射到的背景和用户看到的一致。关闭或非首页时只铺页面底色。
  */
-private fun DrawScope.drawGlassBackdropBands(active: Boolean, pageBackground: Color, accent: Color) {
-    if (!active) {
+private fun DrawScope.drawHomeBackdrop(
+    style: HomeBackdrop,
+    active: Boolean,
+    pageBackground: Color
+) {
+    drawRect(pageBackground)
+    if (!active || style == HomeBackdrop.NONE) {
         return
     }
     val dark = pageBackground.luminance() < 0.35f
+    val palette = style.palette(dark)
+    drawRect(palette.base)
+    if (palette.blobs.size < 3) {
+        return
+    }
+    // 用柔和色块而不是插画/纹理：模糊半径内的细节会被抹平，只有低频色彩能留下来。
+    // 圆心刻意落在卡片列上而不是屏幕角落——玻璃只能透出它下面那部分背景，
+    // 色块全在留白区时，卡片底下仍是一块近白底色，看起来就只是「页面染了色」。
+    val alpha = if (dark) 0.95f else 1f
     drawRect(
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = if (dark) 0.05f else 0.55f),
-                Color.Transparent
-            ),
-            startY = 0f,
-            endY = size.height * 0.42f
+        Brush.radialGradient(
+            colors = listOf(palette.blobs[0].copy(alpha = alpha), Color.Transparent),
+            center = Offset(size.width * 0.12f, size.height * 0.26f),
+            radius = size.width * 0.85f
         )
     )
     drawRect(
+        Brush.radialGradient(
+            colors = listOf(palette.blobs[1].copy(alpha = alpha), Color.Transparent),
+            center = Offset(size.width * 0.95f, size.height * 0.55f),
+            radius = size.width * 0.95f
+        )
+    )
+    drawRect(
+        Brush.radialGradient(
+            colors = listOf(palette.blobs[2].copy(alpha = alpha), Color.Transparent),
+            center = Offset(size.width * 0.45f, size.height * 0.95f),
+            radius = size.width * 0.95f
+        )
+    )
+    // 底部收回一层底色：末张卡片与底栏区域不会被色块顶得发花
+    drawRect(
         Brush.verticalGradient(
-            listOf(
-                Color.Transparent,
-                accent.copy(alpha = if (dark) 0.08f else 0.05f)
-            ),
-            startY = size.height * 0.55f,
+            listOf(Color.Transparent, palette.base.copy(alpha = 0.45f)),
+            startY = size.height * 0.75f,
             endY = size.height
         )
     )
@@ -734,7 +765,9 @@ fun HomeTab(activity: MiuixMainActivity) {
     GlassCardColumn(
         modifier = Modifier.fillMaxWidth(),
         // 首页试点：叠加底栏胶囊同款浅亮玻璃面，卡片才有「玻璃浮在背景上」的凸面感
-        specular = true
+        specular = true,
+        // 有彩色背景时压低白色玻璃面：整片高光会把背景色洗回白卡，只剩边角一点颜色
+        specularStrength = if (LiquidGlass.homeBackdrop == HomeBackdrop.NONE) 1f else 0.45f
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             // 标题与状态分居两端；「有新版」放在正中间，检测到更新才出现。
@@ -1741,7 +1774,9 @@ fun SettingsTab(activity: MiuixMainActivity) {
     val floatingNavEnabled = LiquidGlass.floatingNavEnabled
     val glassLevel = LiquidGlass.level
     val effectiveGlassLevel = LiquidGlass.effectiveLevel
+    val homeBackdrop = LiquidGlass.homeBackdrop
     var showGlassLevelDialog by remember { mutableStateOf(false) }
+    var showBackdropDialog by remember { mutableStateOf(false) }
     CardColumn {
         SwitchPreference(
             checked = monetEnabled,
@@ -1768,8 +1803,46 @@ fun SettingsTab(activity: MiuixMainActivity) {
             },
             onClick = { showGlassLevelDialog = true }
         )
+        ArrowPreference(
+            title = "首页背景",
+            summary = "${homeBackdrop.label}：${homeBackdrop.summary}",
+            onClick = { showBackdropDialog = true }
+        )
     }
     Spacer(Modifier.height(16.dp))
+
+    if (showBackdropDialog) {
+        Dialog(onDismissRequest = { showBackdropDialog = false }) {
+            val dialogShape = RoundedCornerShape(16.dp)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .shadow(20.dp, dialogShape, clip = false)
+                    .background(MiuixTheme.colorScheme.surface, dialogShape)
+                    .border(1.dp, MiuixTheme.colorScheme.onSurface.copy(alpha = 0.12f), dialogShape)
+                    .padding(vertical = 8.dp)
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "首页背景",
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        color = MiuixTheme.colorScheme.onBackground
+                    )
+                    HomeBackdrop.entries.forEach { style ->
+                        RadioButtonPreference(
+                            title = style.label,
+                            summary = style.summary,
+                            selected = homeBackdrop == style,
+                            onClick = {
+                                LiquidGlass.setHomeBackdrop(context, style)
+                                showBackdropDialog = false
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     if (showGlassLevelDialog) {
         Dialog(onDismissRequest = { showGlassLevelDialog = false }) {

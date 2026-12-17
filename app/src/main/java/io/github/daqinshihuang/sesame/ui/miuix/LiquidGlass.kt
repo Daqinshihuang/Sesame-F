@@ -125,6 +125,45 @@ enum class GlassRefraction(val code: Int, val dp: Int, val label: String) {
     }
 }
 
+/**
+ * 首页内置渐变背景（试点）。
+ * - 只作用于首页：日志/配置/设置保持纯色，长列表阅读不受背景干扰；
+ * - 使用大面积低频色块，而不是插画或纹理——模糊半径内的细节会被抹平，只有色块能留下来；
+ * - [NONE] 退回纯色底，观感与试点前一致。
+ */
+enum class HomeBackdrop(val code: Int, val label: String, val summary: String) {
+    NONE(0, "关闭", "纯色页面背景"),
+    MIST(1, "晨雾", "蓝绿冷调，最接近原生的清爽感"),
+    AURORA(2, "极光", "紫青渐变，玻璃边缘的色边最明显"),
+    DUSK(3, "暮色", "暖橘粉调，浅色主题下更柔和");
+
+    companion object {
+        fun fromCode(code: Int): HomeBackdrop = entries.firstOrNull { it.code == code } ?: MIST
+    }
+}
+
+/** 首页背景配色：base 为底色，blobs 为三处柔和色块，深浅主题各一套 */
+internal data class HomeBackdropPalette(val base: Color, val blobs: List<Color>)
+
+internal fun HomeBackdrop.palette(dark: Boolean): HomeBackdropPalette = when (this) {
+    HomeBackdrop.NONE -> HomeBackdropPalette(Color.Transparent, emptyList())
+    HomeBackdrop.MIST -> if (dark) {
+        HomeBackdropPalette(Color(0xFF0D151B), listOf(Color(0xFF1D4A61), Color(0xFF1B4A2D), Color(0xFF332752)))
+    } else {
+        HomeBackdropPalette(Color(0xFFE6F1F8), listOf(Color(0xFF7FC4E8), Color(0xFF9FD8AC), Color(0xFFB9A8E6)))
+    }
+    HomeBackdrop.AURORA -> if (dark) {
+        HomeBackdropPalette(Color(0xFF110F18), listOf(Color(0xFF372B66), Color(0xFF154357), Color(0xFF4C213C)))
+    } else {
+        HomeBackdropPalette(Color(0xFFF0ECFA), listOf(Color(0xFFA99BEA), Color(0xFF7FCDE0), Color(0xFFE8A6C4)))
+    }
+    HomeBackdrop.DUSK -> if (dark) {
+        HomeBackdropPalette(Color(0xFF161110), listOf(Color(0xFF4E2D19), Color(0xFF4C2132), Color(0xFF463716)))
+    } else {
+        HomeBackdropPalette(Color(0xFFFBF0E6), listOf(Color(0xFFF0A972), Color(0xFFEA9DB4), Color(0xFFEBC77E)))
+    }
+}
+
 /** 降级卡片的视觉参数；所有页面共用同一套来源，避免观感漂移 */
 internal data class GlassSpec(
     val surfaceTop: Float,
@@ -148,6 +187,7 @@ object LiquidGlass {
     private const val KEY_ENABLED = "liquid_glass_enabled"
     private const val KEY_MONET = "monet_enabled"
     private const val KEY_FLOATING_NAV = "floating_nav_enabled"
+    private const val KEY_HOME_BACKDROP = "home_backdrop_style"
 
     private var loaded = false
 
@@ -179,6 +219,10 @@ object LiquidGlass {
     var floatingNavEnabled by mutableStateOf(true)
         private set
 
+    /** 首页内置渐变背景；默认晨雾，读取本地偏好后覆盖 */
+    var homeBackdrop by mutableStateOf(HomeBackdrop.MIST)
+        private set
+
     /** 官方真玻璃是否可用（miuix-blur 引擎，API 33+ 且支持 RuntimeShader） */
     val supported: Boolean by lazy {
         Build.VERSION.SDK_INT >= 33 && runCatching { isRuntimeShaderSupported() }.getOrDefault(false)
@@ -202,6 +246,7 @@ object LiquidGlass {
         monetEnabled = sp.getBoolean(KEY_MONET, true)
         refraction = GlassRefraction.fromCode(sp.getInt(KEY_REFRACTION, GlassRefraction.MEDIUM.code))
         floatingNavEnabled = sp.getBoolean(KEY_FLOATING_NAV, true)
+        homeBackdrop = HomeBackdrop.fromCode(sp.getInt(KEY_HOME_BACKDROP, HomeBackdrop.MIST.code))
         loaded = true
     }
 
@@ -227,6 +272,12 @@ object LiquidGlass {
         floatingNavEnabled = value
         loaded = true
         prefs(context).edit().putBoolean(KEY_FLOATING_NAV, value).apply()
+    }
+
+    fun setHomeBackdrop(context: Context, value: HomeBackdrop) {
+        homeBackdrop = value
+        loaded = true
+        prefs(context).edit().putInt(KEY_HOME_BACKDROP, value.code).apply()
     }
 
     private fun prefs(context: Context) =
@@ -308,6 +359,8 @@ fun GlassCardColumn(
      * 试点页面按需开启后再视观感推广。
      */
     specular: Boolean = false,
+    /** 浅亮玻璃面的强度；有彩色背景时调低，避免白面把背景色洗掉 */
+    specularStrength: Float = 1f,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val context = LocalContext.current
@@ -440,19 +493,20 @@ fun GlassCardColumn(
                 Modifier.matchParentSize().drawBehind {
                     val radius = with(density) { 24.dp.toPx() }
                     val corner = CornerRadius(radius)
+                    val s = specularStrength.coerceIn(0f, 1f)
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             if (dark) {
                                 listOf(
-                                    Color.White.copy(alpha = 0.14f),
-                                    scheme.primary.copy(alpha = 0.05f),
-                                    Color.White.copy(alpha = 0.10f)
+                                    Color.White.copy(alpha = 0.14f * s),
+                                    scheme.primary.copy(alpha = 0.05f * s),
+                                    Color.White.copy(alpha = 0.10f * s)
                                 )
                             } else {
                                 listOf(
-                                    Color.White.copy(alpha = 0.52f),
-                                    scheme.primary.copy(alpha = 0.03f),
-                                    Color.White.copy(alpha = 0.44f)
+                                    Color.White.copy(alpha = 0.52f * s),
+                                    scheme.primary.copy(alpha = 0.03f * s),
+                                    Color.White.copy(alpha = 0.44f * s)
                                 )
                             }
                         ),
@@ -462,7 +516,7 @@ fun GlassCardColumn(
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             listOf(
-                                Color.White.copy(alpha = if (dark) 0.10f else 0.34f),
+                                Color.White.copy(alpha = if (dark) 0.10f * s else 0.34f * s),
                                 Color.Transparent
                             ),
                             startY = 0f,

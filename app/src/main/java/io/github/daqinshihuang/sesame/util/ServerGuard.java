@@ -3,6 +3,8 @@ package io.github.daqinshihuang.sesame.util;
 import org.json.JSONObject;
 import org.json.JSONArray;
 
+import android.os.Looper;
+
 import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
 import java.util.Arrays;
@@ -319,6 +321,15 @@ public final class ServerGuard {
             return;
         }
         if (suspendKind == Kind.VERIFY && allowVerifyProbe()) {
+            return;
+        }
+        // 限停的调用方本应是任务线程：任务线程不接这个异常最多死一条线程，
+        // 而主线程一旦抛出会直接把宿主进程带走，用户看到的就是「支付宝闪退」。
+        // 主线程只记录并放行，避免把限停变成崩溃。
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            if (shouldLogRisk("suspendMainThread")) {
+                Log.record("⏸限停期间主线程发起 RPC，已放行以避免宿主崩溃：" + name);
+            }
             return;
         }
         throw new TaskCancelledException(suspendTip() + "，跳过 " + name);

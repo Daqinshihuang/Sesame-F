@@ -456,9 +456,42 @@ public class ApplicationHook {
         return fallback;
     }
 
+    /** 宿主进程未捕获异常记录器是否已安装（每个进程各装一次） */
+    private static volatile boolean hostCrashRecorderInstalled;
+
+    /**
+     * 诊断用：把支付宝进程里未捕获的异常写进模块错误日志。
+     * <p>模块自己的 UncaughtExceptionHandler 只装在模块进程，宿主闪退时拿不到任何堆栈；
+     * 这里接管后先落盘再交还原处理器，保持宿主原本的退出行为不变。
+     */
+    private static void installHostCrashRecorder() {
+        if (hostCrashRecorderInstalled) {
+            return;
+        }
+        hostCrashRecorderInstalled = true;
+        try {
+            final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+            Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
+                try {
+                    Log.printStackTrace("宿主进程未捕获异常#线程="
+                            + (thread == null ? "未知" : thread.getName())
+                            + " 进程=" + processName, throwable);
+                } catch (Throwable ignored) {
+                }
+                if (previous != null) {
+                    previous.uncaughtException(thread, throwable);
+                }
+            });
+        } catch (Throwable t) {
+            Log.err(TAG, "安装宿主崩溃记录器失败:", t);
+        }
+    }
+
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
         // 先提取进程名并赋值给全局变量
         processName = lpparam.processName; // 新增：将 Xposed 提供的进程名赋值给全局变量
+        // 诊断：支付宝进程崩溃时模块自身捕获不到堆栈，这里接管未捕获异常写进错误日志
+        installHostCrashRecorder();
         // 钉钉：仅主进程部署「贴贴浇水」，任何失败都不影响支付宝侧
         if (DdHostEntry.PACKAGE_NAME.equals(lpparam.packageName)
                 && DdHostEntry.PACKAGE_NAME.equals(lpparam.processName)) {
