@@ -1336,6 +1336,50 @@ public class FileUtil {
         return result.toString();
     }
     
+    /** 写入原始字节（备份/还原 zip 内文件用），写入策略与 write2File 一致：先写临时文件再原子替换 */
+    public static boolean write2FileBytes(byte[] data, File f) {
+        if (data == null || f == null) {
+            return false;
+        }
+        if (f.exists() && !f.canWrite()) {
+            return false;
+        }
+        if (f.isDirectory()) {
+            f.delete();
+        }
+        File parent = f.getParentFile();
+        if (parent != null) {
+            parent.mkdirs();
+        }
+        File tmpFile = new File(parent, f.getName() + ".tmp"
+                + android.os.Process.myPid() + "-" + Thread.currentThread().getId() + "-" + System.nanoTime());
+        boolean written = false;
+        boolean success = false;
+        try (FileOutputStream out = new FileOutputStream(tmpFile)) {
+            out.write(data);
+            out.flush();
+            written = true;
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+        }
+        if (written) {
+            success = tmpFile.renameTo(f);
+            if (!success) {
+                try {
+                    java.nio.file.Files.move(tmpFile.toPath(), f.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    success = true;
+                } catch (Throwable t) {
+                    Log.printStackTrace(TAG, t);
+                }
+            }
+        }
+        if (!success && tmpFile.exists()) {
+            tmpFile.delete();
+        }
+        return success;
+    }
+
     public static boolean write2File(String s, File f) {
         // 只对"已存在"的文件做可写性检查：File.canWrite() 对不存在的路径恒为 false
         // （access() 返回 ENOENT），无条件检查会让所有新文件都写不出来并误报没有写入权限。

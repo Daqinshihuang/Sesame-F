@@ -1896,11 +1896,18 @@ fun SliderModePreference(
 }
 
 @Composable
-fun BooleanSwitch(title: String, checked: Boolean, summary: String? = null, onCheckedChange: (Boolean) -> Unit) {
+fun BooleanSwitch(
+    title: String,
+    checked: Boolean,
+    summary: String? = null,
+    enabled: Boolean = true,
+    onCheckedChange: (Boolean) -> Unit
+) {
     SwitchPreference(
         title = title,
         summary = summary,
         checked = checked,
+        enabled = enabled,
         onCheckedChange = onCheckedChange
     )
 }

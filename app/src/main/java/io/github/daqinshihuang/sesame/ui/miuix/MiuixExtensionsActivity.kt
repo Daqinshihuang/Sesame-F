@@ -142,7 +142,7 @@ fun ExtensionsScreen(activity: MiuixExtensionsActivity) {
                 )
                 ArrowPreference(
                     title = "配置云备份",
-                    summary = "WebDAV 每日自动备份任务配置、能量统计、趋势历史到自己的网盘",
+                    summary = "WebDAV 云备份任务配置、黑名单列表、统计与趋势，支持按分类还原",
                     onClick = { context.startActivity(Intent(context, MiuixCloudBackupActivity::class.java)) }
                 )
             }

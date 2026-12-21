@@ -6,8 +6,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 
+import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.List;
 import java.util.Locale;
+import java.util.TreeSet;
 
 import io.github.daqinshihuang.sesame.data.AppConfig;
 
@@ -41,7 +44,8 @@ public final class CloudBackupScheduler {
             }
             PendingIntent pending = pendingIntent(context);
             manager.cancel(pending);
-            if (!Boolean.TRUE.equals(config.getCloudBackupEnabled())) {
+            if (!Boolean.TRUE.equals(config.getCloudBackupEnabled())
+                    || !Boolean.TRUE.equals(config.getCloudBackupScheduledEnabled())) {
                 return;
             }
             String url = config.getCloudBackupUrl();
@@ -67,40 +71,111 @@ public final class CloudBackupScheduler {
     }
 
     /**
-     * 计算下一次触发时间：今天的时间点若已过（或就在一分钟内）则顺延到明天。
+     * 把逗号分隔的多个时间规范化：支持中英文逗号与空格，去重并按时间排序，统一成 HH:mm。
      *
-     * @param hhmm 24 小时制 "HH:mm"
+     * @return 规范化后的时间列表；格式非法或没有任何有效时间时返回 null
+     */
+    public static List<String> normalizeDailyTimes(String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return null;
+        }
+        TreeSet<Integer> minutes = new TreeSet<>();
+        for (String part : raw.split("[,，]")) {
+            String value = part.trim();
+            if (value.isEmpty()) {
+                continue;
+            }
+            int colon = value.indexOf(':');
+            if (colon <= 0 || colon >= value.length() - 1) {
+                return null;
+            }
+            int hour;
+            int minute;
+            try {
+                hour = Integer.parseInt(value.substring(0, colon).trim());
+                minute = Integer.parseInt(value.substring(colon + 1).trim());
+            } catch (NumberFormatException e) {
+                return null;
+            }
+            if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+                return null;
+            }
+            minutes.add(hour * 60 + minute);
+        }
+        if (minutes.isEmpty()) {
+            return null;
+        }
+        List<String> result = new ArrayList<>();
+        for (int total : minutes) {
+            result.add(String.format(Locale.ROOT, "%02d:%02d", total / 60, total % 60));
+        }
+        return result;
+    }
+
+    /** 规范化后的逗号拼接文本；格式非法返回 null */
+    public static String normalizeDailyTimeText(String raw) {
+        List<String> times = normalizeDailyTimes(raw);
+        if (times == null || times.isEmpty()) {
+            return null;
+        }
+        return String.join(",", times);
+    }
+
+    /**
+     * 计算下一次触发时间：从时间列表中取最近的一个；今天的时间点若已过（或就在一分钟内）则顺延到明天。
+     *
+     * @param raw 逗号分隔的多个 24 小时制 HH:mm
      * @return 触发时间戳；格式非法返回 null
      */
-    static Long nextTriggerAt(String hhmm) {
-        if (hhmm == null) {
+    static Long nextTriggerAt(String raw) {
+        List<String> times = normalizeDailyTimes(raw);
+        if (times == null || times.isEmpty()) {
             return null;
         }
-        String value = hhmm.trim();
-        int colon = value.indexOf(':');
-        if (colon <= 0 || colon >= value.length() - 1) {
+        return nextTriggerAt(times, System.currentTimeMillis());
+    }
+
+    /** 给定规范化后的时间列表，计算距离 now 最近的下一次触发时间戳 */
+    static Long nextTriggerAt(List<String> times, long now) {
+        if (times == null || times.isEmpty()) {
             return null;
         }
-        int hour;
-        int minute;
-        try {
-            hour = Integer.parseInt(value.substring(0, colon).trim());
-            minute = Integer.parseInt(value.substring(colon + 1).trim());
-        } catch (NumberFormatException e) {
-            return null;
+        Long earliest = null;
+        for (String hhmm : times) {
+            if (hhmm == null) {
+                continue;
+            }
+            String value = hhmm.trim();
+            int colon = value.indexOf(':');
+            if (colon <= 0 || colon >= value.length() - 1) {
+                return null;
+            }
+            int hour;
+            int minute;
+            try {
+                hour = Integer.parseInt(value.substring(0, colon).trim());
+                minute = Integer.parseInt(value.substring(colon + 1).trim());
+            } catch (NumberFormatException e) {
+                return null;
+            }
+            if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+                return null;
+            }
+            Calendar next = Calendar.getInstance();
+            next.setTimeInMillis(now);
+            next.set(Calendar.HOUR_OF_DAY, hour);
+            next.set(Calendar.MINUTE, minute);
+            next.set(Calendar.SECOND, 0);
+            next.set(Calendar.MILLISECOND, 0);
+            if (next.getTimeInMillis() <= now + 60_000L) {
+                next.add(Calendar.DAY_OF_MONTH, 1);
+            }
+            long at = next.getTimeInMillis();
+            if (earliest == null || at < earliest) {
+                earliest = at;
+            }
         }
-        if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
-            return null;
-        }
-        Calendar next = Calendar.getInstance();
-        next.set(Calendar.HOUR_OF_DAY, hour);
-        next.set(Calendar.MINUTE, minute);
-        next.set(Calendar.SECOND, 0);
-        next.set(Calendar.MILLISECOND, 0);
-        if (next.getTimeInMillis() <= System.currentTimeMillis() + 60_000L) {
-            next.add(Calendar.DAY_OF_MONTH, 1);
-        }
-        return next.getTimeInMillis();
+        return earliest;
     }
 
     private static PendingIntent pendingIntent(Context context) {

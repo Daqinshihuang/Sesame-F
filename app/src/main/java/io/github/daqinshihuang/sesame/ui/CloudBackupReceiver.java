@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.PowerManager;
 
+import io.github.daqinshihuang.sesame.data.AppConfig;
 import io.github.daqinshihuang.sesame.util.CloudBackupManager;
 import io.github.daqinshihuang.sesame.util.CloudBackupScheduler;
 import io.github.daqinshihuang.sesame.util.Log;
@@ -36,13 +37,25 @@ public final class CloudBackupReceiver extends BroadcastReceiver {
                 if (!verify(app, intent, true)) {
                     return;
                 }
-                start(app, "每日定时");
-                // 无论成功与否都排下一天，避免一次失败把定时链断掉
+                // 旧闹钟可能在关闭定时备份后仍触发一次，这里以当前配置为准
+                AppConfig dailyConfig = AppConfig.load();
+                if (!Boolean.TRUE.equals(dailyConfig.getCloudBackupEnabled())
+                        || !Boolean.TRUE.equals(dailyConfig.getCloudBackupScheduledEnabled())) {
+                    CloudBackupScheduler.reschedule(app);
+                    return;
+                }
+                start(app, "定时备份");
+                // 无论成功与否都排下一个时间点，避免一次失败把定时链断掉
                 CloudBackupScheduler.reschedule(app);
                 return;
             case CloudBackupManager.ACTION_REQUEST:
                 if (!verify(app, intent, false)) {
                     Log.i(TAG, "云备份请求令牌校验失败，已忽略");
+                    return;
+                }
+                AppConfig requestConfig = AppConfig.load();
+                if (!Boolean.TRUE.equals(requestConfig.getCloudBackupEnabled())
+                        || !Boolean.TRUE.equals(requestConfig.getCloudBackupAfterTask())) {
                     return;
                 }
                 String reason = intent.getStringExtra(CloudBackupManager.EXTRA_REASON);
