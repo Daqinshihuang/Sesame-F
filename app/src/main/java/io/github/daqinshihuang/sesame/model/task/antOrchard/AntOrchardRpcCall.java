@@ -479,4 +479,49 @@ public class AntOrchardRpcCall {
         return ApplicationHook.requestString("com.alipay.antorchard.receiveOrchardVisitAward", requestData);
     }
 
+
+    /* ============ 合种队伍（普通合种 - 亲情树/家庭树） ============ */
+
+    /** 合种队伍接口版本（2026-12-21 真机抓包/实测） */
+    private static final String TEAM_VERSION = "20261211.01";
+    private static final String TEAM_SOURCE = "ch_appcenter__chsub_9patch";
+
+    public static String orchardListTeamType() {
+        return ApplicationHook.requestString("com.alipay.antfarm.orchardListTeamType", "[{}]");
+    }
+
+    public static String orchardGetTeamInfo() {
+        return ApplicationHook.requestString("com.alipay.antfarm.orchardGetTeamInfo",
+                "[{\"orderByDay\":true,\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\","
+                        + "\"showCount\":true,\"source\":\"" + TEAM_SOURCE + "\",\"version\":\"" + TEAM_VERSION + "\"}]");
+    }
+
+    public static String orchardCreateTeam(String teamName, String teamType) {
+        String name = StringUtil.escapeJson(teamName == null ? "" : teamName);
+        String type = StringUtil.escapeJson(teamType == null ? "family" : teamType);
+        return ApplicationHook.requestString("com.alipay.antfarm.orchardCreateTeam",
+                "[{\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"" + TEAM_SOURCE + "\","
+                        + "\"teamName\":\"" + name + "\",\"teamType\":\"" + type + "\",\"version\":\"" + TEAM_VERSION + "\"}]");
+    }
+
+    public static String orchardStartInvite() {
+        return ApplicationHook.requestString("com.alipay.antfarm.orchardStartInvite",
+                "[{\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"" + TEAM_SOURCE + "\","
+                        + "\"version\":\"" + TEAM_VERSION + "\"}]");
+    }
+
+    public static String orchardGetTeamInviteInfo(String inviteCode) {
+        String code = StringUtil.escapeJson(inviteCode == null ? "" : inviteCode);
+        return ApplicationHook.requestString("com.alipay.antfarm.orchardGetTeamInviteInfo",
+                "[{\"inviteCode\":\"" + code + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\","
+                        + "\"source\":\"teamShare\",\"version\":\"" + TEAM_VERSION + "\"}]");
+    }
+
+    public static String orchardJoinTeam(String inviteCode) {
+        String code = StringUtil.escapeJson(inviteCode == null ? "" : inviteCode);
+        return ApplicationHook.requestString("com.alipay.antfarm.orchardJoinTeam",
+                "[{\"inviteCode\":\"" + code + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\","
+                        + "\"source\":\"" + TEAM_SOURCE + "\",\"version\":\"" + TEAM_VERSION + "\"}]");
+    }
+
 }

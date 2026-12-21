@@ -64,6 +64,12 @@ public class AntOrchard extends ModelTask {
     private BooleanModelField orchardAutoChangeSeed;
     private BooleanModelField orchardRabbitGain;
     private BooleanModelField orchardTeamIntimacy;
+    private BooleanModelField orchardTeam;
+    private ChoiceModelField orchardTeamRole;
+    private SelectModelField orchardTeamFriends;
+    private BooleanModelField orchardTeamKeepLast;
+    private IntegerModelField orchardTeamKeepWaitHours;
+    private IntegerModelField orchardTeamMaxInvites;
     private BooleanModelField orchardFarmLink;
     private BooleanModelField orchardLimitedTimeChallenge;
     private BooleanModelField orchardSubplotsTask;
@@ -199,6 +205,22 @@ public class AntOrchard extends ModelTask {
                 .setDescription("兔子每秒产0.5g、满50g封顶；6点后才收，每天最多收8次"));
         modelFields.addField(orchardTeamIntimacy = new BooleanModelField("orchardTeamIntimacy", "小队亲密度 | 领取肥料礼包", true)
                 .setDescription("队伍亲密度到50/100/150各领一档，合计2000g肥料；6点后才领"));
+        modelFields.addField(orchardTeam = new BooleanModelField("orchardTeam", "合种组队 | 开启", false)
+                .setDescription("执行农场任务前检查：队长自动创建普通合种-亲情树（家庭树）并邀请队友；队友检查指定队长的邀请并自动加入"));
+        modelFields.addField(orchardTeamRole = new ChoiceModelField("orchardTeamRole", "合种组队 | 身份", 0, new String[]{"队长", "队友"})
+                .setDependsOn("orchardTeam"));
+        modelFields.addField(orchardTeamFriends = new SelectModelField("orchardTeamFriends", "合种组队 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList)
+                .setDependsOn("orchardTeam")
+                .setDescription("按身份生效：队长=要邀请的队友（最多到队伍上限）；队友=允许发来邀请的队长（只接受这些人的邀请）"));
+        modelFields.addField(orchardTeamKeepLast = new BooleanModelField("orchardTeamKeepLast", "合种组队 | 保持上次队伍", false)
+                .setDependsOn("orchardTeam")
+                .setDescription("记录收获前最近的合种队伍快照；重新种植时快照优先，等待期内未凑齐则回退手动配置；手动配置始终保留"));
+        modelFields.addField(orchardTeamKeepWaitHours = new IntegerModelField("orchardTeamKeepWaitHours", "合种组队 | 保持队伍等待(小时)", 24, 1, 72)
+                .setDependsOn("orchardTeamKeepLast")
+                .setDescription("保持队伍快照优先等待时长，超时后本周期按手动配置补齐/执行（默认24小时）"));
+        modelFields.addField(orchardTeamMaxInvites = new IntegerModelField("orchardTeamMaxInvites", "合种组队 | 最多邀请次数", 3, 1, 10)
+                .setDependsOn("orchardTeam")
+                .setDescription("同一支队伍里每个队友最多收到几次邀请（默认3次）；对方一直没加入时到达次数后不再重复发送"));
         modelFields.addField(orchardFarmLink = new BooleanModelField("orchardFarmLink", "庄园互通美食 | 开启", false)
                 .setDescription("庄园气泡下发的「施肥一次领美食」联动任务：用专属入口查任务，施肥一次完成后领取美食道具（与普通施肥共用当日次数）"));
         modelFields.addField(orchardLimitedTimeChallenge = new BooleanModelField("orchardLimitedTimeChallenge", "限时挑战 | 开启", false)
@@ -249,6 +271,15 @@ public class AntOrchard extends ModelTask {
             snapshotSpreadConfig();
             if (!checkOrchardOpen()) {
                 return;
+            }
+
+            // 合种组队：在农场任务前同步（队长建队/邀请，队友校验邀请并加入）
+            if (Boolean.TRUE.equals(orchardTeam.getValue())) {
+                try {
+                    syncOrchardTeam(userId);
+                } catch (Throwable t) {
+                    Log.err(TAG, "合种组队 err:", t);
+                }
             }
 
             // 检测点A：index 解析完立刻判换种（换种不吃施肥次数，浇完也能当场换）
@@ -1024,6 +1055,49 @@ public class AntOrchard extends ModelTask {
             return need;
         }
         return Math.min(need, Math.max(0, left - 1));
+    }
+
+    private void syncOrchardTeam(String uid) {
+        OrchardTeam.sync(uid,
+                orchardTeamRole == null ? null : orchardTeamRole.getValue(),
+                orchardTeamFriends == null ? null : orchardTeamFriends.getValue(),
+                orchardTeamKeepLast != null && Boolean.TRUE.equals(orchardTeamKeepLast.getValue()),
+                orchardTeamKeepWaitHours == null || orchardTeamKeepWaitHours.getValue() == null
+                        ? 24 : orchardTeamKeepWaitHours.getValue(),
+                orchardTeamMaxInvites == null || orchardTeamMaxInvites.getValue() == null
+                        ? 3 : orchardTeamMaxInvites.getValue());
+    }
+
+    /**
+     * 0 点定时唤醒的队长预检：复用模块已有 00:00 闹钟，在整轮任务之前先把队伍建好并发邀请，
+     * 避免队长的农场任务排在队友之后导致队友当轮收不到邀请。每个账号每天只跑一次。
+     */
+    public static void runMidnightCaptainPrecheck() {
+        try {
+            AntOrchard model = io.github.daqinshihuang.sesame.data.Model.getModel(AntOrchard.class);
+            if (model == null || model.getEnableField() == null
+                    || !Boolean.TRUE.equals(model.getEnableField().getValue())) {
+                return;
+            }
+            if (model.orchardTeam == null || !Boolean.TRUE.equals(model.orchardTeam.getValue())) {
+                return;
+            }
+            if (model.orchardTeamRole == null || model.orchardTeamRole.getValue() == null
+                    || model.orchardTeamRole.getValue() != OrchardTeam.ROLE_CAPTAIN) {
+                return;
+            }
+            String uid = UserIdMap.getCurrentUid();
+            if (StringUtil.isEmpty(uid)) {
+                return;
+            }
+            if (Status.hasFlagToday("orchard::team::midnightCheck")) {
+                return;
+            }
+            Status.flagToday("orchard::team::midnightCheck");
+            model.syncOrchardTeam(uid);
+        } catch (Throwable t) {
+            Log.err(TAG, "0点合种预检 err:", t);
+        }
     }
 
     private boolean checkOrchardOpen() {

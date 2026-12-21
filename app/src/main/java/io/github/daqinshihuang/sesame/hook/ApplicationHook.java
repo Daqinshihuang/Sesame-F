@@ -3979,6 +3979,15 @@ public class ApplicationHook {
                             resetBlacklistsIfDue();
                             acquireWifiLock();
                             awaitNetworkBeforeExec(WAKEUP_NETWORK_WAIT_MS);
+                            // 0 点首轮：队长先预检合种队伍并发出邀请，避免农场任务排在队友之后
+                            if (Calendar.getInstance().get(Calendar.HOUR_OF_DAY) == 0) {
+                                try {
+                                    io.github.daqinshihuang.sesame.model.task.antOrchard.AntOrchard
+                                            .runMidnightCaptainPrecheck();
+                                } catch (Throwable t) {
+                                    Log.err(TAG, "0点合种预检 err:", t);
+                                }
+                            }
                             executeGroup(null);
                             // executeGroup 是异步起线程的，这里不能立刻放锁；到点仍在运行会自动续期。
                             releaseWifiLockLater(WAKEUP_WIFI_LOCK_HOLD_MS);
@@ -4471,6 +4480,12 @@ public class ApplicationHook {
             }
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#安装账号限制 Hook", t);
+        }
+        try {
+            // 合种组队的跨设备好友消息通道（默认轻量；调试开关打开时额外探测宿主聊天类名）
+            io.github.daqinshihuang.sesame.model.task.antOrchard.OrchardTeamChat.install(classLoader);
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + "#安装合种聊天 Hook", t);
         }
     }
 
