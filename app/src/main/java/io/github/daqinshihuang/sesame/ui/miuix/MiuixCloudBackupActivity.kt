@@ -464,8 +464,6 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
     var selStatistics by remember { mutableStateOf(false) }
     var selTrend by remember { mutableStateOf(false) }
     var accountSelections by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
-    var blacklistSelections by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
-    var statsSelections by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
 
     LaunchedEffect(reloadKey) {
         loading = true
@@ -502,9 +500,7 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
             selWebdav = false
             selStatistics = p.categories.contains(CloudBackupManager.CAT_STATISTICS)
             selTrend = p.categories.contains(CloudBackupManager.CAT_TREND)
-            accountSelections = p.accountConfigUids.associateWith { true }
-            blacklistSelections = p.blacklistUids.associateWith { true }
-            statsSelections = p.statisticsUids.associateWith { true }
+            accountSelections = orderedAccountUids(p).associateWith { true }
         } catch (t: Throwable) {
             previewError = t.message ?: t.javaClass.simpleName
         } finally {
@@ -517,13 +513,14 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
         val options = CloudBackupManager.RestoreOptions()
         options.globalConfig = selGlobal && p.categories.contains(CloudBackupManager.CAT_GLOBAL)
         options.accountConfig = selAccount && p.categories.contains(CloudBackupManager.CAT_ACCOUNT)
-        options.accountConfigUids = p.accountConfigUids.filter { accountSelections[it] != false }.toSet()
+        val selectedUids = orderedAccountUids(p).filter { accountSelections[it] != false }.toSet()
+        options.accountConfigUids = p.accountConfigUids.filter { it in selectedUids }.toSet()
         options.blacklist = selBlacklist && p.categories.contains(CloudBackupManager.CAT_BLACKLIST)
-        options.blacklistUids = p.blacklistUids.filter { blacklistSelections[it] != false }.toSet()
+        options.blacklistUids = p.blacklistUids.filter { it in selectedUids }.toSet()
         options.hasDefaultBlacklistSelection = p.hasDefaultBlacklist && options.blacklist
         options.webdavSettings = selWebdav && p.categories.contains(CloudBackupManager.CAT_WEBDAV)
         options.statistics = selStatistics && p.categories.contains(CloudBackupManager.CAT_STATISTICS)
-        options.statisticsUids = p.statisticsUids.filter { statsSelections[it] != false }.toSet()
+        options.statisticsUids = p.statisticsUids.filter { it in selectedUids }.toSet()
         options.trend = selTrend && p.categories.contains(CloudBackupManager.CAT_TREND)
         return options
     }
@@ -531,17 +528,25 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
     fun selectionSummary(options: CloudBackupManager.RestoreOptions): List<String> {
         val p = preview ?: return emptyList()
         val items = ArrayList<String>()
+        fun accountNames(uids: Set<String>): String {
+            val names = uids.map { p.accounts[it] ?: it }
+            return if (names.size <= 3) names.joinToString("、") else "${names.size} 个账号"
+        }
         if (options.globalConfig) items.add("全局配置")
         if (options.accountConfig) {
-            val count = options.accountConfigUids.size + (if (p.hasDefaultAccountConfig) 1 else 0)
-            items.add("账号配置(${count})")
+            val parts = ArrayList<String>()
+            if (options.accountConfigUids.isNotEmpty()) parts.add(accountNames(options.accountConfigUids))
+            if (p.hasDefaultAccountConfig) parts.add("默认模板")
+            items.add(if (parts.isEmpty()) "账号配置" else "账号配置（${parts.joinToString("、")}）")
         }
         if (options.blacklist) {
-            val count = options.blacklistUids.size + (if (p.hasDefaultBlacklist) 1 else 0)
-            items.add("黑名单列表(${count})")
+            val parts = ArrayList<String>()
+            if (options.blacklistUids.isNotEmpty()) parts.add(accountNames(options.blacklistUids))
+            if (p.hasDefaultBlacklist) parts.add("默认模板")
+            items.add(if (parts.isEmpty()) "黑名单列表" else "黑名单列表（${parts.joinToString("、")}）")
         }
         if (options.webdavSettings) items.add("WebDAV 设置")
-        if (options.statistics) items.add("能量统计(${options.statisticsUids.size})")
+        if (options.statistics) items.add("能量统计（${options.statisticsUids.size} 个账号）")
         if (options.trend) items.add("趋势历史")
         return items
     }
@@ -648,44 +653,32 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
                             if (p.categories.contains(CloudBackupManager.CAT_ACCOUNT)) {
                                 CheckboxPreference(
                                     title = "账号配置",
-                                    summary = if (p.hasDefaultAccountConfig) "含默认模板" else null,
+                                    summary = buildString {
+                                        if (p.hasDefaultAccountConfig) append("含默认模板")
+                                        if (p.accountConfigUids.isNotEmpty()) {
+                                            if (isNotEmpty()) append(" · ")
+                                            append("${p.accountConfigUids.size} 个账号")
+                                        }
+                                    }.ifEmpty { null },
                                     checked = selAccount,
                                     enabled = !busy,
                                     onCheckedChange = { selAccount = it }
                                 )
-                                if (selAccount) {
-                                    p.accountConfigUids.forEach { uid ->
-                                        CheckboxPreference(
-                                            title = "${p.accounts[uid] ?: uid}（$uid）",
-                                            checked = accountSelections[uid] != false,
-                                            enabled = !busy,
-                                            onCheckedChange = { checked ->
-                                                accountSelections = accountSelections + (uid to checked)
-                                            }
-                                        )
-                                    }
-                                }
                             }
                             if (p.categories.contains(CloudBackupManager.CAT_BLACKLIST)) {
                                 CheckboxPreference(
                                     title = "黑名单列表",
-                                    summary = if (p.hasDefaultBlacklist) "含默认模板" else "各账号配置中的「黑名单列表」勾选项",
+                                    summary = buildString {
+                                        if (p.hasDefaultBlacklist) append("含默认模板")
+                                        if (p.blacklistUids.isNotEmpty()) {
+                                            if (isNotEmpty()) append(" · ")
+                                            append("${p.blacklistUids.size} 个账号")
+                                        }
+                                    }.ifEmpty { "各账号配置中的「黑名单列表」勾选项" },
                                     checked = selBlacklist,
                                     enabled = !busy,
                                     onCheckedChange = { selBlacklist = it }
                                 )
-                                if (selBlacklist) {
-                                    p.blacklistUids.forEach { uid ->
-                                        CheckboxPreference(
-                                            title = "${p.accounts[uid] ?: uid}（$uid）",
-                                            checked = blacklistSelections[uid] != false,
-                                            enabled = !busy,
-                                            onCheckedChange = { checked ->
-                                                blacklistSelections = blacklistSelections + (uid to checked)
-                                            }
-                                        )
-                                    }
-                                }
                             }
                             if (p.categories.contains(CloudBackupManager.CAT_WEBDAV)) {
                                 CheckboxPreference(
@@ -699,22 +692,11 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
                             if (p.categories.contains(CloudBackupManager.CAT_STATISTICS)) {
                                 CheckboxPreference(
                                     title = "能量统计",
+                                    summary = if (p.statisticsUids.isNotEmpty()) "${p.statisticsUids.size} 个账号" else null,
                                     checked = selStatistics,
                                     enabled = !busy,
                                     onCheckedChange = { selStatistics = it }
                                 )
-                                if (selStatistics) {
-                                    p.statisticsUids.forEach { uid ->
-                                        CheckboxPreference(
-                                            title = "${p.accounts[uid] ?: uid}（$uid）",
-                                            checked = statsSelections[uid] != false,
-                                            enabled = !busy,
-                                            onCheckedChange = { checked ->
-                                                statsSelections = statsSelections + (uid to checked)
-                                            }
-                                        )
-                                    }
-                                }
                             }
                             if (p.categories.contains(CloudBackupManager.CAT_TREND)) {
                                 CheckboxPreference(
@@ -728,7 +710,38 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
                         }
                     }
                 }
-                Spacer(Modifier.height(12.dp))
+                val previewAccounts = preview
+                if (previewAccounts != null && !inspecting && previewError == null) {
+                    val uids = orderedAccountUids(previewAccounts)
+                    if (uids.size == 1) {
+                        val uid = uids[0]
+                        CardColumn {
+                            Column(Modifier.padding(16.dp)) {
+                                Text(
+                                    text = "账号：${previewAccounts.accounts[uid] ?: uid}（$uid）",
+                                    fontSize = 13.sp,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                    } else if (uids.size > 1) {
+                        SmallTitle(text = "还原账号")
+                        CardColumn {
+                            uids.forEach { uid ->
+                                CheckboxPreference(
+                                    title = "${previewAccounts.accounts[uid] ?: uid}（$uid）",
+                                    checked = accountSelections[uid] != false,
+                                    enabled = !busy,
+                                    onCheckedChange = { checked ->
+                                        accountSelections = accountSelections + (uid to checked)
+                                    }
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                    }
+                }
 
                 val options = buildOptions()
                 val hasAny = options != null && hasSelection(options)
@@ -784,6 +797,15 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
             onDismiss = { showConfirm = false }
         )
     }
+}
+
+/** 还原内容里涉及的全部账号（账号配置 / 黑名单 / 能量统计的并集，顺序稳定去重） */
+private fun orderedAccountUids(preview: CloudBackupManager.BackupPreview): List<String> {
+    val uids = LinkedHashSet<String>()
+    uids.addAll(preview.accountConfigUids)
+    uids.addAll(preview.blacklistUids)
+    uids.addAll(preview.statisticsUids)
+    return uids.toList()
 }
 
 private fun formatBackupTime(backup: CloudBackupManager.RemoteBackup): String {
