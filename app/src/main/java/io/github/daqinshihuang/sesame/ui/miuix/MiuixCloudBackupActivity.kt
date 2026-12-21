@@ -2,13 +2,22 @@ package io.github.daqinshihuang.sesame.ui.miuix
 
 import android.os.Bundle
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -17,8 +26,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -31,9 +43,11 @@ import io.github.daqinshihuang.sesame.util.WebDavClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.window.Dialog
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.CheckboxPreference
@@ -464,6 +478,10 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
     var selStatistics by remember { mutableStateOf(false) }
     var selTrend by remember { mutableStateOf(false) }
     var accountSelections by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    var accountMappings by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var mappingPickerSource by remember { mutableStateOf<String?>(null) }
+    var deleteTarget by remember { mutableStateOf<CloudBackupManager.RemoteBackup?>(null) }
+    val localAccounts = remember { CloudBackupManager.listLocalAccounts() }
 
     LaunchedEffect(reloadKey) {
         loading = true
@@ -500,7 +518,9 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
             selWebdav = false
             selStatistics = p.categories.contains(CloudBackupManager.CAT_STATISTICS)
             selTrend = p.categories.contains(CloudBackupManager.CAT_TREND)
-            accountSelections = orderedAccountUids(p).associateWith { true }
+            val accountUids = orderedAccountUids(p)
+            accountSelections = accountUids.associateWith { true }
+            accountMappings = accountUids.associateWith { it }
         } catch (t: Throwable) {
             previewError = t.message ?: t.javaClass.simpleName
         } finally {
@@ -514,6 +534,7 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
         options.globalConfig = selGlobal && p.categories.contains(CloudBackupManager.CAT_GLOBAL)
         options.accountConfig = selAccount && p.categories.contains(CloudBackupManager.CAT_ACCOUNT)
         val selectedUids = orderedAccountUids(p).filter { accountSelections[it] != false }.toSet()
+        options.accountTargetMap = selectedUids.associateWith { accountMappings[it] ?: it }
         options.accountConfigUids = p.accountConfigUids.filter { it in selectedUids }.toSet()
         options.blacklist = selBlacklist && p.categories.contains(CloudBackupManager.CAT_BLACKLIST)
         options.blacklistUids = p.blacklistUids.filter { it in selectedUids }.toSet()
@@ -528,25 +549,37 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
     fun selectionSummary(options: CloudBackupManager.RestoreOptions): List<String> {
         val p = preview ?: return emptyList()
         val items = ArrayList<String>()
-        fun accountNames(uids: Set<String>): String {
-            val names = uids.map { p.accounts[it] ?: it }
+        fun mappedNames(uids: Set<String>): String {
+            val names = uids.map { sourceUid ->
+                val targetUid = accountMappings[sourceUid] ?: sourceUid
+                val sourceLabel = p.accounts[sourceUid] ?: sourceUid
+                if (targetUid != sourceUid) {
+                    val targetLabel = localAccounts.firstOrNull { it.uid == targetUid }?.label ?: targetUid
+                    "$sourceLabel→$targetLabel"
+                } else {
+                    sourceLabel
+                }
+            }
             return if (names.size <= 3) names.joinToString("、") else "${names.size} 个账号"
         }
         if (options.globalConfig) items.add("全局配置")
         if (options.accountConfig) {
             val parts = ArrayList<String>()
-            if (options.accountConfigUids.isNotEmpty()) parts.add(accountNames(options.accountConfigUids))
+            if (options.accountConfigUids.isNotEmpty()) parts.add(mappedNames(options.accountConfigUids))
             if (p.hasDefaultAccountConfig) parts.add("默认模板")
             items.add(if (parts.isEmpty()) "账号配置" else "账号配置（${parts.joinToString("、")}）")
         }
         if (options.blacklist) {
             val parts = ArrayList<String>()
-            if (options.blacklistUids.isNotEmpty()) parts.add(accountNames(options.blacklistUids))
+            if (options.blacklistUids.isNotEmpty()) parts.add(mappedNames(options.blacklistUids))
             if (p.hasDefaultBlacklist) parts.add("默认模板")
             items.add(if (parts.isEmpty()) "黑名单列表" else "黑名单列表（${parts.joinToString("、")}）")
         }
         if (options.webdavSettings) items.add("WebDAV 设置")
-        if (options.statistics) items.add("能量统计（${options.statisticsUids.size} 个账号）")
+        if (options.statistics) {
+            items.add(if (options.statisticsUids.isEmpty()) "能量统计"
+            else "能量统计（${mappedNames(options.statisticsUids)}）")
+        }
         if (options.trend) items.add("趋势历史")
         return items
     }
@@ -596,26 +629,20 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
                         onClick = { reloadKey++ }
                     )
                 } else {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                        Text(
+                            text = "长按备份可确认删除",
+                            fontSize = 12.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        )
+                    }
                     backups.forEach { backup ->
-                        val deviceLabel = backup.deviceName.ifBlank { "未备注" }
-                        val timeLabel = formatBackupTime(backup)
-                        val sizeLabel = formatBackupSize(backup.size)
-                        val summary = buildString {
-                            if (timeLabel.isNotEmpty()) append(timeLabel)
-                            if (sizeLabel.isNotEmpty()) {
-                                if (isNotEmpty()) append(" · ")
-                                append(sizeLabel)
-                            }
-                            if (isNotEmpty()) append(" · ")
-                            append(deviceLabel)
-                            append(if (backup.manual) " · 手动" else " · 自动")
-                        }
-                        RadioButtonPreference(
-                            title = backup.name,
-                            summary = summary,
+                        BackupListItem(
+                            backup = backup,
                             selected = selectedName == backup.name,
                             enabled = !busy,
-                            onClick = { if (!busy) selectedName = backup.name }
+                            onClick = { if (!busy) selectedName = backup.name },
+                            onLongClick = { if (!busy) deleteTarget = backup }
                         )
                     }
                     ArrowPreference(
@@ -713,30 +740,42 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
                 val previewAccounts = preview
                 if (previewAccounts != null && !inspecting && previewError == null) {
                     val uids = orderedAccountUids(previewAccounts)
-                    if (uids.size == 1) {
-                        val uid = uids[0]
-                        CardColumn {
-                            Column(Modifier.padding(16.dp)) {
-                                Text(
-                                    text = "账号：${previewAccounts.accounts[uid] ?: uid}（$uid）",
-                                    fontSize = 13.sp,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(12.dp))
-                    } else if (uids.size > 1) {
+                    if (uids.isNotEmpty()) {
                         SmallTitle(text = "还原账号")
                         CardColumn {
-                            uids.forEach { uid ->
+                            uids.forEach { sourceUid ->
+                                val sourceLabel = previewAccounts.accounts[sourceUid] ?: sourceUid
+                                val targetUid = accountMappings[sourceUid] ?: sourceUid
+                                val selected = accountSelections[sourceUid] != false
                                 CheckboxPreference(
-                                    title = "${previewAccounts.accounts[uid] ?: uid}（$uid）",
-                                    checked = accountSelections[uid] != false,
+                                    title = "$sourceLabel（$sourceUid）",
+                                    checked = selected,
                                     enabled = !busy,
                                     onCheckedChange = { checked ->
-                                        accountSelections = accountSelections + (uid to checked)
+                                        accountSelections = accountSelections + (sourceUid to checked)
                                     }
                                 )
+                                val canPickTarget = localAccounts.size > 1
+                                        || localAccounts.none { it.uid == sourceUid }
+                                if (selected && canPickTarget) {
+                                    val targetLabel = localAccounts.firstOrNull { it.uid == targetUid }?.label
+                                            ?: previewAccounts.accounts[sourceUid] ?: sourceUid
+                                    val targetDesc = if (targetUid == sourceUid) {
+                                        if (localAccounts.any { it.uid == targetUid }) {
+                                            "本机同账号：$targetLabel（$targetUid）"
+                                        } else {
+                                            "按备份原账号创建：$targetLabel（$targetUid）"
+                                        }
+                                    } else {
+                                        "替换本机账号：$targetLabel（$targetUid）"
+                                    }
+                                    ArrowPreference(
+                                        title = "还原到",
+                                        summary = targetDesc,
+                                        enabled = !busy,
+                                        onClick = { if (!busy) mappingPickerSource = sourceUid }
+                                    )
+                                }
                             }
                         }
                         Spacer(Modifier.height(12.dp))
@@ -796,6 +835,150 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
             },
             onDismiss = { showConfirm = false }
         )
+    }
+
+    val pickerSource = mappingPickerSource
+    val pickerPreview = preview
+    if (pickerSource != null && pickerPreview != null) {
+        val shape = RoundedCornerShape(16.dp)
+        Dialog(onDismissRequest = { mappingPickerSource = null }) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .shadow(20.dp, shape, clip = false)
+                    .background(MiuixTheme.colorScheme.surface, shape)
+                    .border(1.dp, MiuixTheme.colorScheme.onSurface.copy(alpha = 0.12f), shape)
+                    .padding(16.dp)
+            ) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("选择还原到的本机账号", color = MiuixTheme.colorScheme.onBackground)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "备份账号：${pickerPreview.accounts[pickerSource] ?: pickerSource}（$pickerSource）",
+                        fontSize = 13.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    val currentTarget = accountMappings[pickerSource] ?: pickerSource
+                    if (localAccounts.none { it.uid == pickerSource }) {
+                        RadioButtonPreference(
+                            title = "按备份原账号还原",
+                            summary = "写入账号 $pickerSource",
+                            selected = currentTarget == pickerSource,
+                            enabled = !busy,
+                            onClick = {
+                                accountMappings = accountMappings + (pickerSource to pickerSource)
+                                mappingPickerSource = null
+                            }
+                        )
+                    }
+                    localAccounts.forEach { local ->
+                        RadioButtonPreference(
+                            title = "${local.label}（${local.uid}）",
+                            summary = if (local.uid == pickerSource) "本机同账号" else "将覆盖此账号的配置",
+                            selected = currentTarget == local.uid,
+                            enabled = !busy,
+                            onClick = {
+                                accountMappings = accountMappings + (pickerSource to local.uid)
+                                mappingPickerSource = null
+                            }
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(text = "取消", onClick = { mappingPickerSource = null })
+                    }
+                }
+            }
+        }
+    }
+
+    val toDelete = deleteTarget
+    if (toDelete != null) {
+        ConfirmDialog(
+            title = "删除云端备份",
+            text = "确认删除云端备份？\n${toDelete.name}\n删除后无法恢复。",
+            confirmText = "确认删除",
+            onConfirm = {
+                deleteTarget = null
+                busy = true
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        CloudBackupManager.deleteRemoteBackup(context, toDelete.name)
+                    }
+                    busy = false
+                    ToastUtil.show(context, result.message)
+                    if (result.success) {
+                        if (selectedName == toDelete.name) {
+                            selectedName = null
+                        }
+                        reloadKey++
+                    }
+                }
+            },
+            onDismiss = { deleteTarget = null }
+        )
+    }
+}
+
+@Composable
+private fun BackupListItem(
+    backup: CloudBackupManager.RemoteBackup,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    val deviceLabel = backup.deviceName.ifBlank { "未备注" }
+    val timeLabel = formatBackupTime(backup)
+    val sizeLabel = formatBackupSize(backup.size)
+    val summary = buildString {
+        if (timeLabel.isNotEmpty()) append(timeLabel)
+        if (sizeLabel.isNotEmpty()) {
+            if (isNotEmpty()) append(" · ")
+            append(sizeLabel)
+        }
+        if (isNotEmpty()) append(" · ")
+        append(deviceLabel)
+        append(if (backup.manual) " · 手动" else " · 自动")
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.45f)
+            .pointerInput(backup.name, enabled) {
+                detectTapGestures(
+                    onTap = { if (enabled) onClick() },
+                    onLongPress = { if (enabled) onLongClick() }
+                )
+            }
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val ringColor = if (selected) MiuixTheme.colorScheme.primary
+        else MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f)
+        Box(
+            Modifier
+                .width(20.dp)
+                .height(20.dp)
+                .border(2.dp, ringColor, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (selected) {
+                Box(
+                    Modifier
+                        .width(10.dp)
+                        .height(10.dp)
+                        .background(MiuixTheme.colorScheme.primary, CircleShape)
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(backup.name, color = MiuixTheme.colorScheme.onBackground, fontSize = 15.sp)
+            Spacer(Modifier.height(2.dp))
+            Text(summary, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 13.sp)
+        }
     }
 }
 

@@ -158,8 +158,22 @@ public final class CloudBackupManager {
         public Set<String> accountConfigUids = new LinkedHashSet<>();
         public Set<String> blacklistUids = new LinkedHashSet<>();
         public Set<String> statisticsUids = new LinkedHashSet<>();
+        /** 备份账号 uid -> 本机目标账号 uid；未指定时还原到原账号 */
+        public Map<String, String> accountTargetMap = new HashMap<>();
         /** 是否同时还原默认模板里的黑名单列表（预览发现存在时由界面置 true） */
         public boolean hasDefaultBlacklistSelection;
+
+        /** 备份里的账号还原到本机哪个账号；空则沿用备份账号 uid */
+        public String targetUidFor(String sourceUid) {
+            if (sourceUid == null) {
+                return null;
+            }
+            String target = accountTargetMap == null ? null : accountTargetMap.get(sourceUid);
+            if (target == null || target.trim().isEmpty()) {
+                return sourceUid;
+            }
+            return target.trim();
+        }
     }
 
     /** 手动备份：不受「自动备份最小间隔」限制，文件名带时分秒，不会覆盖已有备份 */
@@ -361,6 +375,10 @@ public final class CloudBackupManager {
                     }
                 }
             }
+            String commonName = resolveCommonAccountLabel(uid);
+            if (commonName != null && !commonName.isEmpty()) {
+                return commonName;
+            }
         } catch (Throwable ignored) {
             // 回退到账号序号
         }
@@ -376,6 +394,51 @@ public final class CloudBackupManager {
             // 回退到 uid
         }
         return uid;
+    }
+
+    /** 从 config_common.json 的切号账号列表读取昵称/登录名（self.json 不可用时的兜底） */
+    private static String resolveCommonAccountLabel(String uid) {
+        try {
+            File file = new File(FileUtil.MAIN_DIRECTORY_FILE, "config_common.json");
+            if (!file.exists()) {
+                return null;
+            }
+            JsonNode root = JsonUtil.copyMapper().readTree(FileUtil.readFromFile(file));
+            if (root == null) {
+                return null;
+            }
+            JsonNode accounts = root.get("accountSwitchAccounts");
+            if (accounts == null || !accounts.isArray()) {
+                return null;
+            }
+            for (JsonNode item : accounts) {
+                if (item == null || !uid.equals(item.path("uid").asText(""))) {
+                    continue;
+                }
+                String name = trim(item.path("name").asText(""));
+                if (!name.isEmpty()) {
+                    return name;
+                }
+                String loginId = trim(item.path("loginId").asText(""));
+                if (!loginId.isEmpty()) {
+                    return loginId;
+                }
+            }
+        } catch (Throwable ignored) {
+            // 读取失败继续走后续兜底
+        }
+        return null;
+    }
+
+    private static boolean isPlaceholderAccountLabel(String label, String uid) {
+        if (label == null) {
+            return true;
+        }
+        String value = label.trim();
+        if (value.isEmpty() || value.equals(uid)) {
+            return true;
+        }
+        return value.matches("账号\\d+");
     }
 
     /**
@@ -929,6 +992,42 @@ public final class CloudBackupManager {
         return result;
     }
 
+    /** 删除远端某个备份文件（长按确认删除用）；不要求总开关开启 */
+    public static Result deleteRemoteBackup(Context context, String remoteName) {
+        if (context == null) {
+            return new Result(false, false, "上下文为空");
+        }
+        if (remoteName == null || remoteName.trim().isEmpty()) {
+            return new Result(false, false, "未选择备份文件");
+        }
+        try {
+            AppConfig.load();
+            AppConfig config = AppConfig.INSTANCE;
+            String url = trim(config.getCloudBackupUrl());
+            if (url.isEmpty()) {
+                return new Result(false, false, "请先填写 WebDAV 地址");
+            }
+            if (trim(config.getCloudBackupUsername()).isEmpty()) {
+                return new Result(false, false, "请先填写 WebDAV 用户名");
+            }
+            String remoteDir = trim(config.getCloudBackupRemoteDir());
+            WebDavClient client = new WebDavClient(url,
+                    config.getCloudBackupUsername(), config.getCloudBackupPassword());
+            String remotePath = remoteDir.isEmpty() ? remoteName : remoteDir + "/" + remoteName;
+            client.delete(remotePath);
+            Log.i(TAG, "已删除云端备份: " + remotePath);
+            return new Result(true, false, "已删除云端备份");
+        } catch (Throwable t) {
+            String detail = t.getMessage();
+            if (detail == null || detail.isEmpty()) {
+                detail = t.getClass().getSimpleName();
+            }
+            Log.i(TAG, "删除云端备份失败：" + detail);
+            Log.printStackTrace(TAG, t);
+            return new Result(false, false, "删除失败：" + detail);
+        }
+    }
+
     /** 下载并解析备份包，返回可选分类与账号信息（供还原页展示勾选项） */
     public static BackupPreview inspectRemoteBackup(Context context, String remoteName) throws IOException {
         if (context == null || remoteName == null || remoteName.trim().isEmpty()) {
@@ -1088,14 +1187,18 @@ public final class CloudBackupManager {
                 }
             }
         }
-        for (String uid : preview.accountConfigUids) {
-            preview.accounts.putIfAbsent(uid, resolveAccountLabel(uid));
-        }
-        for (String uid : preview.blacklistUids) {
-            preview.accounts.putIfAbsent(uid, resolveAccountLabel(uid));
-        }
-        for (String uid : preview.statisticsUids) {
-            preview.accounts.putIfAbsent(uid, resolveAccountLabel(uid));
+        Set<String> allPreviewUids = new LinkedHashSet<>();
+        allPreviewUids.addAll(preview.accountConfigUids);
+        allPreviewUids.addAll(preview.blacklistUids);
+        allPreviewUids.addAll(preview.statisticsUids);
+        for (String uid : allPreviewUids) {
+            String localLabel = resolveAccountLabel(uid);
+            String existing = preview.accounts.get(uid);
+            if (!isPlaceholderAccountLabel(localLabel, uid)) {
+                preview.accounts.put(uid, localLabel);
+            } else if (existing == null || existing.trim().isEmpty()) {
+                preview.accounts.put(uid, localLabel == null || localLabel.isEmpty() ? uid : localLabel);
+            }
         }
         return preview;
     }
@@ -1168,7 +1271,7 @@ public final class CloudBackupManager {
                 if (options.accountConfig) {
                     int accountCount = 0;
                     if (zip.getEntry("config/default/config_v2.json") != null) {
-                        if (restoreAccountConfig(zip, null, "config/default/config_v2.json",
+                        if (restoreAccountConfig(zip, null, null, "config/default/config_v2.json",
                                 options, mapper, blacklistCodes)) {
                             accountCount++;
                         }
@@ -1178,7 +1281,8 @@ public final class CloudBackupManager {
                         if (zip.getEntry(entryName) == null) {
                             continue;
                         }
-                        if (restoreAccountConfig(zip, uid, entryName, options, mapper, blacklistCodes)) {
+                        String targetUid = options.targetUidFor(uid);
+                        if (restoreAccountConfig(zip, uid, targetUid, entryName, options, mapper, blacklistCodes)) {
                             accountCount++;
                         }
                     }
@@ -1189,11 +1293,13 @@ public final class CloudBackupManager {
 
                 if (options.blacklist) {
                     int blacklistCount = 0;
-                    if (options.hasDefaultBlacklistSelection && restoreBlacklistOnly(zip, null, mapper, blacklistCodes)) {
+                    if (options.hasDefaultBlacklistSelection
+                            && restoreBlacklistOnly(zip, null, null, mapper, blacklistCodes)) {
                         blacklistCount++;
                     }
                     for (String uid : options.blacklistUids) {
-                        if (restoreBlacklistOnly(zip, uid, mapper, blacklistCodes)) {
+                        String targetUid = options.targetUidFor(uid);
+                        if (restoreBlacklistOnly(zip, uid, targetUid, mapper, blacklistCodes)) {
                             blacklistCount++;
                         }
                     }
@@ -1215,7 +1321,8 @@ public final class CloudBackupManager {
                         if (zip.getEntry(entryName) == null) {
                             continue;
                         }
-                        File target = new File(FileUtil.CONFIG_DIRECTORY_FILE, uid + "/statistics.json");
+                        String targetUid = options.targetUidFor(uid);
+                        File target = new File(FileUtil.CONFIG_DIRECTORY_FILE, targetUid + "/statistics.json");
                         if (restoreFileEntry(zip, entryName, target)) {
                             statsCount++;
                         }
@@ -1235,7 +1342,16 @@ public final class CloudBackupManager {
                                 || !name.startsWith("history/") || !name.endsWith(".json")) {
                             continue;
                         }
-                        File target = new File(FileUtil.MAIN_DIRECTORY_FILE, name);
+                        String rest = name.substring("history/".length());
+                        int slash = rest.indexOf('/');
+                        String sourceUid = slash > 0 ? rest.substring(0, slash) : "";
+                        String fileName = slash > 0 ? rest.substring(slash + 1) : rest;
+                        String targetUid = options.targetUidFor(sourceUid);
+                        if (targetUid == null || targetUid.isEmpty() || fileName.contains("..")) {
+                            continue;
+                        }
+                        File target = new File(FileUtil.MAIN_DIRECTORY_FILE,
+                                "history/" + targetUid + "/" + fileName);
                         if (restoreFileEntry(zip, name, target)) {
                             trendCount++;
                         }
@@ -1311,9 +1427,9 @@ public final class CloudBackupManager {
         return FileUtil.write2File(mapper.writerWithDefaultPrettyPrinter().writeValueAsString(local), file);
     }
 
-    private static boolean restoreAccountConfig(ZipFile zip, String uid, String entryName,
-                                                RestoreOptions options, ObjectMapper mapper,
-                                                Set<String> blacklistCodes) throws IOException {
+    private static boolean restoreAccountConfig(ZipFile zip, String backupUid, String targetUid,
+                                                String entryName, RestoreOptions options,
+                                                ObjectMapper mapper, Set<String> blacklistCodes) throws IOException {
         ZipEntry entry = zip.getEntry(entryName);
         if (entry == null) {
             return false;
@@ -1329,14 +1445,16 @@ public final class CloudBackupManager {
         ObjectNode backupRoot = (ObjectNode) backupNode;
         ObjectNode backupBlacklist = extractBlacklist(backupRoot, blacklistCodes, mapper);
         ObjectNode base = stripBlacklist(backupRoot, blacklistCodes, mapper);
-        File target = uid == null
+        String writeUid = targetUid == null ? backupUid : targetUid;
+        File target = writeUid == null
                 ? new File(FileUtil.MAIN_DIRECTORY_FILE, "config_v2.json")
-                : new File(FileUtil.CONFIG_DIRECTORY_FILE, uid + "/config_v2.json");
+                : new File(FileUtil.CONFIG_DIRECTORY_FILE, writeUid + "/config_v2.json");
         ensureParent(target);
         boolean applyBlacklist = options.blacklist
-                && (uid == null ? options.hasDefaultBlacklistSelection : options.blacklistUids.contains(uid));
+                && (backupUid == null ? options.hasDefaultBlacklistSelection
+                : options.blacklistUids.contains(backupUid));
         if (!applyBlacklist) {
-            // 保留本机该账号的黑名单列表字段
+            // 保留本机目标账号的黑名单列表字段
             if (target.exists()) {
                 try {
                     JsonNode localNode = mapper.readTree(FileUtil.readFromFile(target));
@@ -1349,7 +1467,7 @@ public final class CloudBackupManager {
                 }
             }
         } else {
-            ObjectNode bl = readBlacklistForRestore(zip, uid, backupBlacklist, mapper);
+            ObjectNode bl = readBlacklistForRestore(zip, backupUid, backupBlacklist, mapper);
             if (hasBlacklistFields(bl)) {
                 mergeBlacklist(base, bl);
             } else if (target.exists()) {
@@ -1364,10 +1482,10 @@ public final class CloudBackupManager {
                 }
             }
         }
-        if (uid == null) {
+        if (writeUid == null) {
             FileUtil.backupConfigV2BeforeWrite(null);
         } else {
-            FileUtil.backupConfigV2BeforeWrite(uid);
+            FileUtil.backupConfigV2BeforeWrite(writeUid);
         }
         return FileUtil.write2File(mapper.writerWithDefaultPrettyPrinter().writeValueAsString(base), target);
     }
@@ -1392,10 +1510,10 @@ public final class CloudBackupManager {
         return fallback;
     }
 
-    private static boolean restoreBlacklistOnly(ZipFile zip, String uid, ObjectMapper mapper,
-                                                Set<String> blacklistCodes) throws IOException {
+    private static boolean restoreBlacklistOnly(ZipFile zip, String backupUid, String targetUid,
+                                                ObjectMapper mapper, Set<String> blacklistCodes) throws IOException {
         ObjectNode blacklist = null;
-        String entryName = uid == null ? "blacklist/default.json" : "blacklist/" + uid + ".json";
+        String entryName = backupUid == null ? "blacklist/default.json" : "blacklist/" + backupUid + ".json";
         ZipEntry blEntry = zip.getEntry(entryName);
         if (blEntry != null) {
             byte[] bytes = readZipEntry(zip, blEntry, MAX_SINGLE_FILE);
@@ -1407,8 +1525,8 @@ public final class CloudBackupManager {
             }
         }
         if (blacklist == null) {
-            String cfgEntryName = uid == null
-                    ? "config/default/config_v2.json" : "config/" + uid + "/config_v2.json";
+            String cfgEntryName = backupUid == null
+                    ? "config/default/config_v2.json" : "config/" + backupUid + "/config_v2.json";
             ZipEntry cfgEntry = zip.getEntry(cfgEntryName);
             if (cfgEntry != null) {
                 byte[] bytes = readZipEntry(zip, cfgEntry, MAX_SINGLE_FILE);
@@ -1423,9 +1541,10 @@ public final class CloudBackupManager {
         if (!hasBlacklistFields(blacklist)) {
             return false;
         }
-        File target = uid == null
+        String writeUid = targetUid == null ? backupUid : targetUid;
+        File target = writeUid == null
                 ? new File(FileUtil.MAIN_DIRECTORY_FILE, "config_v2.json")
-                : new File(FileUtil.CONFIG_DIRECTORY_FILE, uid + "/config_v2.json");
+                : new File(FileUtil.CONFIG_DIRECTORY_FILE, writeUid + "/config_v2.json");
         ensureParent(target);
         ObjectNode local;
         if (target.exists()) {
@@ -1439,10 +1558,10 @@ public final class CloudBackupManager {
             local = mapper.createObjectNode();
         }
         mergeBlacklist(local, blacklist);
-        if (uid == null) {
+        if (writeUid == null) {
             FileUtil.backupConfigV2BeforeWrite(null);
         } else {
-            FileUtil.backupConfigV2BeforeWrite(uid);
+            FileUtil.backupConfigV2BeforeWrite(writeUid);
         }
         return FileUtil.write2File(mapper.writerWithDefaultPrettyPrinter().writeValueAsString(local), target);
     }
