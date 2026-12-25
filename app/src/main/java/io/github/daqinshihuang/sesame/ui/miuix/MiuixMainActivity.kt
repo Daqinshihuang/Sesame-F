@@ -1957,6 +1957,29 @@ fun ConfigTab(activity: MiuixMainActivity, onAccountDragChange: (Boolean) -> Uni
     }
     Spacer(Modifier.height(12.dp))
     CardColumn {
+
+        // 隐藏支付宝底栏按钮（理财/视频/消息）：全局配置，与账号无关（移植自 Sesame-M）
+        val hiddenTabs = AppConfig.INSTANCE.hideAlipayTabs ?: emptyList()
+        var showTabDialog by remember { mutableStateOf(false) }
+        ArrowPreference(
+            title = "隐藏支付宝底栏按钮",
+            summary = if (hiddenTabs.isEmpty()) "未隐藏（点击选择）"
+            else "已隐藏：" + hiddenTabs.joinToString("、") { tabLabel(it) },
+            onClick = { showTabDialog = true }
+        )
+        if (showTabDialog) {
+            AlipayTabPickerDialog(
+                initial = hiddenTabs,
+                onConfirm = { picked ->
+                    AppConfig.INSTANCE.hideAlipayTabs = picked
+                    saveAppConfigOrToast(context)
+                    activity.broadcastReloadConfig()
+                    showTabDialog = false
+                },
+                onDismiss = { showTabDialog = false }
+            )
+        }
+        }
         var gameAutoCapture by remember { mutableStateOf(AppConfig.INSTANCE.gameAutoCapture ?: true) }
         var gameCaptureActive by remember { mutableStateOf(AppConfig.INSTANCE.gameCaptureActive ?: false) }
         BooleanSwitch(
