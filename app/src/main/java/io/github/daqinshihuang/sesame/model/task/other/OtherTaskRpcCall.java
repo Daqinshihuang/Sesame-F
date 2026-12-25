@@ -54,6 +54,19 @@ public final class OtherTaskRpcCall {
         if (d.contains("independent_component_sign_in_00966139_independent_component_sign_in\"")) {
             return MemberActionBudget.CAT_OTHER_HAOJIA_SIGN;
         }
+        // 赚工分（job-right-center）：先于好家无忧卡判断——两个业务的组件名不重叠，顺序只为就近
+        if (d.contains("job-right-center") || d.contains(JOB_RIGHT_OPERATION_ID)) {
+            if (d.contains("01961456") || d.contains("sign_in")) {
+                return MemberActionBudget.CAT_OTHER_JOB_SIGN;
+            }
+            if (d.contains("task_reward_process")) {
+                return MemberActionBudget.CAT_OTHER_JOB_PROCESS;
+            }
+            if (d.contains("task_reward_apply")) {
+                return MemberActionBudget.CAT_OTHER_JOB_APPLY;
+            }
+            return MemberActionBudget.CAT_OTHER_JOB_QUERY;
+        }
         if (d.contains("independent_component_task_reward_query")) {
             return MemberActionBudget.CAT_OTHER_HAOJIA_TASK_QUERY;
         }
@@ -113,5 +126,105 @@ public final class OtherTaskRpcCall {
         } catch (Throwable ignored) {
         }
         return "";
+    }
+
+    /** 赚工分（职业权益中心 job-right-center）的 operationParamIdentify */
+    private static final String JOB_RIGHT_OPERATION_ID = "independent_component_program2024121902034600";
+    private static final String JIAOFEI_QUERY_COMPONENT =
+            "independent_component_task_reward_01961455_independent_component_task_reward_query";
+    private static final String JIAOFEI_APPLY_COMPONENT =
+            "independent_component_task_reward_01961455_independent_component_task_reward_apply";
+    private static final String JIAOFEI_PROCESS_COMPONENT =
+            "independent_component_task_reward_01961455_independent_component_task_reward_process";
+    /** 赚工分：签到组件（必须调 sign_in 并带 code，recall 只是渲染不签到） */
+    private static final String JIAOFEI_SIGNIN_COMPONENT =
+            "independent_component_sign_in_01961456_independent_component_sign_in";
+    /** 签到组件固定 code（抓包实证） */
+    private static final String JIAOFEI_SIGNIN_CODE = "SIG2025010702647012";
+
+    /**
+     * 赚工分通用 programInvoke（channel=job-right-center）。
+     * 与好家无忧卡的 channel / operationParamIdentify 不同，所以单独拼一次 body。
+     */
+    private static String jobRightInvoke(JSONObject components) {
+        try {
+            JSONObject body = new JSONObject();
+            body.put("channel", "job-right-center");
+            body.put("operationParamIdentify", JOB_RIGHT_OPERATION_ID);
+            body.put("source", "job-right-center");
+            body.put("components", components);
+            return call(API, "[" + body + "]");
+        } catch (Throwable th) {
+            return "";
+        }
+    }
+
+    /** 赚工分：查询可做任务列表 */
+    public static String jiaoFeiCardQueryTask() {
+        try {
+            JSONObject components = new JSONObject();
+            components.put(JIAOFEI_QUERY_COMPONENT, new JSONObject());
+            return jobRightInvoke(components);
+        } catch (Throwable th) {
+            return "";
+        }
+    }
+
+    /** 赚工分：领取单个任务（拿 recordNo） */
+    public static String jiaoFeiCardApplyTask(String code) {
+        try {
+            JSONObject compBody = new JSONObject();
+            compBody.put("code", code);
+            JSONObject components = new JSONObject();
+            components.put(JIAOFEI_APPLY_COMPONENT, compBody);
+            return jobRightInvoke(components);
+        } catch (Throwable th) {
+            return "";
+        }
+    }
+
+    /** 赚工分：提交任务完成（拿工分） */
+    public static String jiaoFeiCardProcessTask(String code, String recordNo) {
+        try {
+            JSONObject compBody = new JSONObject();
+            compBody.put("code", code);
+            compBody.put("outBizNo", System.currentTimeMillis());
+            compBody.put("recordNo", recordNo);
+            JSONObject components = new JSONObject();
+            components.put(JIAOFEI_PROCESS_COMPONENT, compBody);
+            return jobRightInvoke(components);
+        } catch (Throwable th) {
+            return "";
+        }
+    }
+
+    /** 赚工分：执行签到 */
+    public static String jiaoFeiCardSignIn() {
+        try {
+            JSONObject component = new JSONObject();
+            component.put("code", JIAOFEI_SIGNIN_CODE);
+            JSONObject components = new JSONObject();
+            components.put(JIAOFEI_SIGNIN_COMPONENT, component);
+            return jobRightInvoke(components);
+        } catch (Throwable th) {
+            return "";
+        }
+    }
+
+    /** 赚工分：查询签到历史（code + cycleDateRange, yyyyMMdd） */
+    public static String jiaoFeiCardSignInHistory(String startDate, String endDate) {
+        try {
+            JSONObject component = new JSONObject();
+            component.put("code", JIAOFEI_SIGNIN_CODE);
+            JSONObject range = new JSONObject();
+            range.put("startDate", startDate);
+            range.put("endDate", endDate);
+            component.put("cycleDateRange", range);
+            JSONObject components = new JSONObject();
+            components.put(JIAOFEI_SIGNIN_COMPONENT + "_query_history", component);
+            return jobRightInvoke(components);
+        } catch (Throwable th) {
+            return "";
+        }
     }
 }
