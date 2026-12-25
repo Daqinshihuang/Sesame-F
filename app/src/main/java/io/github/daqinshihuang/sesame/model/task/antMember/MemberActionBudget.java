@@ -470,6 +470,14 @@ public final class MemberActionBudget {
     public static final String CAT_OTHER_HAOJIA_TASK_QUERY = "other.haojia.task.query";
     /** 其他任务-好家无忧卡任务提交。 */
     public static final String CAT_OTHER_HAOJIA_TASK_APPLY = "other.haojia.task.apply";
+    /** 其他任务-赚工分任务列表查询。 */
+    public static final String CAT_OTHER_JOB_QUERY = "other.job.query";
+    /** 其他任务-赚工分任务领取。 */
+    public static final String CAT_OTHER_JOB_APPLY = "other.job.apply";
+    /** 其他任务-赚工分任务提交。 */
+    public static final String CAT_OTHER_JOB_PROCESS = "other.job.process";
+    /** 其他任务-赚工分签到。 */
+    public static final String CAT_OTHER_JOB_SIGN = "other.job.sign";
     /** 其他任务-未归类。 */
     public static final String CAT_OTHER_OTHER = "other.other";
 
@@ -740,6 +748,10 @@ public final class MemberActionBudget {
         m.put(CAT_OTHER_HAOJIA_SIGN, 10);
         m.put(CAT_OTHER_HAOJIA_TASK_QUERY, 30);
         m.put(CAT_OTHER_HAOJIA_TASK_APPLY, 60);
+        m.put(CAT_OTHER_JOB_QUERY, 30);
+        m.put(CAT_OTHER_JOB_APPLY, 60);
+        m.put(CAT_OTHER_JOB_PROCESS, 60);
+        m.put(CAT_OTHER_JOB_SIGN, 10);
         m.put(CAT_OTHER_OTHER, 20);
         m.put(CAT_FM_DELETE, 60);
         m.put(CAT_FM_REMARK, 30);
