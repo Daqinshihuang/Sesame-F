@@ -716,10 +716,25 @@ public class ApplicationHook {
                         } catch (Throwable th) {
                             Log.err(TAG, "checkPendingProfile in onResume err:", th);
                         }
+                        // 隐藏支付宝底栏按钮（理财/视频/消息），移植自 Sesame-M
+                        try {
+                            if (param.thisObject instanceof Activity) {
+                                AlipayTabHook.syncTabs((Activity) param.thisObject);
+                            }
+                        } catch (Throwable th) {
+                            Log.err(TAG, "AlipayTabHook.syncTabs in onResume err:", th);
+                        }
                     }
                 });
             } catch (Throwable t) {
                 Log.err(TAG, "hook Activity.onResume err:", t);
+            }
+            // 支付宝底栏隐藏：独立挂载（不依赖 onResume 那条链是否启用）。
+            // 挂上后由 syncTabs 每次读 appConfig.json，未勾选时只做一次 stat 就返回。
+            try {
+                AlipayTabHook.install();
+            } catch (Throwable t) {
+                Log.err(TAG, "AlipayTabHook.install err:", t);
             }
             // 支付宝以小窗/分屏形态在前台时，被模块 App 拉起只是抢到窗口焦点，不会重新走 onResume，
             // 标记就没人消费，最后落到兜底广播——那条路要在后台任务里启动页面，系统必补一个中转页。
