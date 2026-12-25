@@ -306,7 +306,8 @@ private fun partitionFieldSection(
     modelCode: String,
     sourceRows: List<GroupFieldsRow.Field>,
     query: String,
-    enableSnapshot: Map<String, Boolean>
+    enableSnapshot: Map<String, Boolean>,
+    group: ModelGroup
 ): List<FieldSection> {
     val rowsByCode = sourceRows.associateBy { it.field.code }
     val modelConfig = Model.getModelConfigMap()[modelCode]
@@ -314,7 +315,8 @@ private fun partitionFieldSection(
         modelCode = modelCode,
         modelName = title.orEmpty(),
         sourceFields = sourceRows.map { it.field },
-        showModelTitle = title != null
+        showModelTitle = title != null,
+        keepAllModelTitles = group == ModelGroup.OTHER
     ).mapNotNull { layout ->
         val visibleRows = layout.fields.mapNotNull { rowsByCode[it.code] }.filter { row ->
             // 个别字段判定抛异常时按「可见」处理——宁可多显示一行，也不能整页空白。
@@ -328,6 +330,18 @@ private fun partitionFieldSection(
         if (visibleRows.isEmpty()) null
         else FieldSection(layout.title, modelCode, visibleRows.toMutableList())
     }
+}
+
+/** 分组内的小节标题比页面级 SmallTitle 更紧凑，避免标题把两张卡撑得很开。 */
+@Composable
+private fun CompactSectionTitle(text: String) {
+    Text(
+        text = text,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
+        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        modifier = Modifier.fillMaxWidth().padding(start = 28.dp, end = 28.dp, bottom = 4.dp)
+    )
 }
 
 @Composable
@@ -499,7 +513,7 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                     if (fields.isEmpty()) return
                     // 单模型分组没有 Header 行，模型编码从首条字段取，不能因此丢掉整页。
                     val modelCode = sectionModel ?: fields.first().modelCode
-                    list.addAll(partitionFieldSection(title, modelCode, fields, query, enableSnapshot))
+                    list.addAll(partitionFieldSection(title, modelCode, fields, query, enableSnapshot, group))
                 }
 
                 rows.forEach { row ->
@@ -571,16 +585,16 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                             section.fields.firstOrNull()?.field?.code
                         )
                         if (pageUrl == null) {
-                            SmallTitle(text = title)
+                            CompactSectionTitle(text = title)
                         } else {
                             Box(Modifier.fillMaxWidth()) {
-                                SmallTitle(text = title)
+                                CompactSectionTitle(text = title)
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.CenterEnd)
-                                        // SmallTitle 默认左右内边距 28dp，入口右缘与标题内容对齐
+                                        // 与紧凑标题的右缘对齐
                                         .padding(end = 28.dp)
-                                        .size(30.dp)
+                                        .size(26.dp)
                                         .clip(RoundedCornerShape(8.dp))
                                         .clickable { openAlipayPage(activity, pageUrl) },
                                     contentAlignment = Alignment.Center
@@ -589,7 +603,7 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                                         imageVector = OpenInAppIcon,
                                         contentDescription = "打开支付宝$title",
                                         tint = MiuixTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                             }

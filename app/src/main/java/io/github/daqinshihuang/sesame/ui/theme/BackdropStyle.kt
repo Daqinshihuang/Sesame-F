@@ -27,7 +27,7 @@ enum class BackdropStyle(
         value = "mist",
         label = "雾青",
         summary = "浅青绿底，玻璃折光最自然",
-        lightColor = Color(0xFFE3F0EA),
+        lightColor = Color(0xFFD8E9DF),
         darkColor = Color(0xFF14201C)
     ),
     DAWN(

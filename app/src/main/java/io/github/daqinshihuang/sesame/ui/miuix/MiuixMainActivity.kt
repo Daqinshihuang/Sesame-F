@@ -22,13 +22,7 @@ import io.github.daqinshihuang.sesame.ui.settings.NativeTabPolicy
 import io.github.daqinshihuang.sesame.ui.HostBridge
 import io.github.daqinshihuang.sesame.ui.theme.LocalHostThemeStyle
 import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
-import io.github.daqinshihuang.sesame.ui.theme.BINDING_FLOATING_NAV
-import io.github.daqinshihuang.sesame.ui.theme.BINDING_GLASS_LEVEL
-import io.github.daqinshihuang.sesame.ui.theme.BINDING_GLASS_REFRACTION
-import io.github.daqinshihuang.sesame.ui.theme.BINDING_MONET
 import io.github.daqinshihuang.sesame.ui.theme.BackdropStyle
-import io.github.daqinshihuang.sesame.ui.settings.AppearanceBindingPolicy
-import io.github.daqinshihuang.sesame.ui.settings.LiquidGlassPolicy
 import io.github.daqinshihuang.sesame.ui.settings.MainSavePolicy
 import io.github.daqinshihuang.sesame.ui.settings.IconVisibilityPolicy
 import io.github.daqinshihuang.sesame.ui.settings.PermissionRefreshPolicy
@@ -691,8 +685,8 @@ fun MainScreen(activity: MiuixMainActivity) {
     // 卡片不能消费自己所在的 LayerBackdrop（自采样会被官方跳过）；
     // 页面本身是纯色底，用独立采样层提供同样的真实模糊/折射采样源。
     val cardBackdrop = rememberLayerBackdrop(backgroundColor = pageBackground)
-    val useGlassBackdrop = floatingNav && LiquidGlass.effectiveLevel != GlassLevel.OFF
-            && LiquidGlass.realGlassSupported
+    // 卡片采样层与是否悬浮底栏无关；否则关闭底栏后卡片只剩纯色采样，看起来就是白卡。
+    val useGlassBackdrop = LiquidGlass.effectiveLevel != GlassLevel.OFF && LiquidGlass.realGlassSupported
 
     Scaffold(
         bottomBar = {
@@ -2104,6 +2098,9 @@ fun SettingsTab(activity: MiuixMainActivity) {
                 }
             }
         )
+    }
+    Spacer(Modifier.height(12.dp))
+    CardColumn {
         // 全量备份/恢复已并入「云端备份」页的「本地整包」组，这里不再重复提供入口
         var iconHidden by remember { mutableStateOf(activity.isIconHidden()) }
         var pendingIconHidden by remember { mutableStateOf<Boolean?>(null) }
@@ -2220,73 +2217,8 @@ fun SettingsTab(activity: MiuixMainActivity) {
     Spacer(Modifier.height(16.dp))
 
     SmallTitle(text = "外观")
-    LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
-    val monetEnabled = LiquidGlass.monetEnabled
-    val floatingNavEnabled = LiquidGlass.floatingNavEnabled
-    val glassLevel = LiquidGlass.level
-    val effectiveGlassLevel = LiquidGlass.effectiveLevel
-    var showGlassLevelDialog by remember { mutableStateOf(false) }
-    val monetLocked = ThemePrefs.isGlobalBindingLocked(BINDING_MONET)
-    val floatingNavLocked = ThemePrefs.isGlobalBindingLocked(BINDING_FLOATING_NAV)
-    val glassLevelLocked = ThemePrefs.isGlobalBindingLocked(BINDING_GLASS_LEVEL)
-    val glassRefractionLocked = ThemePrefs.isGlobalBindingLocked(BINDING_GLASS_REFRACTION)
-    val glassFixedLabel = AppearanceBindingPolicy.glassLevelLabel(
-        ThemePrefs.globalBindingFixedValue(BINDING_GLASS_LEVEL) ?: "off"
-    )
     CardColumn {
-        // 动态取色、悬浮底栏与液态玻璃同时存在于主题自身设置里；
-        // 主题声明了绑定就写回主题设置，未声明才直接改全局状态，避免被 applyActive 覆盖
-        SwitchPreference(
-            checked = monetEnabled,
-            onCheckedChange = { checked ->
-                if (monetLocked) {
-                    ToastUtil.show(context, AppearanceBindingPolicy.lockedHint("动态取色"))
-                } else if (!ThemePrefs.applyGlobalBinding(context, BINDING_MONET, AppearanceBindingPolicy.booleanValue(checked))) {
-                    LiquidGlass.setMonetEnabled(context, checked)
-                }
-            },
-            title = "动态取色",
-            summary = when {
-                monetLocked -> AppearanceBindingPolicy.lockedHint("动态取色")
-                !LiquidGlass.monetSupported -> "当前系统低于 Android 12，不支持动态取色"
-                ThemePrefs.isGlobalBindingThemeManaged(BINDING_MONET) ->
-                    "跟随系统壁纸颜色 (Android 12+) · " + AppearanceBindingPolicy.managedHint(ThemePrefs.activeTheme.name)
-                else -> "跟随系统壁纸颜色 (Android 12+)"
-            }
-        )
-        SwitchPreference(
-            checked = floatingNavEnabled,
-            onCheckedChange = { checked ->
-                if (floatingNavLocked) {
-                    ToastUtil.show(context, AppearanceBindingPolicy.lockedHint("悬浮底栏"))
-                } else if (!ThemePrefs.applyGlobalBinding(context, BINDING_FLOATING_NAV, AppearanceBindingPolicy.booleanValue(checked))) {
-                    LiquidGlass.setFloatingNavEnabled(context, checked)
-                }
-            },
-            title = "悬浮底栏",
-            summary = when {
-                floatingNavLocked -> AppearanceBindingPolicy.lockedHint("悬浮底栏")
-                ThemePrefs.isGlobalBindingThemeManaged(BINDING_FLOATING_NAV) ->
-                    "在主界面使用悬浮底栏；Android 13 以下效果不完整 · " + AppearanceBindingPolicy.managedHint(ThemePrefs.activeTheme.name)
-                else -> "在主界面使用悬浮底栏；Android 13 以下效果不完整"
-            }
-        )
-        ArrowPreference(
-            title = "液态玻璃",
-            summary = when {
-                glassLevelLocked -> AppearanceBindingPolicy.lockedHint(glassFixedLabel)
-                glassLevel == GlassLevel.ENHANCED && effectiveGlassLevel != glassLevel ->
-                    LiquidGlassPolicy.fallbackHint(LiquidGlass.supported, LiquidGlass.backdropSampling)
-                else -> "${glassLevel.label}：${glassLevel.summary}"
-            },
-            onClick = {
-                if (glassLevelLocked) {
-                    ToastUtil.show(context, AppearanceBindingPolicy.lockedHint(glassFixedLabel))
-                } else {
-                    showGlassLevelDialog = true
-                }
-            }
-        )
+        // 动态取色、悬浮底栏与液态玻璃统一由主题设置页提供，这里只保留主题入口。
         ArrowPreference(
             title = "主题",
             summary = "${ThemePrefs.activeTheme.name} · 字体 ${ThemePrefs.fontPercent}% · UI 比例 ${ThemePrefs.uiPercentFor(ThemePrefs.activeTheme)}%",
@@ -2299,76 +2231,6 @@ fun SettingsTab(activity: MiuixMainActivity) {
         )
     }
     Spacer(Modifier.height(16.dp))
-
-    if (showGlassLevelDialog) {
-        Dialog(onDismissRequest = { showGlassLevelDialog = false }) {
-            GlassDialogCard(contentPadding = PaddingValues(vertical = 10.dp)) {
-                Text(
-                    text = "液态玻璃",
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    color = MiuixTheme.colorScheme.onBackground
-                )
-                GlassLevel.entries.forEach { lv ->
-                    val lvHint = LiquidGlassPolicy.optionHint(
-                        AppearanceBindingPolicy.glassLevelValue(lv.name),
-                        LiquidGlass.supported,
-                        LiquidGlass.backdropSampling
-                    )
-                    RadioButtonPreference(
-                        title = lv.label,
-                        summary = if (lvHint.isEmpty()) lv.summary else lv.summary + "；" + lvHint,
-                        selected = glassLevel == lv,
-                        onClick = {
-                            if (!ThemePrefs.applyGlobalBinding(context, BINDING_GLASS_LEVEL, AppearanceBindingPolicy.glassLevelValue(lv.name))) {
-                                LiquidGlass.setLevel(context, lv)
-                            }
-                            if (LiquidGlass.level != lv) {
-                                ToastUtil.show(context, LiquidGlassPolicy.saveFailedText())
-                            } else {
-                                ToastUtil.show(
-                                    context,
-                                    LiquidGlassPolicy.levelSwitchText(lv.name, LiquidGlass.supported, LiquidGlass.backdropSampling)
-                                )
-                            }
-                            // 选增强档时保留弹窗，便于接着调下方的玻璃强度；其他档关闭
-                            if (lv != GlassLevel.ENHANCED) showGlassLevelDialog = false
-                        }
-                    )
-                }
-                // 玻璃强度：仅真玻璃（增强档）出现；低版本提示原因并置灰不可选
-                if (glassLevel == GlassLevel.ENHANCED) {
-                    Text(
-                        text = "玻璃强度",
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        color = MiuixTheme.colorScheme.onBackground
-                    )
-                    GlassRefraction.entries.forEach { r ->
-                        RadioButtonPreference(
-                            title = "${r.label}（${r.dp}dp）",
-                            summary = if (LiquidGlass.supported) "边缘折射强度，越大边缘弯曲越明显" else "当前设备不支持背景模糊，需 Android 13 及以上",
-                            selected = LiquidGlass.refraction == r,
-                            onClick = {
-                                if (glassRefractionLocked) {
-                                    ToastUtil.show(context, AppearanceBindingPolicy.lockedHint("固定强度"))
-                                } else if (!LiquidGlass.supported) {
-                                    ToastUtil.show(context, LiquidGlassPolicy.refractionUnsupportedText())
-                                } else {
-                                    if (!ThemePrefs.applyGlobalBinding(context, BINDING_GLASS_REFRACTION, AppearanceBindingPolicy.refractionValue(r.name))) {
-                                        LiquidGlass.setRefraction(context, r)
-                                    }
-                                    if (LiquidGlass.refraction != r) {
-                                        ToastUtil.show(context, LiquidGlassPolicy.saveFailedText())
-                                    } else {
-                                        ToastUtil.show(context, LiquidGlassPolicy.refractionSwitchText(r.label))
-                                    }
-                                }
-                            }
-                        )
-                    }
-                }
-            }
-        }
-    }
 
     SmallTitle(text = "关于")
     CardColumn {

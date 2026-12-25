@@ -121,8 +121,21 @@ private val fieldCardSpecs: Map<String, List<FieldCardSpec>> = mapOf(
         card("黄金票", "enableGoldTicketTask", "GoldTicketTaskList"),
         card("福利金", "welfareFund", "WelfareFundTaskList"),
         card("商家服务", "merchantSignIn", "merchantKMDK"),
-        card("蚂蚁保障", "insGroup", "insGainSumInsured")
+        card("保障金", "insGroup", "insGainSumInsured")
     )
+)
+
+/** 只有这些模型保留模型名小节标题；「其他」分组由调用方单独标记为全部保留。 */
+private val modelTitleWhitelist = setOf(
+    "FriendCleanupModel", "FriendManage", "FriendAddModel", "SesameSports"
+)
+
+/** 拆卡后仍需要小节标题的指定分区，其余分区只留卡片，不写标题。 */
+private val sectionTitleWhitelist = mapOf(
+    "AntForestV2" to setOf("活力值", "6秒拼手速", "保护地", "青春特权"),
+    "AntOcean" to setOf("AI摸鱼"),
+    "AntSports" to setOf("健康岛"),
+    "AntMember" to setOf("会员积分", "黄金票", "福利金", "商家服务", "保障金")
 )
 
 /** 旧配置键继续参与执行和读写，但界面只保留「助农行动(助农刮刮乐)」一个统一开关。 */
@@ -178,13 +191,17 @@ internal fun layoutModelFields(
     modelCode: String,
     modelName: String,
     sourceFields: List<ModelField<*>>,
-    showModelTitle: Boolean
+    showModelTitle: Boolean,
+    keepAllModelTitles: Boolean = false
 ): List<FieldCardLayout> {
     val fields = orderedFields(modelCode, sourceFields)
     if (fields.isEmpty()) return emptyList()
+    val modelTitle = modelName.takeIf {
+        showModelTitle && (keepAllModelTitles || modelCode in modelTitleWhitelist)
+    }
     val specs = fieldCardSpecs[modelCode]
     if (specs == null) {
-        return listOf(FieldCardLayout(if (showModelTitle) modelName else null, fields))
+        return listOf(FieldCardLayout(modelTitle, fields))
     }
 
     val result = ArrayList<FieldCardLayout>()
@@ -201,14 +218,15 @@ internal fun layoutModelFields(
             else -> fields.lastIndex
         }
         if (lastIndex < cursor) return@forEachIndexed
-        val title = spec.title ?: if (index == 0 && showModelTitle) modelName else null
+        val sectionTitle = spec.title?.takeIf { it in sectionTitleWhitelist[modelCode].orEmpty() }
+        val title = sectionTitle ?: if (index == 0) modelTitle else null
         result.add(FieldCardLayout(title, fields.subList(cursor, lastIndex + 1)))
         cursor = lastIndex + 1
     }
     if (cursor <= fields.lastIndex) {
         val tail = fields.subList(cursor, fields.size)
         if (result.isEmpty()) {
-            result.add(FieldCardLayout(if (showModelTitle) modelName else null, tail))
+            result.add(FieldCardLayout(modelTitle, tail))
         } else {
             val last = result.removeAt(result.lastIndex)
             result.add(last.copy(fields = last.fields + tail))

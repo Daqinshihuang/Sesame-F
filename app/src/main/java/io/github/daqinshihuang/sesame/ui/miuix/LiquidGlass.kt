@@ -353,9 +353,21 @@ internal fun liquidGlassStyle(
     return base.copy(refract = GlassRefract(ior = ior))
 }
 
-/** 卡片/底栏玻璃体材质：官方色层（SoftLight/HardLight 提亮去雾），避免「雾蒙蒙」 */
-internal fun liquidGlassMaterial(dark: Boolean): GlassMaterial =
-    if (dark) GlassMaterials.PuredThinGlassDark else GlassMaterials.PuredThinGlassLight
+/**
+ * 卡片/底栏玻璃体材质。官方浅色预置叠加 60% SoftLight 白 + 40% HardLight 白，
+ * 在浅底上容易变成整块白卡；降低白色色层，保留官方 20dp 模糊、折射和混合方式。
+ */
+internal fun liquidGlassMaterial(dark: Boolean): GlassMaterial {
+    val base = if (dark) GlassMaterials.PuredThinGlassDark else GlassMaterials.PuredThinGlassLight
+    return if (dark) {
+        base.copy(third = base.third?.let { it.copy(color = it.color.copy(alpha = 0.42f)) })
+    } else {
+        base.copy(
+            second = base.second?.let { it.copy(color = it.color.copy(alpha = 0.30f)) },
+            third = base.third?.let { it.copy(color = it.color.copy(alpha = 0.18f)) }
+        )
+    }
+}
 
 /** 边缘光描边：增强卡片与页面的分界 */
 internal fun liquidGlassStroke(dark: Boolean, big: Boolean = true): EdgeStroke = when {
@@ -809,7 +821,7 @@ fun FloatingGlassNavBar(
                         drawRect(
                             Brush.verticalGradient(
                                 listOf(
-                                    Color.White.copy(alpha = if (darkGlass) 0.12f else 0.30f),
+                                    Color.White.copy(alpha = if (darkGlass) 0.10f else 0.18f),
                                     Color.Transparent
                                 ),
                                 startY = 0f,
@@ -873,7 +885,7 @@ fun FloatingGlassNavBar(
                         brush = Brush.verticalGradient(
                             if (glass) {
                                 listOf(
-                                    Color.White.copy(alpha = if (darkGlass) 0.55f else 0.94f),
+                                    Color.White.copy(alpha = if (darkGlass) 0.48f else 0.68f),
                                     Color.White.copy(alpha = if (darkGlass) 0.14f else 0.32f)
                                 )
                             } else {

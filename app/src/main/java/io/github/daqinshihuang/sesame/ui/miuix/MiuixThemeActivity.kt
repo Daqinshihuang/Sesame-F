@@ -649,31 +649,25 @@ private fun ThemeSettingsScreen(
                 )
             }
 
-            // 开关类与选择类拆成独立小卡：一张卡只表达一件事，
-            // 背景色 / 玻璃档位改动后能直观看到对应卡片的玻璃折射变化。
-            val booleanSettings = definitions.filter { it.type == ThemeSettingType.BOOLEAN }
-            if (booleanSettings.isNotEmpty()) {
-                Spacer(Modifier.height(14.dp))
-                SmallTitle(text = "外观开关")
-                CardColumn {
-                    booleanSettings.forEach { def ->
-                        ThemeBooleanSettingRow(theme = theme, def = def)
-                    }
-                }
+            // 悬浮底栏、动态取色、背景色与玻璃强度同属外观，按主题声明顺序放在一张卡。
+            val appearanceSettings = definitions.filter {
+                it.type == ThemeSettingType.BOOLEAN || it.type == ThemeSettingType.CHOICE
             }
-
-            val choiceSettings = definitions.filter { it.type == ThemeSettingType.CHOICE }
-            if (choiceSettings.isNotEmpty()) {
-                Spacer(Modifier.height(14.dp))
-                SmallTitle(text = "背景与玻璃")
+            if (appearanceSettings.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                SmallTitle(text = "外观与玻璃")
                 CardColumn {
-                    choiceSettings.forEach { def ->
-                        ThemeChoiceSettingRow(
-                            theme = theme,
-                            def = def,
-                            isActive = isActive,
-                            onClick = { choiceDialog = def }
-                        )
+                    appearanceSettings.forEach { def ->
+                        when (def.type) {
+                            ThemeSettingType.BOOLEAN -> ThemeBooleanSettingRow(theme = theme, def = def)
+                            ThemeSettingType.CHOICE -> ThemeChoiceSettingRow(
+                                theme = theme,
+                                def = def,
+                                isActive = isActive,
+                                onClick = { choiceDialog = def }
+                            )
+                            else -> Unit
+                        }
                     }
                 }
             }

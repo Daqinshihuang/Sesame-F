@@ -37,53 +37,53 @@ internal fun DrawScope.drawGlassAmbient(dark: Boolean, accent: Color) {
     if (w <= 0f || h <= 0f) {
         return
     }
-    val main = if (dark) Color(0xFF2B6E58) else Color(0xFF7FD1AE)
-    val aux = if (dark) Color(0xFF3E7A46) else Color(0xFFB7E38C)
-    val deep = if (dark) Color(0xFF0A2B22) else Color(0xFF2F6F5E)
-    // 顶部白雾：给状态栏下方一点通透感
+    val main = if (dark) Color(0xFF2B6E58) else Color(0xFF63D6A4)
+    val aux = if (dark) Color(0xFF3E7A46) else Color(0xFFA8DC78)
+    val deep = if (dark) Color(0xFF0A2B22) else Color(0xFF286B58)
+    // 白雾只留少量通透感，避免刚铺好的饱和色又被一层白冲淡。
     drawRect(
         Brush.verticalGradient(
             listOf(
-                Color.White.copy(alpha = if (dark) 0.06f else 0.35f),
+                Color.White.copy(alpha = if (dark) 0.05f else 0.24f),
                 Color.Transparent
             ),
             startY = 0f,
             endY = h * 0.42f
         )
     )
-    // 底部与主题强调色轻微呼应，避免整页只有一种绿
+    // 底部与主题强调色呼应，同时给底栏提供比页面中段更明显的色彩变化。
     drawRect(
         Brush.verticalGradient(
             listOf(
                 Color.Transparent,
-                accent.copy(alpha = if (dark) 0.10f else 0.08f)
+                accent.copy(alpha = if (dark) 0.12f else 0.14f)
             ),
             startY = h * 0.60f,
             endY = h
         )
     )
-    // 三团柔光：右上主团、左中辅团、右下深团，位置错开才有渐变可辨
+    // 三团柔光：提高饱和度与明暗差，模糊后仍能辨认颜色，而不是均匀浅绿。
     drawGlassBlob(
         center = Offset(w * 0.86f, h * 0.10f),
         radius = w * 0.70f,
-        color = main.copy(alpha = if (dark) 0.50f else 0.55f)
+        color = main.copy(alpha = if (dark) 0.58f else 0.68f)
     )
     drawGlassBlob(
         center = Offset(w * 0.10f, h * 0.42f),
         radius = w * 0.55f,
-        color = aux.copy(alpha = if (dark) 0.35f else 0.35f)
+        color = aux.copy(alpha = if (dark) 0.40f else 0.46f)
     )
     drawGlassBlob(
         center = Offset(w * 0.62f, h * 0.92f),
         radius = w * 0.50f,
-        color = deep.copy(alpha = if (dark) 0.45f else 0.22f)
+        color = deep.copy(alpha = if (dark) 0.50f else 0.34f)
     )
     // 斜向反光带：给边缘折射一个可辨认的方向，否则四周亮度一致，看不出「弯」
     drawRect(
         Brush.linearGradient(
             listOf(
                 Color.Transparent,
-                Color.White.copy(alpha = if (dark) 0.05f else 0.18f),
+                Color.White.copy(alpha = if (dark) 0.04f else 0.12f),
                 Color.Transparent
             ),
             start = Offset(0f, h * 0.12f),
