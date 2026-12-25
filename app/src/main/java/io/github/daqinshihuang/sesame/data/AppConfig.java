@@ -136,6 +136,16 @@ public class AppConfig {
     private Integer toastOffsetY = 0;
     private Boolean enableOnGoing = false;
     private Boolean closeCaptchaDialog = true;
+    /** 需要隐藏的支付宝底栏按钮 code（finance / video / message），全局配置，与账号无关 */
+    private java.util.List<String> hideAlipayTabs = new java.util.ArrayList<>();
+
+    public java.util.List<String> getHideAlipayTabs() {
+        return hideAlipayTabs;
+    }
+
+    public void setHideAlipayTabs(java.util.List<String> value) {
+        hideAlipayTabs = value == null ? new java.util.ArrayList<>() : value;
+    }
 
     /**
      * 已同意的条款版本，与 {@link Agreement#VERSION} 比较，小于即需重新确认。
