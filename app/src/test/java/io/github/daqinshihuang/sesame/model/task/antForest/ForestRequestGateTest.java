@@ -1,6 +1,8 @@
 package io.github.daqinshihuang.sesame.model.task.antForest;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -181,5 +183,17 @@ public class ForestRequestGateTest {
         assertEquals("api", AntForestRpcCall.requestKey(" api ", ""));
         assertEquals("api|userId=1", AntForestRpcCall.requestKey("api", "{\"userId\":\"1\"}"));
         assertEquals("api|taskId=7", AntForestRpcCall.requestKey("api", "{\"taskId\":7}"));
+        assertEquals("api|startIndex=20", AntForestRpcCall.requestKey("api", "{\"startIndex\":20}"));
+    }
+
+    @Test
+    public void fillUserRobFlagBatchesDoNotShareOneKey() {
+        String api = "alipay.antforest.forest.h5.fillUserRobFlag";
+        String first = AntForestRpcCall.requestKey(api, "[{\"userIdList\":[\"a\",\"b\"]}]");
+        String retry = AntForestRpcCall.requestKey(api, "[{\"userIdList\":[\"a\",\"b\"]}]");
+        String next = AntForestRpcCall.requestKey(api, "[{\"userIdList\":[\"c\",\"d\"]}]");
+        assertEquals(first, retry);
+        assertNotEquals(first, next);
+        assertTrue(first.startsWith(api + "|userIdList="));
     }
 }

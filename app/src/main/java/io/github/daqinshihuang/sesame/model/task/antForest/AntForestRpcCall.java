@@ -109,9 +109,16 @@ public class AntForestRpcCall {
         if (data == null || data.isEmpty()) {
             return "";
         }
+        // fillUserRobFlag 每批好友都只有 userIdList：若退回成纯接口名，几十个批次会共用
+        // 同一个 key，达到主页类 40 次上限后把整轮森林误判为 KEY_ATTEMPTS 熔断。
+        // 该请求体只有这批用户列表，直接对整体取稳定哈希即可区分批次，相同批次重试仍共用 key。
+        if (data.contains("\"userIdList\"")) {
+            return "userIdList=" + Integer.toHexString(data.hashCode());
+        }
         String[] keys = {"userId", "targetUserId", "targetUser", "taskId", "propId", "propGroup",
                 "bizType", "gameId", "activityId", "shopId", "spuId", "teamId", "treeId",
-                "seedId", "friendId", "bubbleId", "moleId", "sceneCode", "labelType"};
+                "seedId", "friendId", "bubbleId", "moleId", "sceneCode", "labelType",
+                "pageNo", "pageNum", "startIndex", "offset", "cursor"};
         for (String k : keys) {
             String v = extractValue(data, k);
             if (!v.isEmpty()) {

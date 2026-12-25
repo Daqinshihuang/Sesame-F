@@ -58,6 +58,10 @@ final class AntForestWater {
             if (host.selfId.equals(uid)) {
                 continue;
             }
+            // 已确认被删除的好友当天不再串门/浇水；否则配置列表会每轮重复打一串 NOT_FRIEND
+            if (Status.hasFlagToday("forest::notFriend::" + uid)) {
+                continue;
+            }
             Integer waterCount = friendEntry.getValue();
             if (waterCount == null || waterCount <= 0) {
                 continue;
@@ -76,6 +80,11 @@ final class AntForestWater {
                         AntForestV2.hasErrorWait = true;
                         io.github.daqinshihuang.sesame.model.base.TaskCommon.checkForestRestrict(resultDesc);
                         break;
+                    }
+                    String homeResultCode = responseJo.optString("resultCode", "");
+                    if ("NOT_FRIEND".equals(homeResultCode) || "302".equals(homeResultCode)) {
+                        markNotFriend(uid);
+                        continue;
                     }
                     JSONObject jo = responseJo;
                     ForestRequestGate.pause(100);
@@ -163,6 +172,11 @@ final class AntForestWater {
                         Log.forest("好友浇水🚿给[" + UserIdMap.getMaskName(userId) + "]浇水，" + jo.getString("resultDesc"));
                         wateredTimes = 3;
                         break label;
+                    case "NOT_FRIEND":
+                    case "302":
+                        // 对方已删除好友：记当日标记，后续收能量与浇水都直接跳过，不再每轮重试
+                        markNotFriend(userId);
+                        break label;
                     default:
                         // 未知失败不再重发：响应丢失但已生效时，用同一 bizNo 重发会重复扣能量
                         Log.forest("好友浇水🚿" + jo.getString("resultDesc"));
@@ -174,6 +188,15 @@ final class AntForestWater {
             Log.err(TAG, "returnFriendWater err:", t);
         }
         return new KVNode<>(wateredTimes, isContinue);
+    }
+
+    /** 与收能量共用「非好友」当日标记；首次发现时提示一次，避免每个轮次重复刷屏。 */
+    private static void markNotFriend(String userId) {
+        if (Status.hasFlagToday("forest::notFriend::" + userId)) {
+            return;
+        }
+        Status.flagToday("forest::notFriend::" + userId);
+        Log.forest("好友浇水🚿[" + UserIdMap.getMaskName(userId) + "]已不是好友，今日不再浇水");
     }
 
     /** 浇水能量档位对应的能量类型 ID */
