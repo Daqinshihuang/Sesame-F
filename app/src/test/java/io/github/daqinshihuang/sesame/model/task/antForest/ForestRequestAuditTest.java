@@ -23,6 +23,7 @@ public class ForestRequestAuditTest {
 
     private static final String[] FOREST_FILES = {
             "ForestBudget.java", "ForestRequestGate.java", "AntForestRpcCall.java",
+            "ForestVitalitySecKill.java",
             "AntForestV2.java", "AntForestEnergy.java", "GreenLifeRpcCall.java",
             "EcoLifeRpcCall.java", "GreenPlantBrowse.java", "ReadForestRpcCall.java",
             "ReadForestTask.java", "FriendCleanup.java", "AntForestDress.java",

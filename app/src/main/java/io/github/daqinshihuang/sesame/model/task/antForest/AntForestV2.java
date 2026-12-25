@@ -155,6 +155,8 @@ public class AntForestV2 extends ModelTask {
     private BooleanModelField doubleWaterFriendEnergy;
     private BooleanModelField vitalityExchangeBenefit;
     private SelectAndCountModelField vitality_ExchangeBenefitList;
+    private BooleanModelField vitalitySecKill;
+    private SelectModelField vitality_SecKillList;
     BooleanModelField collectGiftBox;
     private BooleanModelField medicalHealth;
     private BooleanModelField greenLife;
@@ -296,6 +298,10 @@ public class AntForestV2 extends ModelTask {
         modelFields.addField(helpFriendCollectListLimit = new IntegerModelField("helpFriendCollectListLimit", "复活好友能量下限(大于该值复活,0不限制)", 0, 0, 100000).setDependsOn("helpFriendCollectType"));
         modelFields.addField(vitalityExchangeBenefit = new BooleanModelField("vitalityExchangeBenefit", "活力值 | 兑换权益", false));
         modelFields.addField(vitality_ExchangeBenefitList = new SelectAndCountModelField("vitality_ExchangeBenefitList", "活力值 | 权益列表", new LinkedHashMap<>(), VitalityBenefit::getList, "请填写兑换次数(每日)", 1, 100).setDependsOn("vitalityExchangeBenefit"));
+        modelFields.addField(vitalitySecKill = new BooleanModelField("vitalitySecKill", "活力值丨12点秒杀", false).setDescription("每天中午 12:00 活力值商店限量秒杀：整点前校时/预热，整点毫秒级连打，过点 5 分钟内补抢"));
+        modelFields.addField(vitality_SecKillList = new SelectModelField("vitality_SecKillList", "活力值丨秒杀列表", new LinkedHashSet<>(), VitalityBenefit::getList,
+                "只勾选带「秒杀」标记的限量商品，勾选顺序即开抢顺序；清单为空时先开「活力值 | 兑换权益」刷新一次")
+                .setDependsOn("vitalitySecKill"));
         AntForestGame.addWhackMoleFields(modelFields);
         modelFields.addField(collectProp = new BooleanModelField("collectProp", "收集道具", false));
         modelFields.addField(whoYouWantToGiveTo = new SelectModelField("whoYouWantToGiveTo", "赠送道具好友列表", new LinkedHashSet<>(), AlipayUser::getList, "会赠送所有可送道具都给已选择的好友"));
@@ -383,6 +389,8 @@ public class AntForestV2 extends ModelTask {
         try {
             // 每轮重置请求闸门（节拍/同 key 计数/熔断）并对齐当日预算
             ForestRequestGate.beginRound();
+            // 活力值 12 点秒杀：按最近一个 12:00 补排预热/校时/连打/补枪子任务（同目标整点幂等）
+            ForestVitalitySecKill.scheduleIfNeeded(this);
             taskCount.set(0);
             selfId = UserIdMap.getCurrentUid();
             hasErrorWait = false;
@@ -870,6 +878,7 @@ public class AntForestV2 extends ModelTask {
     public void manualWhackMole(int games) {
         try {
             ForestRequestGate.beginRound();
+            ForestVitalitySecKill.scheduleIfNeeded(this);
             AntForestGame.manualWhackMole(games);
             Log.record("手动任务🎮已触发森林打地鼠");
         } catch (Throwable t) {
@@ -881,6 +890,7 @@ public class AntForestV2 extends ModelTask {
     public void manualEnergyRain() {
         try {
             ForestRequestGate.beginRound();
+            ForestVitalitySecKill.scheduleIfNeeded(this);
             AntForestGame.manualEnergyRain();
             Log.record("手动任务🌧️已触发能量雨");
         } catch (Throwable t) {
@@ -1132,6 +1142,14 @@ public class AntForestV2 extends ModelTask {
     }
 
     // ===== Sesame-F 融合补回（GR 能力，byff 未包含） =====
+    public BooleanModelField getVitalitySecKill() {
+        return vitalitySecKill;
+    }
+
+    public SelectModelField getVitality_SecKillList() {
+        return vitality_SecKillList;
+    }
+
     public static JSONArray getForestPropVOList() {
         return AntForestProp.getForestPropVOList();
     }

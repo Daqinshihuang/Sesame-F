@@ -92,6 +92,22 @@ public final class ForestRequestAudit {
         String gate = read(repoRoot, GATE);
         String rpc = read(repoRoot, RPC);
         String rpcCode = stripComments(rpc);
+        String secKill = stripComments(read(repoRoot, F + "ForestVitalitySecKill.java"));
+        // 零等待通道只允许秒杀专用类消费：其它森林类出现 Ungated( 即视为绕过统一闸门
+        boolean ungatedOnlyInSecKill = true;
+        String[] siblings = new File(repoRoot, F).list();
+        if (siblings != null) {
+            for (String name : siblings) {
+                if (!name.endsWith(".java") || "AntForestRpcCall.java".equals(name)
+                        || "ForestVitalitySecKill.java".equals(name)) {
+                    continue;
+                }
+                if (stripComments(read(repoRoot, F + name)).contains("Ungated(")) {
+                    ungatedOnlyInSecKill = false;
+                    break;
+                }
+            }
+        }
         String main = read(repoRoot, MAIN);
         String mainCode = stripComments(main);
         String energy = stripComments(read(repoRoot, ENERGY));
@@ -180,16 +196,21 @@ public final class ForestRequestAudit {
                         && gate.contains("public static String stopDetail()"),
                 "pause 未走统一节拍、未尊重任务停留/收取间隔，或熔断后仍空等"));
 
-        out.add(new Check("RPC 统一入口：先门控再发请求，异常与结果都登记并节拍等待，拒绝返回空对象；仅存一处 requestString",
+        out.add(new Check("RPC 统一入口：先门控再发请求，异常与结果都登记并节拍等待，拒绝返回空对象；requestString 仅存 call 与秒杀专用 callUngated",
                 rpcCode.contains("if (!ForestRequestGate.allow(requestKey(api, data), category)) {\n            return \"{}\";\n        }")
                         && rpcCode.contains("resp = ApplicationHook.requestString(api, data, headers, tryCount, retryInterval);")
                         && rpcCode.contains("ForestRequestGate.recordFailure();")
                         && rpcCode.contains("ForestRequestGate.record(resp);")
                         && rpcCode.contains("ForestRequestGate.sleep();")
                         && rpcCode.contains("static String call(RpcEntity entity) {\n        if (entity == null) {\n            return \"{}\";\n        }")
-                        && count(rpcCode, "ApplicationHook.requestString(") == 1
-                        && rpcCode.contains("private static String call(String api, String data, String headers, int tryCount, int retryInterval)"),
-                "call() 未门控 / 异常未登记 / 结果未分级 / 未节拍等待，或仍有 requestString 绕过 call"));
+                        && count(rpcCode, "ApplicationHook.requestString(") == 2
+                        && rpcCode.contains("private static String call(String api, String data, String headers, int tryCount, int retryInterval)")
+                        && rpcCode.contains("static String callUngated(String api, String data) {\n        return ApplicationHook.requestString(api, data, null, 1, -1);\n    }")
+                        && secKill.contains("AntForestRpcCall.exchangeBenefitUngated(")
+                        && secKill.contains("AntForestRpcCall.itemListUngated(")
+                        && secKill.contains("MemberRequestGate GATE")
+                        && ungatedOnlyInSecKill,
+                "call() 未门控 / 异常未登记 / 结果未分级 / 未节拍等待，或零等待通道被秒杀类以外的代码使用"));
 
         out.add(new Check("方法→分类映射完整：大富翁/巡护/合种/游戏/道具/收能量/任务/商城/主页 + categoryOf 与 requestKey",
                 rpc.contains("lower.startsWith(\"alipay.antisle.monopoly.\")")
