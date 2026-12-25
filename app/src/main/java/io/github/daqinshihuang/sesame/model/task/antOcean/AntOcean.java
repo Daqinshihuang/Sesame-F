@@ -150,7 +150,7 @@ public class AntOcean extends ModelTask {
         modelFields.addField(antfishCollectAppraise = new BooleanModelField("antfishCollectAppraise", "海洋摸鱼 | 点赞收取", false).setDependsOn("antfishEnable"));
         modelFields.addField(antfishAutoTask = new BooleanModelField("antfishAutoTask", "海洋摸鱼 | 摸鱼任务", false).setDependsOn("antfishEnable"));
         modelFields.addField(AutoAntOceanFishBlackList = new BooleanModelField("AutoAntOceanFishBlackList", "海洋摸鱼 | 自动黑名单", true).setDependsOn("antfishAutoTask"));
-        modelFields.addField(AntOceanFishBlackList = new SelectModelField("AntOceanFishBlackList", "摸鱼任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntOceanFishBlackList::getList).setDependsOn("AutoAntOceanFishBlackList"));
+        modelFields.addField(AntOceanFishBlackList = new SelectModelField("AntOceanFishBlackList", "海洋摸鱼丨黑名单列表", new LinkedHashSet<>(), AlipayAntOceanFishBlackList::getList).setDependsOn("AutoAntOceanFishBlackList"));
         return modelFields;
     }
 

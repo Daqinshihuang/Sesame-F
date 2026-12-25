@@ -732,25 +732,35 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                     }
                     Spacer(Modifier.height(12.dp))
                 }
-                // ============ 配置分组目录 ============
-                CardColumn {
-                    ModelGroup.values().forEach { g ->
-                        if (Model.getGroupModelConfig(g).isNotEmpty()) {
-                            ArrowPreference(
-                                title = g.getName(),
-                                onClick = {
-                                    activity.startActivity(
-                                        Intent(activity, MiuixGroupFieldsActivity::class.java).apply {
-                                            putExtra(MiuixGroupFieldsActivity.EXTRA_USER_ID, userId)
-                                            putExtra(MiuixGroupFieldsActivity.EXTRA_GROUP_CODE, g.name)
-                                        }
-                                    )
-                                }
-                            )
+                // ============ 配置分组目录：按用途拆卡，卡片间距与全局/备份卡保持一致 ============
+                val groupCards = listOf(
+                    listOf(ModelGroup.BASE, ModelGroup.FRIEND),
+                    listOf(ModelGroup.FOREST, ModelGroup.PROTECT, ModelGroup.SPECIES, ModelGroup.OCEAN),
+                    listOf(ModelGroup.FARM, ModelGroup.STALL, ModelGroup.ORCHARD, ModelGroup.GOLDENBEANS),
+                    // 「经营」没有单独增加一张卡，与 AI 答、其他一起收在最后一组，入口不会丢失。
+                    listOf(ModelGroup.SPORTS, ModelGroup.MEMBER, ModelGroup.ANSWER_AI, ModelGroup.GREEN_FINANCE, ModelGroup.OTHER)
+                )
+                groupCards.forEach { groups ->
+                    val available = groups.filter { Model.getGroupModelConfig(it).isNotEmpty() }
+                    if (available.isNotEmpty()) {
+                        CardColumn {
+                            available.forEach { g ->
+                                ArrowPreference(
+                                    title = g.getName(),
+                                    onClick = {
+                                        activity.startActivity(
+                                            Intent(activity, MiuixGroupFieldsActivity::class.java).apply {
+                                                putExtra(MiuixGroupFieldsActivity.EXTRA_USER_ID, userId)
+                                                putExtra(MiuixGroupFieldsActivity.EXTRA_GROUP_CODE, g.name)
+                                            }
+                                        )
+                                    }
+                                )
+                            }
                         }
+                        Spacer(Modifier.height(12.dp))
                     }
                 }
-                Spacer(Modifier.height(12.dp))
             }
 
             // 导出：先落盘未保存改动，再在后台线程算文件名（UserIdMap 未命中会读 self.json），最后回主线程拉起选择器
@@ -934,7 +944,9 @@ private fun buildFieldSearchIndex(): ConfigSearchIndex<FieldHit> {
     val index = ConfigSearchIndex<FieldHit>()
     ModelGroup.values().forEach { group ->
         Model.getGroupModelConfig(group).values.forEach { modelConfig ->
-            val visible = modelConfig.fields.values.filter { it.isVisible(modelConfig) }
+            val visible = modelConfig.fields.values.filter {
+                it.isVisible(modelConfig) && !isMergedAgriLegacyField(modelConfig.getCode(), it.code)
+            }
             visible.forEach { field ->
                 index.add(
                     FieldHit(

@@ -106,6 +106,19 @@ internal fun alipayPageForModel(modelCode: String?): String? {
     }
 }
 
+/** 字段小节自己的快捷入口；没有独立页面时回退到模块入口。 */
+internal fun alipayPageForSection(modelCode: String?, firstFieldCode: String?): String? {
+    if (modelCode == null) return null
+    return when {
+        modelCode == "AntForestV2" && firstFieldCode == "receiveForestTaskAward" -> forestHomePage()
+        modelCode == "AntForestV2" && firstFieldCode == "protectionGroup" -> forestEcoProtectPage()
+        modelCode == "AntForestV2" && firstFieldCode == "youthPrivilegeGroup" -> forestHomePage()
+        modelCode == "AntOcean" && firstFieldCode == "antfishEnable" -> alipayPageForGroup(ModelGroup.OCEAN)
+        modelCode == "AntOrchard" && firstFieldCode == "orchardFarmLink" -> alipayApp(APP_ORCHARD)
+        else -> alipayPageForModel(modelCode)
+    }
+}
+
 internal fun openAlipayPage(context: Context, url: String) {
     val base = Intent(Intent.ACTION_VIEW, Uri.parse(url))
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

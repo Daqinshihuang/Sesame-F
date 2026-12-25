@@ -144,7 +144,7 @@ public class FriendAddModel extends ModelTask {
         // 这一整块的作用只有一个：前面几个来源都抓不到人的时候，用手机号去「添加朋友」里搜人，
         // 搜到的存下来，主池不够时补进去。它不参与前面那些现成 ID 的采集。
         modelFields.addField(new io.github.daqinshihuang.sesame.data.modelFieldExt.TextModelField.ReadOnlyTextModelField(
-                "contactsSectionTitle", "———— 手机号 / 通讯录补充 ————", "放在最下面：只用手机号去搜人，补前面好友池的缺口"));
+                "contactsSectionTitle", "手机号丨通讯录补充", "放在最下面：只用手机号去搜人，补前面好友池的缺口"));
         modelFields.addField(sourcePhoneSearch = new BooleanModelField(
                 "sourcePhoneSearch", "手机号搜索 | 指定号码", false)
                 .setDescription("读数据目录下的 friendAddPhones.txt，一行一个手机号或支付宝账号；" +

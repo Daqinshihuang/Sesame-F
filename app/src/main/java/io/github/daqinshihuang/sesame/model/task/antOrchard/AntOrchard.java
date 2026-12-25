@@ -285,8 +285,8 @@ public class AntOrchard extends ModelTask {
                 .setDescription("查询并处理许愿活动与居民营地接管支线（账号未开放时当天自动跳过）"));
         modelFields.addField(orchardAdRightsTask = new BooleanModelField("orchardAdRightsTask", "农场广告权益任务", true)
                 .setDescription("自动领取芭芭农场三类肥料：扩展推荐位广告（约5次×1000g）、施肥礼包广告（最多50次×1000g，达到602上限自动停）、任务列表里奖励为肥料的已完成任务；每日上限服务端会标记并在当天跳过"));
-        modelFields.addField(orchardAgriSupport = new BooleanModelField("orchardAgriSupport", "助农行动(百县百品)", true)
-                .setDescription("参考Wao：百县百品助农行动，查询助农值并领取可领的成就档位肥料，把剩余抽奖次数用于好农货连抽，抽完再补领刚解锁的档位"));
+        modelFields.addField(orchardAgriSupport = new BooleanModelField("orchardAgriSupport", "助农行动(助农刮刮乐)", true)
+                .setDescription("合并百县百品助农行动、好农货抽抽乐与助农刮刮卡：领取成就肥料，并自动完成刮卡、连抽与领奖"));
         modelFields.addField(drawGameCenterAward = new BooleanModelField("drawGameCenterAward", "农场乐园 | 游戏宝箱", true));
         modelFields.addField(receiveOrchardGameStay = new BooleanModelField("receiveOrchardGameStay", "游戏时长任务 | 开启", false));
         //modelFields.addField(driveAnimalType = new ChoiceModelField("driveAnimalType", "驱赶小鸡 | 动作", DriveAnimalType.NONE, DriveAnimalType.nickNames));
@@ -471,8 +471,10 @@ public class AntOrchard extends ModelTask {
                 return;
             }
             collectOrchardAdFertilizer();
-            // 助农刮刮卡（独立开关，上游新增）
-            if (supportAgriScratch.getValue()) {
+            // 助农刮刮卡并入「助农行动(助农刮刮乐)」：主开关或历史独立开关任一开启都会执行，
+            // 旧配置无需迁移；界面统一开关改动时会把三个历史键一起写齐。
+            if (Boolean.TRUE.equals(orchardAgriSupport.getValue())
+                    || Boolean.TRUE.equals(supportAgriScratch.getValue())) {
                 handleSupportAgriScratch();
             }
             // 完成游戏时长任务: 极速模拟游玩悬浮球游戏领肥料

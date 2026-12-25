@@ -1735,17 +1735,28 @@ fun ConfigTab(activity: MiuixMainActivity, onAccountDragChange: (Boolean) -> Uni
                 )
             }
         )
-        items.forEach { row ->
-            val (userId, title, summary) = row
-            val openSettings = {
-                val intent = Intent(context, MiuixSettingsActivity::class.java)
-                if (userId != null) intent.putExtra("userId", userId)
-                context.startActivity(intent)
-            }
-            if (userId == null) {
-                // 「默认」不是账号，只提供进入配置
-                ArrowPreference(title = title, summary = summary, onClick = openSettings)
-            } else {
+        // 「默认」与账号设置、全局配置同卡；真实账号单独一卡，避免账号一多就拉成一整张长卡。
+        items.firstOrNull { it.first == null }?.let { row ->
+            val (_, title, summary) = row
+            ArrowPreference(
+                title = title,
+                summary = summary,
+                onClick = { context.startActivity(Intent(context, MiuixSettingsActivity::class.java)) }
+            )
+        }
+    }
+    if (items.any { it.first != null }) {
+        Spacer(Modifier.height(12.dp))
+        CardColumn {
+            items.filter { it.first != null }.forEach { row ->
+                val userId = requireNotNull(row.first)
+                val title = row.second
+                val summary = row.third
+                val openSettings = {
+                    val intent = Intent(context, MiuixSettingsActivity::class.java)
+                    intent.putExtra("userId", userId)
+                    context.startActivity(intent)
+                }
                 // key 必须同时包住 pointerInput 与整行：换位只移动这个 UID 的组合，不重启手势
                 key(userId) {
                 val isDragging = draggingUid == userId
@@ -1878,6 +1889,9 @@ fun ConfigTab(activity: MiuixMainActivity, onAccountDragChange: (Boolean) -> Uni
             // 换接口要重挂 RPC bridge，必须让注入进程整体重启（只重载配置不够）
             activity.broadcastRestart()
         }
+    }
+    Spacer(Modifier.height(12.dp))
+    CardColumn {
         var showToast by remember { mutableStateOf(AppConfig.INSTANCE.showToast ?: true) }
         BooleanSwitch("气泡提示", showToast) {
             AppConfig.INSTANCE.showToast = it
@@ -1919,6 +1933,9 @@ fun ConfigTab(activity: MiuixMainActivity, onAccountDragChange: (Boolean) -> Uni
             closeCaptchaDialog = it
             activity.broadcastReloadConfig()
         }
+    }
+    Spacer(Modifier.height(12.dp))
+    CardColumn {
         var gameAutoCapture by remember { mutableStateOf(AppConfig.INSTANCE.gameAutoCapture ?: true) }
         var gameCaptureActive by remember { mutableStateOf(AppConfig.INSTANCE.gameCaptureActive ?: false) }
         BooleanSwitch(
