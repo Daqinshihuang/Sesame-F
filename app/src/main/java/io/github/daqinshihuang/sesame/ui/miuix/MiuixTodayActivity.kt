@@ -155,7 +155,7 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
                 }
             )
         },
-        containerColor = MiuixTheme.colorScheme.surface
+        containerColor = glassPageContainerColor()
     ) { padding ->
         Column(
             modifier = Modifier

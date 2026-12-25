@@ -187,7 +187,7 @@ fun AgreementScreen(onAgree: () -> Unit, onExit: () -> Unit, readOnly: Boolean =
 
     if (readOnly) {
         // 关于页只读查看：不出现勾选、承诺短语与倒计时，也没有「同意/退出」语义
-        Scaffold(topBar = {}, containerColor = MiuixTheme.colorScheme.surface) { padding ->
+        Scaffold(topBar = {}, containerColor = glassPageContainerColor()) { padding ->
             Column(modifier = Modifier.fillMaxSize().padding(padding).imePadding()) {
                 Header()
                 Column(
@@ -222,7 +222,7 @@ fun AgreementScreen(onAgree: () -> Unit, onExit: () -> Unit, readOnly: Boolean =
         return
     }
 
-    Scaffold(topBar = {}, containerColor = MiuixTheme.colorScheme.surface) { padding ->
+    Scaffold(topBar = {}, containerColor = glassPageContainerColor()) { padding ->
         // MiuixBaseActivity 关掉了 decor fits system windows，键盘不会挤压内容，
         // 不显式消费 ime inset，底部按钮会被键盘完全盖住。
         Column(modifier = Modifier.fillMaxSize().padding(padding).imePadding()) {

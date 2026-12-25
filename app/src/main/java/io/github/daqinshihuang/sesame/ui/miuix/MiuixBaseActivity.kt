@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.background
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -37,6 +38,7 @@ import io.github.daqinshihuang.sesame.data.ViewAppInfo
 import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
 import io.github.daqinshihuang.sesame.ui.settings.UiModePolicy
 import io.github.daqinshihuang.sesame.util.LanguageUtil
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -60,6 +62,13 @@ open class MiuixBaseActivity : AppCompatActivity() {
         // 主题设置的合并写盘有 120ms 延迟：页面退到后台时立即落一次，避免改动丢失
         ThemePrefs.flushPending(this)
     }
+
+    /**
+     * 页面是否自己绘制程序化渐变底。
+     * <p>主界面需要按 tab 切换光带，并且底栏要采样滚动内容，采样层结构与其它页面不同，
+     * 因此由主界面自行绘制，Base 不再重复铺一层（重复铺会让两边的光斑位置不一致）。
+     */
+    protected open val drawsOwnGlassAmbient: Boolean = false
 
     /**
      * 所有 miuix 页面统一用此方法设置内容,保证深色模式跟随 AppConfig。
@@ -214,6 +223,17 @@ open class MiuixBaseActivity : AppCompatActivity() {
                                             )
                                     )
                                 }
+                            } else if (backdropColor != null && !drawsOwnGlassAmbient) {
+                                // 内置主题选过背景色：所有页面（含子页面）统一铺一层程序化渐变。
+                                // 同一层既是可见背景，也是 GlassCardColumn 的卡片采样源，
+                                // 否则卡片只会折射到一块纯色，看起来永远是白卡。
+                                val ambientAccent = MiuixTheme.colorScheme.primary
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .layerBackdrop(cardBackdrop)
+                                        .drawBehind { drawGlassAmbient(darkTheme, ambientAccent) }
+                                )
                             }
                             content()
                         }

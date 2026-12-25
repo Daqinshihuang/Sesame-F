@@ -237,7 +237,7 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
                 onBack = { requestExit() }
             )
         },
-        containerColor = MiuixTheme.colorScheme.surface
+        containerColor = glassPageContainerColor()
     ) { padding ->
         Column(
             Modifier

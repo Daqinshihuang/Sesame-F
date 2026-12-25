@@ -711,7 +711,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
 
     Scaffold(
         topBar = {},
-        containerColor = MiuixTheme.colorScheme.surface,
+        containerColor = glassPageContainerColor(),
         // 两种模式都由组件自己处理 inset，Scaffold 不再重复预留
         contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { padding ->

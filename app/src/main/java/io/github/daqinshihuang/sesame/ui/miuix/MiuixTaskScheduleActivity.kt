@@ -240,7 +240,7 @@ fun TaskScheduleScreen(activity: MiuixTaskScheduleActivity) {
                 onBack = { activity.saveAndFinish() }
             )
         },
-        containerColor = MiuixTheme.colorScheme.surface
+        containerColor = glassPageContainerColor()
     ) { padding ->
         Column(
             Modifier

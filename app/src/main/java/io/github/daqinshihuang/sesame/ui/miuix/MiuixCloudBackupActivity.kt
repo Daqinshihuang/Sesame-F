@@ -253,7 +253,7 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
 
     Scaffold(
         topBar = { LogTopBar(title = "云端备份", onBack = { activity.finish() }) },
-        containerColor = MiuixTheme.colorScheme.surface
+        containerColor = glassPageContainerColor()
     ) { padding ->
         Column(
             Modifier
@@ -695,7 +695,7 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
 
     Scaffold(
         topBar = { LogTopBar(title = "从云端还原", onBack = onBack) },
-        containerColor = MiuixTheme.colorScheme.surface
+        containerColor = glassPageContainerColor()
     ) { padding ->
         Column(
             Modifier

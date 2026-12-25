@@ -255,7 +255,7 @@ private fun ThemeOnlineRoot() {
                 )
             }
         },
-        containerColor = if (LocalHostThemeStyle.current != null) Color.Transparent else MiuixTheme.colorScheme.surface
+        containerColor = glassPageContainerColor()
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             when (page) {

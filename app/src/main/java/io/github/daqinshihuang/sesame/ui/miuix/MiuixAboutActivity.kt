@@ -96,7 +96,7 @@ fun AboutScreen(activity: MiuixAboutActivity) {
                 onBack = { activity.finish() }
             )
         },
-        containerColor = MiuixTheme.colorScheme.surface
+        containerColor = glassPageContainerColor()
     ) { padding ->
         Column(
             modifier = Modifier

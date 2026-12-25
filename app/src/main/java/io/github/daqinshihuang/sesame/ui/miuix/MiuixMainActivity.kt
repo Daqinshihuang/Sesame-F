@@ -94,11 +94,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -155,6 +152,9 @@ private val sliderModeState = mutableStateOf(AppConfig.INSTANCE.sliderMode ?: tr
 internal val githubBuildState = mutableStateOf<GitHubApkVerifier.State?>(null)
 
 class MiuixMainActivity : MiuixBaseActivity() {
+
+    /** 主界面自己铺渐变（卡片采样层与底栏采样层分开），Base 不再重复绘制 */
+    override val drawsOwnGlassAmbient: Boolean = true
 
 
     var runTypeText by mutableStateOf("")
@@ -784,11 +784,12 @@ fun MainScreen(activity: MiuixMainActivity) {
                             .fillMaxSize()
                             .layerBackdrop(cardBackdrop)
                             .drawBehind {
-                                drawGlassBackdropBands(
-                                    active = backdropActive || selectedTab == 0,
-                                    pageBackground = pageBackground,
-                                    accent = pageAccent
-                                )
+                                if (backdropActive || selectedTab == 0) {
+                                    drawGlassAmbient(
+                                        dark = pageBackground.luminance() < 0.35f,
+                                        accent = pageAccent
+                                    )
+                                }
                             }
                     )
                 }
@@ -806,9 +807,9 @@ fun MainScreen(activity: MiuixMainActivity) {
                             Modifier
                                 .fillMaxSize()
                                 .drawBehind {
-                                    drawGlassBackdropBands(
-                                        active = true,
-                                        pageBackground = pageBackground,
+                                    // 与卡片采样层共用同一份渐变，保证底栏折射到的背景和看到的一致
+                                    drawGlassAmbient(
+                                        dark = pageBackground.luminance() < 0.35f,
                                         accent = pageAccent
                                     )
                                 }
@@ -870,85 +871,6 @@ fun MainScreen(activity: MiuixMainActivity) {
         }
         }
     }
-}
-
-/**
- * 页面玻璃采样底：顶部白雾 + 底部冷雾 + 几团光斑 + 一道斜向反光。
- * <p>玻璃必须「有东西可透」：均匀底色上模糊与折射都是恒等变换，换什么色调都只会得到一块更浅的色块。
- * 所以这里刻意制造亮度起伏与方向性，卡片与底栏才折得出东西。这一层同时画给卡片采样层与实际内容层，
- * 保证卡片折射到的背景和用户看到的一致。
- */
-private fun DrawScope.drawGlassBackdropBands(active: Boolean, pageBackground: Color, accent: Color) {
-    if (!active) {
-        return
-    }
-    val dark = pageBackground.luminance() < 0.35f
-    val w = size.width
-    val h = size.height
-    drawRect(
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = if (dark) 0.05f else 0.45f),
-                Color.Transparent
-            ),
-            startY = 0f,
-            endY = h * 0.42f
-        )
-    )
-    drawRect(
-        Brush.verticalGradient(
-            listOf(
-                Color.Transparent,
-                accent.copy(alpha = if (dark) 0.08f else 0.05f)
-            ),
-            startY = h * 0.55f,
-            endY = h
-        )
-    )
-    // 三团柔光：位置错开、色调一冷一暖，玻璃扫过时才有渐变可辨
-    drawGlassBlob(
-        center = Offset(w * 0.86f, h * 0.08f),
-        radius = w * 0.70f,
-        color = accent.copy(alpha = if (dark) 0.20f else 0.24f)
-    )
-    drawGlassBlob(
-        center = Offset(w * 0.12f, h * 0.40f),
-        radius = w * 0.58f,
-        color = Color.White.copy(alpha = if (dark) 0.07f else 0.38f)
-    )
-    drawGlassBlob(
-        center = Offset(w * 0.68f, h * 0.88f),
-        radius = w * 0.80f,
-        color = accent.copy(alpha = if (dark) 0.12f else 0.12f)
-    )
-    // 斜向反光带：给边缘折射一个可辨认的方向，否则四周亮度一致，看不出「弯」
-    drawRect(
-        Brush.linearGradient(
-            listOf(
-                Color.Transparent,
-                Color.White.copy(alpha = if (dark) 0.05f else 0.14f),
-                Color.Transparent
-            ),
-            start = Offset(0f, h * 0.10f),
-            end = Offset(w, h * 0.46f)
-        )
-    )
-}
-
-/** 柔光团：中心最亮，向外两段衰减到透明，避免出现硬边圆 */
-private fun DrawScope.drawGlassBlob(center: Offset, radius: Float, color: Color) {
-    if (radius <= 0f || color.alpha <= 0f) {
-        return
-    }
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(color, color.copy(alpha = color.alpha * 0.4f), Color.Transparent),
-            center = center,
-            radius = radius
-        ),
-        radius = radius,
-        center = center
-    )
 }
 
 @Composable
@@ -1449,7 +1371,7 @@ class MiuixLogSettingsActivity : MiuixBaseActivity() {
         setAppContent {
             Scaffold(
                 topBar = { LogTopBar(title = "日志开关", onBack = { finish() }) },
-                containerColor = MiuixTheme.colorScheme.surface
+                containerColor = glassPageContainerColor()
             ) { padding ->
                 Column(
                     Modifier
