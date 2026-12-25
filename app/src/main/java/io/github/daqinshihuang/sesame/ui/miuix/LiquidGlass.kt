@@ -409,7 +409,9 @@ fun GlassCardColumn(
             material = liquidGlassMaterial(dark),
             // 官方边缘光会随折射软化；清晰描边由最上层单独绘制
             shading = level == GlassLevel.ENHANCED,
-            shadow = if (showShadow) GlassShadows.Regular else null
+            // 不画外投影：投影画在半透明卡身后会透出一块暗心，是「卡面发灰、中间有暗块」的根因。
+            // 分层感改由顶部高光与描边承担（导入主题那套也是 shadow = null）。
+            shadow = null
         )
     } else {
         // Android 12 以下、独立页面或关闭玻璃时保留原模拟样式。
@@ -527,15 +529,15 @@ fun GlassCardColumn(
                         brush = Brush.verticalGradient(
                             if (dark) {
                                 listOf(
-                                    Color.White.copy(alpha = 0.14f),
+                                    Color.White.copy(alpha = 0.12f),
                                     scheme.primary.copy(alpha = 0.05f),
-                                    Color.White.copy(alpha = 0.10f)
+                                    Color.White.copy(alpha = 0.08f)
                                 )
                             } else {
                                 listOf(
-                                    Color.White.copy(alpha = 0.52f),
+                                    Color.White.copy(alpha = 0.34f),
                                     scheme.primary.copy(alpha = 0.03f),
-                                    Color.White.copy(alpha = 0.44f)
+                                    Color.White.copy(alpha = 0.28f)
                                 )
                             }
                         ),
@@ -545,7 +547,7 @@ fun GlassCardColumn(
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             listOf(
-                                Color.White.copy(alpha = if (dark) 0.10f else 0.34f),
+                                Color.White.copy(alpha = if (dark) 0.08f else 0.22f),
                                 Color.Transparent
                             ),
                             startY = 0f,
@@ -567,25 +569,25 @@ fun GlassCardColumn(
                         brush = if (specular) {
                             Brush.verticalGradient(
                                 listOf(
-                                    Color.White.copy(alpha = if (dark) 0.55f else 0.96f),
-                                    Color.White.copy(alpha = if (dark) 0.14f else 0.30f),
-                                    Color(0xFFB8C4D4).copy(alpha = if (dark) 0.22f else 0.34f)
+                                    Color.White.copy(alpha = if (dark) 0.42f else 0.58f),
+                                    Color.White.copy(alpha = if (dark) 0.12f else 0.24f),
+                                    Color(0xFFB8C4D4).copy(alpha = if (dark) 0.18f else 0.26f)
                                 )
                             )
                         } else if (dark) {
                             Brush.verticalGradient(
                                 listOf(
-                                    Color.White.copy(alpha = 0.46f),
-                                    Color.White.copy(alpha = 0.14f),
-                                    Color.White.copy(alpha = 0.30f)
+                                    Color.White.copy(alpha = 0.30f),
+                                    Color.White.copy(alpha = 0.10f),
+                                    Color.White.copy(alpha = 0.20f)
                                 )
                             )
                         } else {
                             Brush.verticalGradient(
                                 listOf(
-                                    Color.White.copy(alpha = 0.98f),
-                                    Color(0xFFB8C4D4).copy(alpha = 0.58f),
-                                    Color.White.copy(alpha = 0.82f)
+                                    Color.White.copy(alpha = 0.42f),
+                                    Color(0xFFB8C4D4).copy(alpha = 0.24f),
+                                    Color.White.copy(alpha = 0.34f)
                                 )
                             )
                         },
