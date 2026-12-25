@@ -89,8 +89,10 @@ open class MiuixBaseActivity : AppCompatActivity() {
                 val darkTheme = isDarkTheme()
             val colors = controller.currentColors()
                 val threeButtonNav = isThreeButtonNavigation()
-                val adaptedColors = if (threeButtonNav) {
-                    // 三键导航：部分 ROM 会为系统导航栏强制加一层不透明底色/遮罩，
+                // 内置主题选的背景色：三键导航下同样生效，否则大多数手机换什么色都是纯白。
+                val backdropColor = ThemePrefs.backdropStyle.color(darkTheme)
+                val adaptedColors = if (threeButtonNav && backdropColor == null) {
+                    // 三键导航且没选背景色：部分 ROM 会为系统导航栏强制加一层不透明底色/遮罩，
                     // 页面与其之间就会出现一条明显的分界线，悬浮感被破坏。
                     // 把页面底色对齐到系统栏的纯黑 / 纯白，导航栏保持透明，
                     // 视觉上就只剩三个按键漂浮在内容之上；卡片与强调色仍保留主题。
@@ -147,8 +149,6 @@ open class MiuixBaseActivity : AppCompatActivity() {
                 }
                 // 内置主题选的背景色：只替换页面底色，卡片仍用 surfaceContainer，
                 // 页面有了带色调的底，液态玻璃的磨砂/折射才有可衬托的背景。
-                // 三键导航下页面底色必须对齐系统栏纯黑/纯白，否则又会出现分界线，故不叠加。
-                val backdropColor = if (threeButtonNav) null else ThemePrefs.backdropStyle.color(darkTheme)
                 val themedColors = if (backdropColor != null && hostStyle == null) {
                     finalColors.copy(background = backdropColor, surface = backdropColor)
                 } else {
@@ -157,13 +157,16 @@ open class MiuixBaseActivity : AppCompatActivity() {
                 // 外层保留 controller 提供的 ColorSchemeMode，避免 Monet 等组件失去主题模式。
                 MiuixTheme(themedColors) {
                     val systemBarColor = (hostStyle?.palette?.background ?: MiuixTheme.colorScheme.surface).toArgb()
-                    LaunchedEffect(systemBarColor, darkTheme) {
+                    LaunchedEffect(systemBarColor, darkTheme, threeButtonNav, backdropColor) {
                         // 状态栏保持与页面同色；三键导航栏改为透明悬浮，
                         // 让页面底色/内容直接延伸到系统按键下方（按键浮在内容之上）。
                         // 先补一遍 legacy 沉浸标志，避免主题重建后标志被系统还原。
                         applyImmersiveLayoutFlags()
                         window.statusBarColor = systemBarColor
-                        window.navigationBarColor = Color.TRANSPARENT
+                        // 选了三键导航 + 背景色时，导航栏直接用同一色调：
+                        // 继续透明会被系统垫一层白/黑底，按键区就留下一条与页面不同的色带。
+                        window.navigationBarColor =
+                            if (threeButtonNav && backdropColor != null) systemBarColor else Color.TRANSPARENT
                         window.setBackgroundDrawable(ColorDrawable(systemBarColor))
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                             window.navigationBarDividerColor = Color.TRANSPARENT
