@@ -2,6 +2,8 @@ package io.github.daqinshihuang.sesame.mtop.bridge;
 
 import io.github.daqinshihuang.sesame.util.XHelpers;
 import io.github.daqinshihuang.sesame.mtop.intervallimit.MtopIntervalLimit;
+import io.github.daqinshihuang.sesame.hook.MtopSender;
+import io.github.daqinshihuang.sesame.rpc.bridge.RpcCallTimeout;
 import io.github.daqinshihuang.sesame.util.Log;
 
 import java.lang.reflect.Method;
@@ -112,7 +114,28 @@ public class MtopCaller {
             }
             put.invoke(map, "headers", headersObj);
 
-            Object ret = XHelpers.callMethod(svc, "syncRequestFastJson", map);
+            Object ret;
+            try {
+                final Object svcFinal = svc;
+                final Object mapFinal = map;
+                // 硬超时兜底: 基座异常时 syncRequestFastJson 可能无限挂起(3.9.0 卡死的挂死点之一),
+                // 超时后放弃等待, 调用方拿到 null 走失败分支而不是拖死线程
+                ret = RpcCallTimeout.call(() -> {
+                    MtopSender.enterSelfCall();
+                    try {
+                        return XHelpers.callMethod(svcFinal, "syncRequestFastJson", mapFinal);
+                    } finally {
+                        MtopSender.exitSelfCall();
+                    }
+                }, (timeoutMs > 0 ? timeoutMs : 15000) + 5000L);
+            } catch (java.util.concurrent.TimeoutException e) {
+                Log.record(TAG + "⚠️ syncRequestFastJson 超时(" + ((timeoutMs > 0 ? timeoutMs : 15000) + 5000L)
+                        + "ms), 已放弃等待, api=" + apiName);
+                return null;
+            } catch (Throwable t) {
+                Log.err(TAG, "syncRequestFastJson 异常, api=" + apiName, t);
+                return null;
+            }
             if (ret == null) {
                 Log.i(TAG, "call 返回 null，api=" + apiName);
                 return null;

@@ -160,6 +160,15 @@ public class SesameSports extends ModelTask {
             Log.record("体育乐游记: 开始 | " + MtopSender.stateText() + " " + SesameDogAuth.stateText());
             debug("base", MtopSender.stateText() + " " + SesameDogAuth.stateText());
 
+            // 基座未就绪短路: 实例未捕获且 MtopService 不可用时, 首个 MTOP 请求只会挂死线程
+            // (3.9.0 卡死闪退的触发点), 直接跳过本轮, 等基座恢复后自动继续
+            if (!MtopSender.readyForSend()) {
+                Log.error("体育乐游记⏸️ MTOP基座未就绪(实例未捕获且MtopService不可用), 本轮跳过#防止请求挂死");
+                Log.record("体育乐游记⏸️ MTOP基座未就绪, 本轮跳过(下一轮自动恢复)");
+                flushDebug(0, 0, -1);
+                return;
+            }
+
             // 0) 路由探测: 活动改版/下线就别跑了
             MtopSender.Result pageroute = SesameSportsRpcCall.pageroute();
             debug("pageroute", describeRaw(pageroute));

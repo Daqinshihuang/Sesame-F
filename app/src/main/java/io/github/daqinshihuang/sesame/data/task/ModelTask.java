@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -49,6 +50,8 @@ public abstract class ModelTask extends Model {
         volatile Thread thread;
         /** 线程是否已经起来过（起来过又退出才算结束） */
         volatile boolean started;
+        /** 本轮是否持有全局并发闸门槽位：启动成功由 mainRunnable 收尾归还，未启动由派发方归还 */
+        volatile boolean holdSlot;
 
         TaskRun(long generation) {
             this.generation = generation;
@@ -106,6 +109,66 @@ public abstract class ModelTask extends Model {
 
     static {
         MAIN_THREAD_POOL.allowCoreThreadTimeOut(true);
+    }
+
+    /**
+     * 异步模型任务的同时运行上限（排查报告 P1-5：限制启动期并发 ≤2）。
+     * <p>3.9.0 曾把森林/庄园/农场/芝麻粒/会员/金豆六路同时拉起，基座单点故障
+     * 被放大成全进程卡死 → ANR → 被杀 → 重启风暴。闸门把并行请求数压到 2，
+     * 即使再出故障也只有 2 路挂起，其余模块排队等待而非陪葬。
+     * <p>若个别机型觉得整轮变慢，把这个常量调大即可（建议不超过 4）。
+     */
+    private static final int MAX_CONCURRENT_TASKS = 2;
+
+    /** 并发闸门：派发方在提交前获取，任务收尾（mainRunnable finally）或派发失败时归还 */
+    private static final Semaphore TASK_CONCURRENCY = new Semaphore(MAX_CONCURRENT_TASKS);
+
+    /**
+     * 获取一个并发槽位。代际作废立即放弃（避免停止后派发线程还被闸门挂着）。
+     *
+     * @return true=拿到槽位（此后归还责任见 {@link TaskRun#holdSlot} 注释）
+     */
+    private static boolean acquireTaskSlot() {
+        while (!RunGeneration.isStale()) {
+            try {
+                if (TASK_CONCURRENCY.tryAcquire(500L, TimeUnit.MILLISECONDS)) {
+                    return true;
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 启动屏障（排查报告 P1-5）：RPC 桥未就绪前不派发任何任务，最多等 8 秒。
+     * <p>屏障期间 initHandler 尚未把桥挂全局，此时派发等于让所有模块在
+     * 「第一个请求必然失败/挂起」的窗口里起跑；等桥就绪后再派发，
+     * 未就绪的 MTOP 模块还会被各自的短路闸门兜底。
+     */
+    private static void awaitRpcReadyBarrier() {
+        long deadline = System.currentTimeMillis() + 8_000L;
+        boolean logged = false;
+        while (!io.github.daqinshihuang.sesame.hook.ApplicationHook.isRpcBridgeReady()
+                && System.currentTimeMillis() < deadline && !RunGeneration.isStale()) {
+            if (!logged) {
+                logged = true;
+                Log.record("启动屏障⏳ RPC基座未就绪，暂缓派发本轮任务(最多等待8秒)");
+            }
+            try {
+                Thread.sleep(300L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        if (logged) {
+            Log.record(io.github.daqinshihuang.sesame.hook.ApplicationHook.isRpcBridgeReady()
+                    ? "启动屏障✅ RPC基座已就绪，继续派发本轮"
+                    : "启动屏障⏹ 等待超时，仍派发本轮(未就绪模块将自行短路跳过)");
+        }
     }
 
     private final Map<String, ChildModelTask> childTaskMap = new ConcurrentHashMap<>();
@@ -192,6 +255,11 @@ public abstract class ModelTask extends Model {
                 // 身份化移除：只删本代登记的那条，避免旧代收尾误删新一代条目
                 MAIN_TASK_MAP.remove(task, run);
                 task.running.set(false);
+                // 归还全局并发闸门槽位：本任务已结束，下一个排队的模型可以起跑（排查报告 P1-5）
+                if (run != null && run.holdSlot) {
+                    run.holdSlot = false;
+                    TASK_CONCURRENCY.release();
+                }
                 NotificationUtil.trackTaskEnd(task.getName());
                 // 云备份：本轮任务全部跑完后自动补一次备份（内部会再等 90 秒确认真的空闲）
                 io.github.daqinshihuang.sesame.hook.ApplicationHook.scheduleCloudBackupAfterTasks();
@@ -340,6 +408,17 @@ public abstract class ModelTask extends Model {
      * <p>抢槽在本方法内完成，故返回值如实反映「是否真的开始跑」：抢不到返回 false。
      */
     public Boolean startTask(Boolean force) {
+        return startTask(force, false);
+    }
+
+    /**
+     * 带并发槽位的启动变体（供 startAllTask 派发方使用）。
+     * <p>槽位所有权契约：{@code holdSlot=true} 且启动成功时，归还责任随
+     * {@code TaskRun.holdSlot} 交给 mainRunnable 的 finally；返回 false 或抛异常时
+     * 槽未被任务接管，由派发方归还（派发方 finally 中 {@code !started} 分支）。
+     * 手动执行/分组执行等其它入口传 false，不参与全局闸门。
+     */
+    Boolean startTask(Boolean force, boolean holdSlot) {
         if (force) {
             stopTask();
             if (!waitForIdle(3000L)) {
@@ -372,6 +451,9 @@ public abstract class ModelTask extends Model {
         // 同步登记：线程池是异步的，若等到线程真正跑起来才登记，
         // 「本轮是否已结束」会在这段空窗里误判为已结束（切号就会切在半路上）
         TaskRun run = new TaskRun(generation);
+        // 槽位所有权自此交给本任务：启动成功由 mainRunnable 归还；提交失败不会走到这里，
+        // 由派发方按「startTask 返回 false/抛异常」归还（holdSlot 尚未被消费）
+        run.holdSlot = holdSlot && !isSync();
         startRun = run;
         MAIN_TASK_MAP.put(this, run);
         try {
@@ -458,6 +540,8 @@ public abstract class ModelTask extends Model {
         NotificationUtil.startRound();
         // 每轮开始重置受限/风控跳过态：上一轮检测到封禁或风控冷却，不影响下一轮重新尝试
         io.github.daqinshihuang.sesame.model.base.TaskCommon.resetRestrictions();
+        // 启动屏障：RPC 桥未就绪前不派发任务（排查报告 P1-5）
+        awaitRpcReadyBarrier();
         // 自动触发备份配置文件
         if (!Status.hasFlagToday("Config::backup")) {
             FileUtil.backupConfigV2WithRolling(UserIdMap.getCurrentUid());
@@ -477,10 +561,20 @@ public abstract class ModelTask extends Model {
                 if (model != null) {
                     if (ModelType.TASK == model.getType()) {
                         ModelTask task = (ModelTask) model;
-                        // 逐模型兜底：某个模型启动时的未知异常（配置字段/钩子类缺失等）
-                        // 只跳过它自己，不能让整轮派发中断、后面的模型全部不跑。
+                        // 并发闸门（排查报告 P1-5）：异步模型同时运行 ≤ MAX_CONCURRENT_TASKS，
+                        // 等待槽位期间代际作废即放弃，避免停止后派发线程还被闸门挂着
+                        boolean slotHeld = false;
+                        if (!task.isSync()) {
+                            slotHeld = acquireTaskSlot();
+                            if (!slotHeld) {
+                                Log.record("⏹已停止，本轮不再启动后续任务");
+                                return;
+                            }
+                        }
+                        boolean started = false;
                         try {
-                            if (task.startTask(force) && !task.isSync()) {
+                            started = task.startTask(force, slotHeld);
+                            if (started && !task.isSync()) {
                                 // 同步任务返回时已经跑完，不再追加等待；异步提交之间保留短暂限流
                                 try {
                                     TimeUtil.sleep(DISPATCH_INTERVAL_MS
@@ -491,6 +585,12 @@ public abstract class ModelTask extends Model {
                             }
                         } catch (Throwable t) {
                             Log.err("ModelTask", "启动失败:" + task.getName(), t);
+                        } finally {
+                            // startTask 返回 false（任务未启动，槽未被接管）时由派发方归还；
+                            // 启动成功时归还需要责任随 TaskRun.holdSlot 交给 mainRunnable 的 finally
+                            if (slotHeld && !started) {
+                                TASK_CONCURRENCY.release();
+                            }
                         }
                     }
                 }

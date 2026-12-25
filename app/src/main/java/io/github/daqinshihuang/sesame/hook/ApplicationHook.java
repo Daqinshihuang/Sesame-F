@@ -95,6 +95,7 @@ import io.github.daqinshihuang.sesame.util.RunGeneration;
 import io.github.daqinshihuang.sesame.util.Statistics;
 import io.github.daqinshihuang.sesame.util.Status;
 import io.github.daqinshihuang.sesame.util.StringUtil;
+import io.github.daqinshihuang.sesame.util.TaskCancelledException;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
 import io.github.daqinshihuang.sesame.model.task.antForest.AntForestEnergyLog;
@@ -407,6 +408,66 @@ public class ApplicationHook {
 
     public static void setOffline(boolean offline) {
         ApplicationHook.offline = offline;
+    }
+
+    /**
+     * RPC 桥是否就绪(初始化完成且桥已成功加载): 启动屏障判定用。
+     * rpcBridge 只在 load() 成功后才挂全局(见 initHandler), 因此非 null 即代表反射成员可用。
+     */
+    public static boolean isRpcBridgeReady() {
+        return init && rpcBridge != null;
+    }
+
+    /** 启动保护线程快照是否已落盘(每进程只落一次, 避免风暴期间反复刷错误日志) */
+    private static volatile boolean bootStormThreadDumped = false;
+
+    /**
+     * 启动保护触发时 dump 一次全部线程栈(重点线程优先), 写进错误日志。
+     * <p>启动风暴意味着上一代进程大概率被 ANR/崩溃杀死, 此时保留的线程栈是
+     * 定位「关键线程阻塞」最直接的证据; 宿主自身线程数量巨大, 只保留
+     * 主线程与模块相关线程, 并限制总长度防止日志文件爆炸。
+     */
+    private static void dumpThreadsOnBootStorm() {
+        if (bootStormThreadDumped) {
+            return;
+        }
+        bootStormThreadDumped = true;
+        try {
+            StringBuilder sb = new StringBuilder(4096);
+            sb.append("启动保护线程快照(启动风暴#每进程一次):\n");
+            int written = 0;
+            for (Map.Entry<Thread, StackTraceElement[]> e : Thread.getAllStackTraces().entrySet()) {
+                Thread th = e.getKey();
+                StackTraceElement[] st = e.getValue();
+                if (th == null || st == null || st.length == 0) {
+                    continue;
+                }
+                String name = th.getName();
+                boolean interesting = "main".equals(name)
+                        || name.contains("Sesame") || name.contains("sesame")
+                        || name.contains("MAIN_TASK") || name.contains("ModelTask")
+                        || name.contains("RPC") || name.contains("Rpc")
+                        || name.contains("pool");
+                if (!interesting) {
+                    continue;
+                }
+                sb.append('[').append(name).append("] ").append(th.getState()).append('\n');
+                for (StackTraceElement el : st) {
+                    sb.append("  at ").append(el).append('\n');
+                }
+                written++;
+                if (sb.length() > 30_000) {
+                    sb.append("...(快照超长截断)\n");
+                    break;
+                }
+            }
+            if (written == 0) {
+                sb.append("(无匹配的重点线程)\n");
+            }
+            Log.error(sb.toString());
+        } catch (Throwable t) {
+            Log.err(TAG, "启动保护线程快照失败:", t);
+        }
     }
 
     static void setRuntimeFrameworkInfo(String name, boolean rootKnown, boolean root, String moduleApkPath) {
@@ -858,6 +919,9 @@ public class ApplicationHook {
                                     if (bootStormDetected) {
                                         Log.record("启动保护：宿主 " + (BOOT_STORM_WINDOW_MS / 60_000)
                                                 + " 分钟内已启动 " + bootStormCount + " 次，本轮跳过自动执行（下一轮自动恢复）");
+                                        // 可观测性: 启动风暴往往源自上一代进程被 ANR/崩溃杀死,
+                                        // 落一次线程快照到错误日志, 下次排障可直接看到挂死/阻塞点
+                                        dumpThreadsOnBootStorm();
                                         bootStormDetected = false;
                                         // 只跳过任务，不冻结切号：否则驻留再久也等不到切号判定
                                         AccountSwitchController.onRoundSkippedByBootStorm();
@@ -1410,12 +1474,17 @@ public class ApplicationHook {
                         }
                     }, 2000);
                 }
+                // 只有 load() 成功才挂到全局: 3.9.0 曾把未加载完成的桥先赋给 rpcBridge,
+                // load 抛异常后全局残留一个反射成员为 null 的桥实例,
+                // 后续请求对 null Method invoke 直接 NPE(排查报告 2.4(b) 的崩溃来源)
+                RpcBridge loadingBridge;
                 if (AppConfig.INSTANCE.getNewRpc()) {
-                    rpcBridge = new NewRpcBridge();
+                    loadingBridge = new NewRpcBridge();
                 } else {
-                    rpcBridge = new OldRpcBridge();
+                    loadingBridge = new OldRpcBridge();
                 }
-                rpcBridge.load();
+                loadingBridge.load();
+                rpcBridge = loadingBridge;
                 rpcVersion = rpcBridge.getVersion();
                 if (BaseModel.getStayAwake().getValue()) {
                     try {
@@ -1789,23 +1858,40 @@ public class ApplicationHook {
         return hooked;
     }
 
-    /** 兜底: hook 静态 Mtop.build(MtopBuilder), 保证任何版本/任何发送路径都能捕获请求。 */
+    /**
+     * 兜底: hook Mtop 的 build/instance 方法, 保证任何版本/任何发送路径都能捕获请求与实例。
+     * <p>关键修复(3.9.0 在支付宝 12.12.68.8000 上「实例未捕获」的根因之一):
+     * 新版 mtopsdk 的 {@code Mtop.build(MtopBuilder)} 是<b>实例</b>方法而非静态方法,
+     * 旧实现只匹配静态 build → fallback overloads=0 → 永远抓不到实例。
+     * 现改为: 实例 build 直接捕获 thisObject(那就是宿主 Mtop 单例),
+     * 静态 instance(...) 工厂捕获返回值, 静态/实例 build 一并覆盖。
+     */
     private static void hookMtopBuild(ClassLoader cl) {
         try {
             Class<?> mtopClazz = XHelpers.findClassIfExists("mtopsdk.mtop.intf.Mtop", cl);
             if (mtopClazz == null) {
+                Log.i(TAG, "mtopsdk.mtop.intf.Mtop not ready, Mtop.build hook skipped");
                 return;
             }
             int hooked = 0;
             for (java.lang.reflect.Method m : mtopClazz.getDeclaredMethods()) {
-                if (!m.getName().equals("build") || !java.lang.reflect.Modifier.isStatic(m.getModifiers())) {
+                String n = m.getName();
+                boolean isBuild = n.equals("build") || n.startsWith("build");
+                boolean isFactory = n.equals("instance");
+                if (!isBuild && !isFactory) {
                     continue;
                 }
+                final boolean captureThisObject = isBuild
+                        && !java.lang.reflect.Modifier.isStatic(m.getModifiers());
                 try {
                     m.setAccessible(true);
                     XHelpers.hookMember(m, new XC_MethodHook() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+                            // 实例方法 build: thisObject 就是宿主 Mtop 实例, 直接捕获
+                            if (captureThisObject && param.thisObject != null) {
+                                MtopSender.captureMtopInstance(param.thisObject);
+                            }
                             // 仅对真正的 MtopBuilder 参数 dump, 避免 Mtop.build 内部半成品请求刷出空 REQ
                             if (param.args != null && param.args.length > 0 && param.args[0] != null
                                     && isMtopBuilderClassName(param.args[0].getClass().getName())) {
@@ -1815,13 +1901,21 @@ public class ApplicationHook {
                                 }
                             }
                         }
+
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                            // instance(...) 工厂: 返回值就是宿主 Mtop 单例; 非 Mtop 类型由内部校验过滤
+                            if (param.getResult() != null) {
+                                MtopSender.captureMtopInstance(param.getResult());
+                            }
+                        }
                     });
                     hooked++;
                 } catch (Throwable t) {
-                    Log.i(TAG, "hook Mtop.build err: " + t);
+                    Log.i(TAG, "hook Mtop." + n + " err: " + t);
                 }
             }
-            Log.i(TAG, "hook Mtop.build fallback overloads=" + hooked);
+            Log.i(TAG, "hook Mtop build/instance fallback overloads=" + hooked);
         } catch (Throwable t) {
             Log.err(TAG, "locate Mtop.build err:", t);
         }
@@ -2821,19 +2915,36 @@ public class ApplicationHook {
             + "\"resultCode\":\"RPC_NOT_READY\",\"resultDesc\":\"RPC尚未就绪，已跳过本次请求\","
             + "\"errorMessage\":\"RPC尚未就绪，已跳过本次请求\",\"retryable\":true}";
 
+    /** 桥抛异常时的降级响应: 不向任务线程抛 NPE, 业务侧按普通失败处理(本轮不重试)。 */
+    private static final String RPC_BRIDGE_ERROR_RESPONSE = "{\"success\":false,\"code\":\"RPC_BRIDGE_ERROR\","
+            + "\"resultCode\":\"RPC_BRIDGE_ERROR\",\"resultDesc\":\"RPC桥调用异常，已降级为失败响应\","
+            + "\"errorMessage\":\"RPC桥调用异常，已降级为失败响应\",\"retryable\":false}";
+
     private static String requestStringWithRecovery(String method, String data, String relation,
                                                     int tryCount, int retryInterval) {
         RpcBridge bridge = rpcBridge;
         if (bridge == null) {
             return RPC_NOT_READY_RESPONSE;
         }
-        String response = bridge.requestString(method, data, relation, tryCount, retryInterval);
+        String response;
+        try {
+            response = bridge.requestString(method, data, relation, tryCount, retryInterval);
+        } catch (Throwable t) {
+            // 桥内部任何异常(含历史 NPE)都降级为结构化失败响应, 绝不让异常穿透到任务线程
+            Log.err(TAG, "RPC请求异常#已降级为失败响应:" + method, t);
+            return RPC_BRIDGE_ERROR_RESPONSE;
+        }
         if (isNetworkUnavailableResponse(response) && recoverNetworkDuringRun(method)) {
             bridge = rpcBridge;
             if (bridge == null) {
                 return RPC_NOT_READY_RESPONSE;
             }
-            response = bridge.requestString(method, data, relation, tryCount, retryInterval);
+            try {
+                response = bridge.requestString(method, data, relation, tryCount, retryInterval);
+            } catch (Throwable t) {
+                Log.err(TAG, "RPC重试异常#已降级为失败响应:" + method, t);
+                return RPC_BRIDGE_ERROR_RESPONSE;
+            }
         }
         if (response == null || response.trim().isEmpty()) {
             return "{\"success\":false,\"code\":\"RPC_EMPTY_RESPONSE\",\"errorMessage\":\"RPC未返回数据\",\"retryable\":true}";
@@ -2846,7 +2957,16 @@ public class ApplicationHook {
         if (bridge == null) {
             return notReadyEntity(request);
         }
-        RpcEntity entity = bridge.requestObject(request, tryCount, retryInterval);
+        RpcEntity entity;
+        try {
+            entity = bridge.requestObject(request, tryCount, retryInterval);
+        } catch (TaskCancelledException t) {
+            // 任务作废属于正常控制流, 原样上抛交给调度层
+            throw t;
+        } catch (Throwable t) {
+            Log.err(TAG, "RPC请求异常#已降级为失败实体:" + request.getRequestMethod(), t);
+            return bridgeErrorEntity(request);
+        }
         if (entity != null && isNetworkUnavailableResponse(entity.getResponseString())
                 && recoverNetworkDuringRun(request.getRequestMethod())) {
             // 使用新实体重试，避免首次失败的 hasError/response 残留污染成功结果。
@@ -2854,8 +2974,15 @@ public class ApplicationHook {
             if (bridge == null) {
                 return notReadyEntity(request);
             }
-            return bridge.requestObject(request.getRequestMethod(), request.getRequestData(),
-                    request.getRequestRelation(), tryCount, retryInterval);
+            try {
+                return bridge.requestObject(request.getRequestMethod(), request.getRequestData(),
+                        request.getRequestRelation(), tryCount, retryInterval);
+            } catch (TaskCancelledException t) {
+                throw t;
+            } catch (Throwable t) {
+                Log.err(TAG, "RPC重试异常#已降级为失败实体:" + request.getRequestMethod(), t);
+                return bridgeErrorEntity(request);
+            }
         }
         return entity;
     }
@@ -2864,6 +2991,14 @@ public class ApplicationHook {
     private static RpcEntity notReadyEntity(RpcEntity request) {
         request.setResponseObject(io.github.daqinshihuang.sesame.util.ServerGuard.parseBody(RPC_NOT_READY_RESPONSE),
                 RPC_NOT_READY_RESPONSE);
+        request.setError();
+        return request;
+    }
+
+    /** 桥调用抛异常时返回的降级失败实体，语义与 notReadyEntity 一致。 */
+    private static RpcEntity bridgeErrorEntity(RpcEntity request) {
+        request.setResponseObject(io.github.daqinshihuang.sesame.util.ServerGuard.parseBody(RPC_BRIDGE_ERROR_RESPONSE),
+                RPC_BRIDGE_ERROR_RESPONSE);
         request.setError();
         return request;
     }

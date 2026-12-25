@@ -107,6 +107,12 @@ public class NewRpcBridge implements RpcBridge {
         loader = null;
     }
 
+    /** load() 成功后反射成员才可用; 未就绪时发请求会对 null Method invoke 直接 NPE。 */
+    private boolean isLoaded() {
+        return loader != null && newRpcInstance != null
+                && parseObjectMethod != null && newRpcCallMethod != null;
+    }
+
     /**
      * 代理回调的 Object 方法：宿主的 RPC 拦截链会把回调代理放进 ConcurrentHashMap，
      * 从而调用 hashCode()（此时 args 为 null）。原实现直接读 args.length 抛 NPE，
@@ -150,6 +156,10 @@ public class NewRpcBridge implements RpcBridge {
         }
         final String[] result = new String[1];
         try {
+            if (!isLoaded()) {
+                Log.record("RPC桥未就绪(反射成员缺失), 跳过请求: " + method);
+                return null;
+            }
             RpcIntervalLimit.enterIntervalLimit(method);
             RpcCallTimeout.invoke(newRpcCallMethod, newRpcInstance, method, false, false, "json",
                     parseObjectMethod.invoke(null, envelopeJson),
@@ -208,6 +218,11 @@ public class NewRpcBridge implements RpcBridge {
             throw new TaskCancelledException();
         }
         String method = rpcEntity.getRequestMethod();
+        // 未就绪短路: load 失败/已卸载时反射成员为 null, 绝不进入重试循环空转(NPE)
+        if (!isLoaded()) {
+            Log.record("RPC桥未就绪(反射成员缺失), 跳过请求: " + method);
+            return null;
+        }
         // 服务端限流/验证冷却期内直接结束本轮，不再发请求
         ServerGuard.requireAvailable(method);
         // 该接口已命中限流/繁忙/活动内专用：冷却期内跳过，不发请求
@@ -330,6 +345,11 @@ if (innerMethod.getDeclaringClass() == Object.class) {
 
     public RpcEntity newAsyncRequest(RpcEntity rpcEntity, int tryCount, int retryInterval) {
         String method = rpcEntity.getRequestMethod();
+        // 未就绪短路: 同 doRequestObject, 防止对 null Method invoke 抛 NPE
+        if (!isLoaded()) {
+            Log.record("RPC桥未就绪(反射成员缺失), 跳过请求: " + method);
+            return null;
+        }
         ServerGuard.requireAvailable(method);
         String replay = ServerGuard.blockedResponse(method, rpcEntity.getRequestData());
         if (replay != null) {

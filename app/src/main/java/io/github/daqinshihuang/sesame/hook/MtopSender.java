@@ -10,6 +10,8 @@ package io.github.daqinshihuang.sesame.hook;
 import android.content.Context;
 
 import io.github.daqinshihuang.sesame.mtop.bridge.MtopCaller;
+import io.github.daqinshihuang.sesame.mtop.bridge.MtopHook;
+import io.github.daqinshihuang.sesame.rpc.bridge.RpcCallTimeout;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.StringUtil;
 import io.github.daqinshihuang.sesame.util.XHelpers;
@@ -86,6 +88,19 @@ public final class MtopSender {
     /** 当前线程是否正在执行本基座发出的请求(dump hook 用来打标, 也用来跳过模板捕获)。 */
     public static boolean isSelfCall() {
         return Boolean.TRUE.equals(SELF_CALL.get());
+    }
+
+    /**
+     * 在其它线程标记「本模块自调用」: 硬超时包装(RpcCallTimeout)会把阻塞调用挪到
+     * 独立线程池线程执行, 原线程的 SELF_CALL 不会自动跟随, 必须在线程内显式补标记,
+     * 否则 dump hook 会把我们自建的空壳 builder 误捕获为宿主模板。
+     */
+    public static void enterSelfCall() {
+        SELF_CALL.set(Boolean.TRUE);
+    }
+
+    public static void exitSelfCall() {
+        SELF_CALL.remove();
     }
 
     /**
@@ -280,6 +295,33 @@ public final class MtopSender {
         }
         mtopInstance = candidate;
         Log.debug("[" + TAG + "] 已捕获宿主 Mtop 实例: " + candidate.getClass().getName());
+    }
+
+    /**
+     * 公共实例捕获入口(供 ApplicationHook 的 Mtop.build/instance 兜底 hook 调用)。
+     * 首次捕获成功时写一条 record 级日志, 便于在运行日志里确认「实例未捕获」已自愈。
+     */
+    public static void captureMtopInstance(Object candidate) {
+        if (!isMtop(candidate) || mtopInstance != null) {
+            return;
+        }
+        mtopInstance = candidate;
+        Log.record("MTOP基座✅ 已捕获宿主 Mtop 实例: " + candidate.getClass().getName());
+    }
+
+    /**
+     * MTOP 发送前置就绪判定: 宿主实例已捕获, 或框架 MtopService 可解析(主发送通道),
+     * 二者其一可用即视为就绪。都不满足时任务层应短路跳过本轮, 而不是让首个请求挂死。
+     */
+    public static boolean readyForSend() {
+        if (isMtop(mtopInstance)) {
+            return true;
+        }
+        try {
+            return MtopHook.resolveInstance(ApplicationHook.getClassLoader()) != null;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     private static Object resolveMtop() {
@@ -894,7 +936,18 @@ public final class MtopSender {
     private static Result doSend(Object builder, String apiName, String note) {
         Object response;
         try {
-            response = XHelpers.callMethod(builder, "syncRequest");
+            // 硬超时兜底: syncRequest 是阻塞调用, 基座异常时可能无限挂起(3.9.0 卡死闪退的直接来源),
+            // 超时(15s 请求超时 + 5s 余量)后放弃等待, 让本轮快速失败而不是拖死线程
+            response = RpcCallTimeout.call(() -> {
+                enterSelfCall();
+                try {
+                    return XHelpers.callMethod(builder, "syncRequest");
+                } finally {
+                    exitSelfCall();
+                }
+            }, DEFAULT_TIMEOUT_MS + 5000L);
+        } catch (java.util.concurrent.TimeoutException e) {
+            return fail(apiName, "syncRequest 超时(20秒), 已放弃等待", note);
         } catch (Throwable t) {
             return fail(apiName, "syncRequest 调用失败: " + t, note);
         }

@@ -68,6 +68,12 @@ public class OldRpcBridge implements RpcBridge {
         loader = null;
     }
 
+    /** load() 成功后反射成员才可用; 未就绪时发请求会对 null Method invoke 直接 NPE。 */
+    private boolean isLoaded() {
+        return loader != null && h5PageClazz != null
+                && rpcCallMethod != null && getResponseMethod != null;
+    }
+
     public String requestString(RpcEntity rpcEntity, int tryCount, int retryInterval) {
         RpcEntity resRpcEntity = requestObject(rpcEntity, tryCount, retryInterval);
         if (resRpcEntity != null) {
@@ -101,6 +107,11 @@ public class OldRpcBridge implements RpcBridge {
             throw new TaskCancelledException();
         }
         String method = rpcEntity.getRequestMethod();
+        // 未就绪短路: load 失败/已卸载时反射成员为 null, 绝不进入重试循环空转(NPE)
+        if (!isLoaded()) {
+            Log.record("RPC桥未就绪(反射成员缺失), 跳过请求: " + method);
+            return null;
+        }
         // 服务端限流/验证冷却期内直接结束本轮，不再发请求
         ServerGuard.requireAvailable(method);
         // 该接口已命中限流/繁忙/活动内专用：冷却期内跳过，不发请求
