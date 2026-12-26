@@ -5,6 +5,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
+
 /**
  * 会员（antMember）单轮循环守卫：轮内请求预算 + 单 key 尝试上限 + 轮内去重 +
  * 无进展熔断 + 连续失败/风控/上限熔断（繁忙计入连续失败，终态/不支持只跳过单项）。
@@ -122,11 +124,18 @@ public final class MemberLoopGuard {
 
     /** 是否还能继续发请求：未熔断、未超预算。 */
     public synchronized boolean canRequest() {
-        return stopReason == StopReason.NONE && used < roundBudget;
+        if (PerformanceMode.isUnlimitedBudget()) {
+            return true;
+        }
+        return (PerformanceMode.isCircuitBreakerOff() || stopReason == StopReason.NONE)
+                && used < roundBudget;
     }
 
     /** 占用一次轮内请求预算。 */
     public synchronized boolean tryRequest() {
+        if (PerformanceMode.isUnlimitedBudget()) {
+            return true;
+        }
         if (!canRequest()) {
             if (stopReason == StopReason.NONE) {
                 stopReason = StopReason.BUDGET;
@@ -144,6 +153,10 @@ public final class MemberLoopGuard {
 
     /** 按 key 限制尝试次数，同时计入轮内预算；超限返回 false 并标记 KEY_ATTEMPTS。 */
     public synchronized boolean tryRequest(String scope, String id, int maxAttempts) {
+        // 火力全开同时放开轮内预算与单 key 上限，且不再累积无限增长的尝试表。
+        if (PerformanceMode.isUnlimitedBudget()) {
+            return true;
+        }
         if (!canRequest()) {
             if (stopReason == StopReason.NONE) {
                 stopReason = StopReason.BUDGET;
@@ -174,7 +187,10 @@ public final class MemberLoopGuard {
 
     /** 试图进入下一轮/下一页；超过最大轮次返回 false。 */
     public synchronized boolean tryNextRound() {
-        if (stopReason != StopReason.NONE) {
+        if (PerformanceMode.isUnlimitedBudget()) {
+            return true;
+        }
+        if (stopReason != StopReason.NONE && !PerformanceMode.isCircuitBreakerOff()) {
             return false;
         }
         if (rounds >= maxRounds) {
@@ -191,7 +207,10 @@ public final class MemberLoopGuard {
      */
     public synchronized boolean record(MemberResultPolicy.Outcome outcome) {
         if (stopReason != StopReason.NONE) {
-            return false;
+            if (!PerformanceMode.isCircuitBreakerOff()) {
+                return false;
+            }
+            stopReason = StopReason.NONE;
         }
         if (outcome == null) {
             outcome = MemberResultPolicy.Outcome.UNKNOWN;
@@ -202,10 +221,14 @@ public final class MemberLoopGuard {
                 consecutiveFailures = 0;
                 break;
             case RISK_CONTROL:
-                stopReason = StopReason.RISK_CONTROL;
+                if (!PerformanceMode.isRiskControlOff()) {
+                    stopReason = StopReason.RISK_CONTROL;
+                }
                 break;
             case QUOTA_LIMIT:
-                stopReason = StopReason.QUOTA_LIMIT;
+                if (!PerformanceMode.isUnlimitedBudget()) {
+                    stopReason = StopReason.QUOTA_LIMIT;
+                }
                 break;
             case SERVER_BUSY:
                 // 102 只算一次软失败：连续达到阈值才熔断，单项繁忙不应停掉整轮后续步骤
@@ -237,6 +260,10 @@ public final class MemberLoopGuard {
      * @return false 表示已判定无进展（或已熔断），调用方应停止继续迭代
      */
     public synchronized boolean noteIteration(String signature) {
+        // 无进展检测也是循环熔断；轻装上阵起不再让它拖停整轮。
+        if (PerformanceMode.isCircuitBreakerOff()) {
+            return true;
+        }
         if (stopReason != StopReason.NONE) {
             return false;
         }
@@ -255,7 +282,7 @@ public final class MemberLoopGuard {
     }
 
     public synchronized boolean isStopped() {
-        return stopReason != StopReason.NONE;
+        return !PerformanceMode.isCircuitBreakerOff() && stopReason != StopReason.NONE;
     }
 
     public synchronized StopReason stopReason() {
@@ -284,6 +311,9 @@ public final class MemberLoopGuard {
     }
 
     public synchronized void stop(StopReason reason) {
+        if (PerformanceMode.isCircuitBreakerOff()) {
+            return;
+        }
         if (stopReason == StopReason.NONE) {
             stopReason = reason == null ? StopReason.NONE : reason;
         }

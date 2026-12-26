@@ -2,6 +2,7 @@ package io.github.daqinshihuang.sesame.model.base;
 
 import java.util.concurrent.ConcurrentHashMap;
 
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
 
 /**
@@ -48,7 +49,7 @@ public class TaskRateLimiter {
      * @param minIntervalMs 基础最小间隔（毫秒）；非正数按默认 1000ms 处理
      */
     public static void await(String key, long minIntervalMs) {
-        if (key == null || key.isEmpty()) {
+        if (PerformanceMode.isCooldownOff() || key == null || key.isEmpty()) {
             return;
         }
         long base = minIntervalMs > 0 ? minIntervalMs : DEFAULT_MIN_INTERVAL_MS;
@@ -74,7 +75,7 @@ public class TaskRateLimiter {
      * <p>给 RPC 桥统一入口用：正常请求完全不受影响，只有失败过的接口才降速。
      */
     public static void awaitIfBackoff(String key) {
-        if (key == null || key.isEmpty()) {
+        if (PerformanceMode.isCooldownOff() || key == null || key.isEmpty()) {
             return;
         }
         Long effective = BACKOFF_INTERVAL.get(key);

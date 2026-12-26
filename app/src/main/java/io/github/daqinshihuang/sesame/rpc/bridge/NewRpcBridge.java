@@ -1,5 +1,6 @@
 package io.github.daqinshihuang.sesame.rpc.bridge;
 
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
 import io.github.daqinshihuang.sesame.util.XHelpers;
 import io.github.daqinshihuang.sesame.entity.RpcEntity;
 import io.github.daqinshihuang.sesame.hook.ApplicationHook;
@@ -213,6 +214,11 @@ public class NewRpcBridge implements RpcBridge {
     }
 
     private RpcEntity doRequestObject(RpcEntity rpcEntity, int tryCount, int retryInterval) {
+        // 火力全开提升桥内重试次数；解除封印起请求间隔为 0，默认退避也同样跳过。
+        tryCount = PerformanceMode.retryAttempts(tryCount);
+        if (PerformanceMode.isCooldownOff()) {
+            retryInterval = 0;
+        }
         // 本代已作废就不再发请求，避免旧代继续消耗资产
         if (RunGeneration.isStale()) {
             throw new TaskCancelledException();
@@ -344,6 +350,10 @@ if (innerMethod.getDeclaringClass() == Object.class) {
     }
 
     public RpcEntity newAsyncRequest(RpcEntity rpcEntity, int tryCount, int retryInterval) {
+        tryCount = PerformanceMode.retryAttempts(tryCount);
+        if (PerformanceMode.isCooldownOff()) {
+            retryInterval = 0;
+        }
         String method = rpcEntity.getRequestMethod();
         // 未就绪短路: 同 doRequestObject, 防止对 null Method invoke 抛 NPE
         if (!isLoaded()) {

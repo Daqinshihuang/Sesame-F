@@ -11,6 +11,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
+
 public class SmartRetryStrategy {
 
     private static final List<Long> retryDelays = Arrays.asList(10000L, 30000L, 60000L, 180000L);
@@ -18,6 +20,10 @@ public class SmartRetryStrategy {
     private static final long MIN_TIME_TO_TARGET = 10000L;
 
     public static long getRetryDelay(int retryCount, String lastError) {
+        // 实际蹲点重试使用本类计算延迟，解除封印后必须与统一重试策略一样立即执行。
+        if (PerformanceMode.isCooldownOff()) {
+            return 0L;
+        }
         long baseDelay = (retryCount < 0 || retryCount >= retryDelays.size()) ? MAX_RETRY_DELAY : retryDelays.get(retryCount);
         double multiplier = 1.0d;
         if (lastError != null) {

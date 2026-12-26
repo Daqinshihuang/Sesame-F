@@ -1327,6 +1327,7 @@ private fun FieldItemBody(
         field.type == "CHOICE" -> {
             val cmf = field as? ChoiceModelField
             val choiceArray = cmf?.expandKey ?: emptyArray()
+            val choiceDescriptions = cmf?.choiceDescriptionArray ?: emptyArray()
             val current = field.value as? Int ?: 0
             ArrowPreference(
                 title = field.name ?: "",
@@ -1340,6 +1341,7 @@ private fun FieldItemBody(
                         // 点选即生效（不再需要保存按钮）
                         RadioButtonPreference(
                             title = opt,
+                            summary = choiceDescriptions.getOrNull(index),
                             selected = sel == index,
                             onClick = {
                                 sel = index

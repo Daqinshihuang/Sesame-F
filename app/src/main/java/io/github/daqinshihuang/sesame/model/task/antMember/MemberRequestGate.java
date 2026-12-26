@@ -2,6 +2,7 @@ package io.github.daqinshihuang.sesame.model.task.antMember;
 
 import org.json.JSONObject;
 
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
 
 /**
@@ -75,6 +76,10 @@ public final class MemberRequestGate {
 
     /** 扣一次共享的会员每日预算；超限时由 BaseAntMember 按分类打当日日志。未注入预算入口时放行（仅限单测/独立使用）。 */
     public boolean consumeBudget(String category) {
+        // 火力全开不再消耗或校验每日预算；其它档位保持模块自己的额度。
+        if (PerformanceMode.isUnlimitedBudget()) {
+            return true;
+        }
         BudgetGate gate = budgetGate;
         if (gate == null) {
             return true;
@@ -119,6 +124,10 @@ public final class MemberRequestGate {
 
     /** 是否还能发起请求：节拍器与守卫都未熔断。 */
     public boolean isStopped() {
+        // 轻装上阵起关闭中央熔断闸门；独立的风控/冷却由 ServerGuard 保留到解除封印。
+        if (PerformanceMode.isCircuitBreakerOff()) {
+            return false;
+        }
         return pacer.isStopped() || guard.isStopped();
     }
 
@@ -153,7 +162,7 @@ public final class MemberRequestGate {
 
     /** 按节拍器等待到下一次可请求；已熔断时不再等待（调用方应检查 {@link #isStopped()} 退出循环）。 */
     public void sleep() {
-        if (isStopped()) {
+        if (PerformanceMode.isCooldownOff() || isStopped()) {
             return;
         }
         long wait = pacer.delayBeforeNext(System.currentTimeMillis());
@@ -164,7 +173,7 @@ public final class MemberRequestGate {
 
     /** 距下一次可请求的等待毫秒数（不真实等待，供埋点与测试）。 */
     public long delayBeforeNext(long nowMillis) {
-        return pacer.delayBeforeNext(nowMillis);
+        return PerformanceMode.isCooldownOff() ? 0L : pacer.delayBeforeNext(nowMillis);
     }
 
     /** 轮末登记本轮摘要：连续多轮摘要无变化判定无进展。 */

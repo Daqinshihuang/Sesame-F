@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
 import io.github.daqinshihuang.sesame.data.RuntimeInfo;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
 
@@ -218,6 +219,10 @@ public final class ServerGuard {
      */
     public static void onResponse(String method, String requestData, JSONObject jo) {
         Kind kind = classify(jo);
+        // 解除封印起既不新增风控限停，也不新增接口冷却；响应分类本身仍供调用方记录日志。
+        if (PerformanceMode.isCooldownOff()) {
+            return;
+        }
         // 把分类结果同步给公共节流器：限流/繁忙等失败翻倍退避，恢复正常即复位
         ThrottleFeedback.onRiskControl(method, kind);
         if (kind == Kind.NONE) {
@@ -340,6 +345,9 @@ public final class ServerGuard {
      * RPC 入口检查：全局限停期间直接结束本轮（由 ModelTask 收尾），避免继续刷接口。
      */
     public static void requireAvailable(String method) {
+        if (PerformanceMode.isCooldownOff()) {
+            return;
+        }
         String name = method == null || method.isEmpty() ? "未知接口" : method;
         // 收取主链路不受任何全局限停影响
         if (CORE_INTERFACES.contains(name)) {
@@ -383,6 +391,10 @@ public final class ServerGuard {
      * @return 冷却中返回应答字符串；未冷却返回 null
      */
     public static String blockedResponse(String method, String requestData) {
+        // 已有持久化冷却也必须在解除封印后立即失效，不能只阻止新增冷却。
+        if (PerformanceMode.isCooldownOff()) {
+            return null;
+        }
         // 验证限停期间能被放行的只有探测请求，不能被接口冷却回放挡回去
         if (suspendKind == Kind.VERIFY && System.currentTimeMillis() < suspendUntil) {
             return null;
@@ -799,6 +811,9 @@ public final class ServerGuard {
     }
 
     public static boolean isSuspended() {
+        if (PerformanceMode.isCooldownOff()) {
+            return false;
+        }
         loadPersisted();
         return System.currentTimeMillis() < suspendUntil;
     }
@@ -896,6 +911,9 @@ public final class ServerGuard {
      * 进程重启会清掉该状态，下次再遇到会重新判停。
      */
     public static void suspendForAccountRestriction(String tip) {
+        if (PerformanceMode.isRiskControlOff()) {
+            return;
+        }
         long until = System.currentTimeMillis() + ACCOUNT_RESTRICT_SUSPEND_MS;
         if (!suspend(until, Kind.VERIFY)) {
             // 已有更长的限停（或本次判定不更晚）就不重复提示

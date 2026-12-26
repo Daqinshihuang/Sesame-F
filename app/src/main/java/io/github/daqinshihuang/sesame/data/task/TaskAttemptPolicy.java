@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
 import io.github.daqinshihuang.sesame.data.RuntimeInfo;
 import io.github.daqinshihuang.sesame.model.base.TaskAlternative;
 import io.github.daqinshihuang.sesame.util.Log;
@@ -466,13 +467,14 @@ public class TaskAttemptPolicy {
             log.accept("任务尝试🧊兜底未生效[" + title + "]#已交自动黑名单");
             return Outcome.UNABLE;
         }
-        if (Status.hasFlagToday(flag)) {
+        if (!PerformanceMode.isUnlimitedBudget() && Status.hasFlagToday(flag)) {
             // 已试过属正常跳过：明细只在抓包日志里保留，避免每轮给每个任务刷一行
             Log.debug(TAG + ", 今日已试[" + title + "]#跳过");
             return Outcome.TRIED_TODAY;
         }
         // 临时故障重试次数已用尽：当日不再尝试（次日标记清空后自动恢复）
-        if (Status.getIntFlagToday("attemptRetry::" + sanitize(key)) >= RETRY_MAX_PER_DAY) {
+        if (!PerformanceMode.isUnlimitedBudget()
+                && Status.getIntFlagToday("attemptRetry::" + sanitize(key)) >= RETRY_MAX_PER_DAY) {
             String exhaustedFlag = "attemptRetryExhausted::" + sanitize(key);
             if (!Status.hasFlagToday(exhaustedFlag)) {
                 Status.flagToday(exhaustedFlag);
@@ -529,7 +531,8 @@ public class TaskAttemptPolicy {
         if (outcome == Outcome.UNSUPPORTED) {
             if (site == null || site.bizKey == null) {
                 outcome = Outcome.UNABLE;
-            } else if (Status.getIntFlagToday("attemptTrigger::" + sanitize(key)) >= TRIGGER_MAX_PER_DAY) {
+            } else if (!PerformanceMode.isUnlimitedBudget()
+                    && Status.getIntFlagToday("attemptTrigger::" + sanitize(key)) >= TRIGGER_MAX_PER_DAY) {
                 // 伪申报当天已试过仍没做成 ⇒ 双保险没生效。按原有语义**收手并落当日标记**（进自动拉黑，
                 // 避免每轮重打同一发）。触发计数与当日标记无关，故重拉列表换 key 时依然挡得住。
                 log.accept("任务尝试⏳未完成[" + title + "]#今日不再尝试");
@@ -581,7 +584,9 @@ public class TaskAttemptPolicy {
      */
     private static ProbeResult probeWithPolling(StatusProbe probe, String key) {
         ProbeResult pr = null;
-        for (int round = 1; round <= PROBE_ROUNDS; round++) {
+        // 状态确认仍需有限次结束；火力全开只加强轮询，不让未完成任务形成零等待死循环。
+        int rounds = PerformanceMode.retryAttempts(PROBE_ROUNDS);
+        for (int round = 1; round <= rounds; round++) {
             TimeUtil.sleep(PROBE_INTERVAL_MS);
             pr = probe.probe(key);
             if (isDone(pr)) {

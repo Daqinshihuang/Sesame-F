@@ -1,5 +1,7 @@
 package io.github.daqinshihuang.sesame.model.task.antMember;
 
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
+
 /**
  * 会员（antMember）动作节拍控制器：给会员签到/任务列表/凭证领取/黄金票/芝麻粒/快递等
  * 连续请求加「最小间隔 + 稳定抖动」，并在风控、上限或连续失败时熔断（繁忙计入连续失败，
@@ -86,6 +88,9 @@ public final class MemberActionPacer {
      * 只计算不修改状态，调用方 sleep 后再发起请求并 {@link #record}。
      */
     public synchronized long delayBeforeNext(long nowMillis) {
+        if (PerformanceMode.isCooldownOff()) {
+            return 0L;
+        }
         if (lastAt == Long.MIN_VALUE) {
             return 0L;
         }
@@ -95,6 +100,9 @@ public final class MemberActionPacer {
 
     /** 本次序号的请求间隔（含抖动），供埋点/测试观察。 */
     public synchronized long intervalFor(int sequence) {
+        if (PerformanceMode.isCooldownOff()) {
+            return 0L;
+        }
         long jitter = jitterMs <= 0L ? 0L : Math.floorMod(mix(sequence), jitterMs + 1L);
         return minIntervalMs + jitter;
     }
@@ -106,7 +114,12 @@ public final class MemberActionPacer {
 
     /** 是否还能发起下一次请求：未熔断且未超单轮上限。 */
     public synchronized boolean canRequest() {
-        return stopReason == StopReason.NONE && used < maxPerRound;
+        if (PerformanceMode.isUnlimitedBudget()) {
+            return true;
+        }
+        // 轻装上阵只忽略熔断状态，单轮请求预算仍然有效。
+        return (PerformanceMode.isCircuitBreakerOff() || stopReason == StopReason.NONE)
+                && used < maxPerRound;
     }
 
     /**
@@ -116,9 +129,13 @@ public final class MemberActionPacer {
      */
     public synchronized boolean record(MemberResultPolicy.Outcome outcome, long nowMillis) {
         if (stopReason != StopReason.NONE) {
-            return false;
+            if (!PerformanceMode.isCircuitBreakerOff()) {
+                return false;
+            }
+            // 熔断关闭后继续登记新结果，但不能让上一轮残留原因挡住本次请求。
+            stopReason = StopReason.NONE;
         }
-        if (used >= maxPerRound) {
+        if (!PerformanceMode.isUnlimitedBudget() && used >= maxPerRound) {
             stopReason = StopReason.BUDGET;
             return false;
         }
@@ -134,10 +151,14 @@ public final class MemberActionPacer {
                 consecutiveFailures = 0;
                 break;
             case RISK_CONTROL:
-                stopReason = StopReason.RISK_CONTROL;
+                if (!PerformanceMode.isRiskControlOff()) {
+                    stopReason = StopReason.RISK_CONTROL;
+                }
                 break;
             case QUOTA_LIMIT:
-                stopReason = StopReason.QUOTA_LIMIT;
+                if (!PerformanceMode.isUnlimitedBudget()) {
+                    stopReason = StopReason.QUOTA_LIMIT;
+                }
                 break;
             case SERVER_BUSY:
                 // 102 只算一次软失败：连续达到阈值才熔断，避免一次繁忙就把本轮后续步骤全部停掉
@@ -165,13 +186,19 @@ public final class MemberActionPacer {
 
     /** 外部手动标记熔断（例如上层已判定当日停止）。 */
     public synchronized void stop(StopReason reason) {
+        if (PerformanceMode.isCircuitBreakerOff()
+                || (PerformanceMode.isRiskControlOff() && reason == StopReason.RISK_CONTROL)
+                || (PerformanceMode.isUnlimitedBudget()
+                && (reason == StopReason.BUDGET || reason == StopReason.QUOTA_LIMIT))) {
+            return;
+        }
         if (stopReason == StopReason.NONE) {
             stopReason = reason == null ? StopReason.NONE : reason;
         }
     }
 
     public synchronized boolean isStopped() {
-        return stopReason != StopReason.NONE;
+        return !PerformanceMode.isCircuitBreakerOff() && stopReason != StopReason.NONE;
     }
 
     public synchronized StopReason stopReason() {

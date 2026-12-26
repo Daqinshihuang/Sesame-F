@@ -59,6 +59,7 @@ import io.github.daqinshihuang.sesame.model.task.antMember.AntMember;
 import io.github.daqinshihuang.sesame.model.task.antMember.GameCenter;
 import io.github.daqinshihuang.sesame.model.task.antMember.MidnightWindow;
 import io.github.daqinshihuang.sesame.data.ModelGroup;
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
 import io.github.daqinshihuang.sesame.data.RunType;
 import io.github.daqinshihuang.sesame.data.TokenConfig;
 import io.github.daqinshihuang.sesame.data.ViewAppInfo;
@@ -846,6 +847,10 @@ public class ApplicationHook {
                                 int checkInterval = 0;
                                 try {
                                     checkInterval = BaseModel.getCheckInterval().getValue();
+                                    if (PerformanceMode.isMinInterval()) {
+                                        // 主任务轮次固定保留 1 秒下限，不采用请求间隔的 0，避免空转占满 CPU。
+                                        checkInterval = (int) PerformanceMode.MIN_MAIN_INTERVAL_MS;
+                                    }
                                     if (!init) {
                                         return;
                                     }
@@ -913,7 +918,9 @@ public class ApplicationHook {
                                      * 任务会继续按「今日已达上限」跳过，看起来像功能失效。
                                      */
                                     updateDay();
-                                    if (lastExecTime + 2000 > System.currentTimeMillis()) {
+                                    long duplicateWindow = PerformanceMode.isMinInterval()
+                                            ? PerformanceMode.MIN_MAIN_INTERVAL_MS : 2000L;
+                                    if (lastExecTime + duplicateWindow > System.currentTimeMillis()) {
                                         Log.record("执行间隔较短，跳过执行");
                                         // 重复入口不能推迟已有的快速重试/定时排期；没有排期时才补一条常规下一跳
                                         if (!tickScheduled) {
@@ -2747,6 +2754,10 @@ public class ApplicationHook {
     }
 
     private static void execDelayedHandler(long delayMillis) {
+        if (PerformanceMode.isMinInterval()) {
+            // 所有主任务排期统一收口，覆盖初始化、普通轮次与失败后的下一次执行。
+            delayMillis = PerformanceMode.MIN_MAIN_INTERVAL_MS;
+        }
         // 调度时立即记录下次执行时间，所有任务完成时 updateLastExecText 会一并写入
         try {
             NotificationUtil.setNextExecTime(System.currentTimeMillis() + delayMillis);

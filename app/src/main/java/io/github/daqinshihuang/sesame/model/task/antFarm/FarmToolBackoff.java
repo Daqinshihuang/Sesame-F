@@ -1,5 +1,7 @@
 package io.github.daqinshihuang.sesame.model.task.antFarm;
 
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
+
 /**
  * 庄园道具 / 任务失败退避策略（纯函数）。
  *
@@ -31,6 +33,9 @@ public final class FarmToolBackoff {
      */
     public static long delayMs(int attempt, long baseMs, double multiplier,
                                long jitterMs, long capMs, long seed) {
+        if (PerformanceMode.isCooldownOff()) {
+            return 0L;
+        }
         if (attempt < 0) {
             attempt = 0;
         }
@@ -55,6 +60,6 @@ public final class FarmToolBackoff {
 
     /** 判断某次失败是否还值得继续（未达最大尝试次数）。 */
     public static boolean shouldRetry(int attempt, int maxAttempt) {
-        return attempt < maxAttempt;
+        return attempt < PerformanceMode.retryAttempts(maxAttempt);
     }
 }

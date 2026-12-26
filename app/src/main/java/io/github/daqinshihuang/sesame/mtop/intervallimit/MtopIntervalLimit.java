@@ -1,5 +1,6 @@
 package io.github.daqinshihuang.sesame.mtop.intervallimit;
 
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
 import io.github.daqinshihuang.sesame.rpc.intervallimit.DefaultIntervalLimit;
 import io.github.daqinshihuang.sesame.rpc.intervallimit.FixedOrRangeIntervalLimit;
 import io.github.daqinshihuang.sesame.rpc.intervallimit.IntervalLimit;
@@ -43,6 +44,9 @@ public class MtopIntervalLimit {
     }
 
     public static void enterIntervalLimit(String apiName) {
+        if (PerformanceMode.isCooldownOff()) {
+            return;
+        }
         IntervalLimit intervalLimit = MTOP_LIMIT_MAP.get(apiName);
         if (intervalLimit == null) {
             intervalLimit = DEFAULT_LIMIT;

@@ -4,6 +4,8 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Random;
 
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
+
 /**
  * 游戏上报节奏与熔断：按 appId 隔离的连续失败熔断 + 稳定随机间隔。
  *
@@ -53,6 +55,9 @@ public final class GameReportPacer {
      * 在 {@link #record} 回来之前不再放行第二个并发请求。
      */
     public synchronized boolean allows(String appId, long nowMillis) {
+        if (PerformanceMode.isCircuitBreakerOff()) {
+            return true;
+        }
         State s = states.get(norm(appId));
         if (s == null || s.openUntil <= 0L) {
             return true;
@@ -87,6 +92,12 @@ public final class GameReportPacer {
             states.put(id, s);
         }
         boolean halfOpen = s.openUntil > 0L && nowMillis >= s.openUntil;
+        if (PerformanceMode.isCircuitBreakerOff()) {
+            s.consecutiveFailures++;
+            s.probing = false;
+            s.openUntil = 0L;
+            return;
+        }
         if (halfOpen) {
             // 半开试探失败：无需重新累计到阈值，直接进入下一轮冷却
             s.probing = false;
@@ -103,6 +114,9 @@ public final class GameReportPacer {
 
     /** 当前是否处于熔断期（冷却中）。 */
     public synchronized boolean isOpen(String appId, long nowMillis) {
+        if (PerformanceMode.isCircuitBreakerOff()) {
+            return false;
+        }
         State s = states.get(norm(appId));
         return s != null && s.openUntil > nowMillis;
     }
@@ -125,6 +139,9 @@ public final class GameReportPacer {
 
     /** 在 [minMs, maxMs] 区间内生成随机等待时长（含端点），替代循环内 new Random()。 */
     public static long randomDelayMs(Random random, int minMs, int maxMs) {
+        if (PerformanceMode.isCooldownOff()) {
+            return 0L;
+        }
         int lo = Math.max(0, minMs);
         int hi = Math.max(lo, maxMs);
         if (hi <= lo) {

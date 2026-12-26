@@ -2,6 +2,8 @@ package io.github.daqinshihuang.sesame.model.task.antMember;
 
 import org.json.JSONObject;
 
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
+
 /**
  * 会员（antMember）RPC 结果分级：把「成功 / 幂等已完成 / 次数上限 / 风控 / 繁忙 / 可重试 /
  * 终态 / 未开通 / 不支持 RPC / 未知」从散落的 {@code MessageUtil.checkSuccess} /
@@ -216,7 +218,8 @@ public final class MemberResultPolicy {
      * 后两者靠 {@code MemberLoopGuard} 的每轮尝试上限兜住，不会死循环。
      */
     public static boolean shouldStopLoop(Outcome outcome) {
-        return outcome == Outcome.QUOTA_LIMIT || outcome == Outcome.RISK_CONTROL;
+        return (outcome == Outcome.QUOTA_LIMIT && !PerformanceMode.isUnlimitedBudget())
+                || (outcome == Outcome.RISK_CONTROL && !PerformanceMode.isRiskControlOff());
     }
 
     /**
@@ -224,7 +227,8 @@ public final class MemberResultPolicy {
      * 也整天停（由调用方写模块专属的当日风控标记）。
      */
     public static boolean shouldStopDay(Outcome outcome) {
-        return outcome == Outcome.QUOTA_LIMIT || outcome == Outcome.RISK_CONTROL;
+        return (outcome == Outcome.QUOTA_LIMIT && !PerformanceMode.isUnlimitedBudget())
+                || (outcome == Outcome.RISK_CONTROL && !PerformanceMode.isRiskControlOff());
     }
 
     /** 是否可在预算内退避重试。 */
@@ -234,6 +238,9 @@ public final class MemberResultPolicy {
 
     /** 第 attempt 次失败后的退避毫秒数（指数退避，封顶 {@link #MAX_RETRY_DELAY_MS}）。 */
     public static long retryDelayMs(int attempt) {
+        if (PerformanceMode.isCooldownOff()) {
+            return 0L;
+        }
         int n = Math.max(1, attempt);
         long d = BASE_RETRY_DELAY_MS;
         for (int i = 1; i < n && d < MAX_RETRY_DELAY_MS; i++) {

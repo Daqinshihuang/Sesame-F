@@ -6,6 +6,7 @@ import org.json.JSONObject;
 import java.util.Objects;
 import java.util.Set;
 
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
 import io.github.daqinshihuang.sesame.data.task.ModelTask;
 import io.github.daqinshihuang.sesame.model.base.TaskCommon;
 import io.github.daqinshihuang.sesame.model.extensions.ExtensionsHandle;
@@ -118,7 +119,7 @@ public abstract class BaseAntMember extends ModelTask {
      * @return 是否成功取到任务列表；取不到(风控/无列表)返回 false，调用方不应再发起其它任务 RPC
      */
     protected boolean runSignPageTaskList(boolean adOnly, Set<String> blacklist) {
-        if (hasFlag(FLAG_SIGN_PAGE_TASK_FAILED)) {
+        if (!PerformanceMode.isCircuitBreakerOff() && hasFlag(FLAG_SIGN_PAGE_TASK_FAILED)) {
             // 当日已标记过失败：这里是"按标记跳过"，不是又失败了一次，
             // 原先复用失败文案会让同一轮打印两条相同的"获取失败(风控)"
             Log.i(TAG, "今日会员任务列表已被标记不可用，跳过");
@@ -162,7 +163,7 @@ public abstract class BaseAntMember extends ModelTask {
             return cachedSignPage;
         }
         // 当日已确认取不到列表(风控/1009)：两条路径一起跳过，不再请求
-        if (hasFlag(FLAG_SIGN_PAGE_TASK_FAILED)) {
+        if (!PerformanceMode.isCircuitBreakerOff() && hasFlag(FLAG_SIGN_PAGE_TASK_FAILED)) {
             // 同上：按既有标记跳过，不再重复打"获取失败"，失败原因已在置标记时记录过一次
             Log.i(TAG, "今日任务列表已被标记不可用，跳过");
             return null;
@@ -231,12 +232,16 @@ public abstract class BaseAntMember extends ModelTask {
     private void handleFetchFailure(String reason) {
         int failures = Status.getIntFlagToday(INT_FLAG_SIGN_PAGE_FETCH_FAIL) + 1;
         Status.setIntFlagToday(INT_FLAG_SIGN_PAGE_FETCH_FAIL, failures);
-        // 冷却落盘：只约束 signPageTaskList 自身；queryAllStatusTaskList 有独立的限流标记，不再受它牵连
-        Status.setIntFlagToday(INT_FLAG_FETCH_COOLDOWN,
-                (int) (System.currentTimeMillis() / 1000) + FETCH_FAIL_COOLDOWN_SEC);
-        if (failures >= MAX_FETCH_FAILURES) {
+        // 冷却属于接口节流，仅解除封印起跳过；轻装上阵仍保留。
+        if (!PerformanceMode.isCooldownOff()) {
+            Status.setIntFlagToday(INT_FLAG_FETCH_COOLDOWN,
+                    (int) (System.currentTimeMillis() / 1000) + FETCH_FAIL_COOLDOWN_SEC);
+        }
+        if (!PerformanceMode.isCircuitBreakerOff() && failures >= MAX_FETCH_FAILURES) {
             flagDay(FLAG_SIGN_PAGE_TASK_FAILED);
             Log.record("会员任务⏭️任务列表连续" + failures + "次获取失败(" + reason + ")，今日不再重试");
+        } else if (PerformanceMode.isCooldownOff()) {
+            Log.i(TAG, "任务列表获取失败(" + reason + ")，第" + failures + "次，立即重试");
         } else {
             Log.i(TAG, "任务列表获取失败(" + reason + ")，第" + failures + "/" + MAX_FETCH_FAILURES + "次，冷却"
                     + (FETCH_FAIL_COOLDOWN_SEC / 60) + "分钟后重试");
@@ -250,6 +255,9 @@ public abstract class BaseAntMember extends ModelTask {
 
     /** 读取某接口的独立冷却窗口；到期后允许下一轮重新请求 */
     private boolean isCoolingDown(String cooldownFlag, String label) {
+        if (PerformanceMode.isCooldownOff()) {
+            return false;
+        }
         int until = Status.getIntFlagToday(cooldownFlag);
         if (MemberRiskCooldown.isCoolingDown(System.currentTimeMillis() / 1000L, until)) {
             Log.i(TAG, label + "限流冷却中，本轮跳过");
@@ -260,6 +268,9 @@ public abstract class BaseAntMember extends ModelTask {
 
     /** 1009 命中：记录连续次数、拉长该接口冷却；不置当日失败标记，冷却到期自动恢复尝试 */
     private void deferAfterRisk(String hitsFlag, String cooldownFlag, String label) {
+        if (PerformanceMode.isRiskControlOff()) {
+            return;
+        }
         int hits = MemberRiskCooldown.nextHits(Status.getIntFlagToday(hitsFlag));
         Status.setIntFlagToday(hitsFlag, hits);
         int seconds = MemberRiskCooldown.cooldownSeconds(hits);
@@ -377,7 +388,7 @@ public abstract class BaseAntMember extends ModelTask {
         if (!force && isCoolingDown(INT_FLAG_QUERY_ALL_COOLDOWN, "可领任务列表")) {
             return null;
         }
-        if (hasFlag(FLAG_QUERY_ALL_TASK_FAILED)) {
+        if (!PerformanceMode.isUnlimitedBudget() && hasFlag(FLAG_QUERY_ALL_TASK_FAILED)) {
             Log.i(TAG, "今日可领任务列表已达上限，跳过");
             return null;
         }

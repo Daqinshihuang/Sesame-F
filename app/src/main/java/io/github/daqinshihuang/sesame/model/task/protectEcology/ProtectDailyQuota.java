@@ -6,6 +6,8 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
+
 /**
  * 保护生态「每日保护次数」配额存储：按账号 + 业务日（北京时间）落盘，跨入口共享。
  *
@@ -151,6 +153,9 @@ public final class ProtectDailyQuota {
 
     /** 当日还能做几次（limit <= 0 视为不可做）。 */
     public synchronized int remaining(String scope, String id, int limit, long nowMillis) {
+        if (PerformanceMode.isUnlimitedBudget()) {
+            return Integer.MAX_VALUE;
+        }
         if (limit <= 0) {
             return 0;
         }
@@ -159,7 +164,8 @@ public final class ProtectDailyQuota {
 
     /** 是否还可执行：count < limit（limit <= 0 一律 false）。 */
     public synchronized boolean canDo(String scope, String id, int limit, long nowMillis) {
-        return limit > 0 && count(scope, id, nowMillis) < limit;
+        return PerformanceMode.isUnlimitedBudget()
+                || (limit > 0 && count(scope, id, nowMillis) < limit);
     }
 
     /** 记一次（+1）并落盘，返回记录后的当日次数。 */

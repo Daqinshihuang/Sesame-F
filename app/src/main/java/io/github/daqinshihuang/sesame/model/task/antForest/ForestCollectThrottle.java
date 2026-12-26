@@ -6,6 +6,7 @@ import java.io.File;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
 import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.StringUtil;
@@ -76,6 +77,9 @@ public final class ForestCollectThrottle {
 
     /** 当前档位（已处理冷却过期与无命中衰减） */
     public static int level(String uid) {
+        if (PerformanceMode.isRiskControlOff()) {
+            return LEVEL_NONE;
+        }
         ensureLoaded();
         State state = STATES.get(key(uid));
         if (state == null) {
@@ -137,6 +141,9 @@ public final class ForestCollectThrottle {
 
     /** 实际允许的重试次数：取用户配置与档位上限的较小值 */
     public static int retryLimit(String uid, int configured) {
+        if (PerformanceMode.isAggressiveRetry()) {
+            return PerformanceMode.retryAttempts(Math.max(configured, 0));
+        }
         return Math.min(Math.max(configured, 0), RETRY_LIMIT[level(uid)]);
     }
 
@@ -153,7 +160,7 @@ public final class ForestCollectThrottle {
      * @param configuredMs 用户配置的「异常等待时间」，&lt;=0 表示不要等待
      */
     public static long softRejectPauseMs(String uid, long configuredMs) {
-        if (configuredMs <= 0) {
+        if (PerformanceMode.isCooldownOff() || configuredMs <= 0) {
             return 0L;
         }
         return Math.min(configuredMs, SOFT_REJECT_PAUSE_MS[level(uid)]);
@@ -161,6 +168,9 @@ public final class ForestCollectThrottle {
 
     /** L3 的冷却截止时刻；未进入 L3 返回 0 */
     public static long heavyPauseUntil(String uid) {
+        if (PerformanceMode.isCooldownOff()) {
+            return 0L;
+        }
         ensureLoaded();
         State state = STATES.get(key(uid));
         if (state == null) {
@@ -180,6 +190,9 @@ public final class ForestCollectThrottle {
      * @param source 命中来源，仅用于日志定位（如 collectEnergy:1004）
      */
     public static int onRiskHit(String uid, String source) {
+        if (PerformanceMode.isRiskControlOff()) {
+            return LEVEL_NONE;
+        }
         ensureLoaded();
         String key = key(uid);
         State state = STATES.get(key);

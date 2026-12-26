@@ -2,6 +2,8 @@ package io.github.daqinshihuang.sesame.util;
 
 import org.json.JSONObject;
 
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
+
 /**
  * 限流/安全校验应答的退避重试。
  *
@@ -42,7 +44,7 @@ public final class ThrottleRetry {
      * @param attempts 总尝试次数（含首次），&lt;=1 表示不重试
      */
     public static JSONObject call(String label, RawCall rpc, int attempts) {
-        int total = Math.max(attempts, 1);
+        int total = PerformanceMode.retryAttempts(Math.max(attempts, 1));
         JSONObject last = null;
         for (int attempt = 1; attempt <= total; attempt++) {
             // 全局限停期间不再发请求：直接放弃，避免把限流拖成风控
@@ -65,13 +67,15 @@ public final class ThrottleRetry {
                     return jo;
                 }
                 last = jo;
-                // 400000040/系统繁忙/验证类重试没有意义：只有纯限流值得退避一次
-                if (kind != ServerGuard.Kind.THROTTLE) {
-                    return last;
-                }
-                // 验证类会把全局限停窗口拉到 30 分钟，重试没有意义
-                if (ServerGuard.isSuspended()) {
-                    return last;
+                if (!PerformanceMode.isRiskControlOff()) {
+                    // 400000040/系统繁忙/验证类重试没有意义：只有纯限流值得退避一次
+                    if (kind != ServerGuard.Kind.THROTTLE) {
+                        return last;
+                    }
+                    // 验证类会把全局限停窗口拉到 30 分钟，重试没有意义
+                    if (ServerGuard.isSuspended()) {
+                        return last;
+                    }
                 }
             } catch (TaskCancelledException e) {
                 // 代际作废 / 服务端限停都在 RPC 入口抛出，不能当普通异常吞掉
@@ -80,10 +84,11 @@ public final class ThrottleRetry {
                 Log.i(label, "限流重试异常[" + t.getClass().getSimpleName() + "]: " + t.getMessage());
             }
             if (attempt < total) {
-                long delay = Math.min(BASE_DELAY_MS << (attempt - 1), MAX_DELAY_MS)
+                long delay = PerformanceMode.isCooldownOff() ? 0L
+                        : Math.min(BASE_DELAY_MS << (attempt - 1), MAX_DELAY_MS)
                         + RandomUtil.nextInt(0, 1500);
                 Log.i(label, "限流⏳第" + attempt + "/" + total + "次被拦，"
-                        + (delay / 1000) + "s 后重试");
+                        + (delay > 0L ? (delay / 1000) + "s 后重试" : "立即重试"));
                 TimeUtil.sleep(delay);
             }
         }

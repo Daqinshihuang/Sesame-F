@@ -6,6 +6,8 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
+
 /**
  * 会员（antMember）每日请求预算：按「uid + 北京业务日」落盘，限制签到、任务列表、积分凭证、
  * 黄金票、芝麻信用、我的快递、游戏中心宝箱等各类动作的每日请求次数。
@@ -1545,6 +1547,9 @@ public final class MemberActionBudget {
 
     /** 今日该分类是否还有额度（未知分类或额度为 0 返回 false）。 */
     public synchronized boolean canConsume(String category, long nowMillis) {
+        if (PerformanceMode.isUnlimitedBudget()) {
+            return true;
+        }
         roll(nowMillis);
         int limit = limitOf(category);
         return limit > 0 && countOf(category) < limit;
@@ -1552,6 +1557,10 @@ public final class MemberActionBudget {
 
     /** 占用一次额度并落盘；超限返回 false 且不计数、不写盘。 */
     public synchronized boolean tryConsume(String category, long nowMillis) {
+        // 直接放行且不写计数，避免放开预算后仍产生无意义的持久化写入。
+        if (PerformanceMode.isUnlimitedBudget()) {
+            return true;
+        }
         roll(nowMillis);
         if (!canConsume(category, nowMillis)) {
             return false;

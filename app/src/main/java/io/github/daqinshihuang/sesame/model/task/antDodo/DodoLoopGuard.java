@@ -5,6 +5,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
+
 /**
  * 神奇物种「本轮循环守卫」：轮次上限 + 请求预算 + 单 key 尝试上限 + 跨入口去重 +
  * 无进展熔断 + 连续失败/风控/繁忙熔断。
@@ -113,8 +115,14 @@ public final class DodoLoopGuard {
      * 已熔断或超过最大轮次返回 false。
      */
     public synchronized boolean beginRound() {
+        if (PerformanceMode.isUnlimitedBudget()) {
+            return true;
+        }
         if (stopReason != StopReason.NONE) {
-            return false;
+            if (!PerformanceMode.isCircuitBreakerOff()) {
+                return false;
+            }
+            stopReason = StopReason.NONE;
         }
         if (rounds >= maxRounds) {
             stopReason = StopReason.MAX_ROUNDS;
@@ -126,8 +134,14 @@ public final class DodoLoopGuard {
 
     /** 消耗一次请求预算；已熔断或预算耗尽返回 false。 */
     public synchronized boolean tryRequest() {
+        if (PerformanceMode.isUnlimitedBudget()) {
+            return true;
+        }
         if (stopReason != StopReason.NONE) {
-            return false;
+            if (!PerformanceMode.isCircuitBreakerOff()) {
+                return false;
+            }
+            stopReason = StopReason.NONE;
         }
         if (used >= roundBudget) {
             stopReason = StopReason.BUDGET;
@@ -139,8 +153,14 @@ public final class DodoLoopGuard {
 
     /** 带单 key 尝试上限的请求：同一 key 超过 {@code maxAttempts} 次返回 false。 */
     public synchronized boolean tryRequest(String key, int maxAttempts) {
+        if (PerformanceMode.isUnlimitedBudget()) {
+            return true;
+        }
         if (stopReason != StopReason.NONE) {
-            return false;
+            if (!PerformanceMode.isCircuitBreakerOff()) {
+                return false;
+            }
+            stopReason = StopReason.NONE;
         }
         if (maxAttempts <= 0) {
             return false;
@@ -180,6 +200,10 @@ public final class DodoLoopGuard {
             return;
         }
         failureCount++;
+        if (PerformanceMode.isCircuitBreakerOff()) {
+            consecutiveFailures++;
+            return;
+        }
         if (outcome == DodoResultPolicy.Outcome.RISK_CONTROL) {
             consecutiveFailures++;
             if (stopReason == StopReason.NONE) {
@@ -205,6 +229,9 @@ public final class DodoLoopGuard {
      * 返回是否仍可继续。
      */
     public synchronized boolean noteIteration(String signature) {
+        if (PerformanceMode.isCircuitBreakerOff()) {
+            return true;
+        }
         String sig = signature == null ? "" : signature;
         if (sig.equals(lastSignature)) {
             repeatCount++;
@@ -220,13 +247,16 @@ public final class DodoLoopGuard {
 
     /** 手动停止本轮。 */
     public synchronized void stop() {
+        if (PerformanceMode.isCircuitBreakerOff()) {
+            return;
+        }
         if (stopReason == StopReason.NONE) {
             stopReason = StopReason.MANUAL;
         }
     }
 
     public synchronized boolean isStopped() {
-        return stopReason != StopReason.NONE;
+        return !PerformanceMode.isCircuitBreakerOff() && stopReason != StopReason.NONE;
     }
 
     public synchronized StopReason stopReason() {

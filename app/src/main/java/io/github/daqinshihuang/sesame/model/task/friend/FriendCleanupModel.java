@@ -14,6 +14,7 @@ import io.github.daqinshihuang.sesame.ui.settings.ConfigSaveResultPolicy;
 import io.github.daqinshihuang.sesame.data.Model;
 import io.github.daqinshihuang.sesame.data.ModelFields;
 import io.github.daqinshihuang.sesame.data.ModelGroup;
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
 import io.github.daqinshihuang.sesame.data.RuntimeInfo;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.EmptyModelField;
@@ -112,7 +113,8 @@ public class FriendCleanupModel extends ModelTask {
 
     @Override
     public Boolean check() {
-        if (RuntimeInfo.getInstance().getLong(RuntimeInfo.RuntimeInfoKey.ForestPauseTime) > System.currentTimeMillis()) {
+        if (!PerformanceMode.isCooldownOff()
+                && RuntimeInfo.getInstance().getLong(RuntimeInfo.RuntimeInfoKey.ForestPauseTime) > System.currentTimeMillis()) {
             Log.record("好友清理：森林异常等待中，暂不执行");
             return false;
         }

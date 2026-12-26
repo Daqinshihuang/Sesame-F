@@ -2,6 +2,8 @@ package io.github.daqinshihuang.sesame.model.task.antForest;
 
 import java.util.concurrent.ThreadLocalRandom;
 
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
+
 /**
  * 蹲点收取「重试策略净化」（优化点：中文脆弱匹配 + 延迟抖动无上限约束）。
  *
@@ -50,6 +52,9 @@ public final class ForestRetryPolicy {
 
     /** 是否继续重试：保护类不试；达到上限不试；频繁类最多 2 次；其余最多 3 次。 */
     public static boolean shouldRetry(int retryCount, String error, long timeToTargetMs) {
+        if (PerformanceMode.isAggressiveRetry()) {
+            return retryCount < PerformanceMode.retryAttempts(MAX_RETRY) && timeToTargetMs >= 0;
+        }
         if (retryCount >= MAX_RETRY || timeToTargetMs < 0) {
             return false;
         }
@@ -65,6 +70,9 @@ public final class ForestRetryPolicy {
 
     /** 退避延迟：按类别乘系数，叠加非负抖动，钳制在 [base, MAX_DELAY_MS]。 */
     public static long retryDelayMs(int retryCount, String error) {
+        if (PerformanceMode.isCooldownOff()) {
+            return 0L;
+        }
         int idx = retryCount < 0 ? 0 : Math.min(retryCount, BASE_DELAY_MS.length - 1);
         long base = BASE_DELAY_MS[idx];
         double factor = 1.0d;

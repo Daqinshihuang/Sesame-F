@@ -4,6 +4,7 @@ import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
 import io.github.daqinshihuang.sesame.util.TaskCancelledException;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
 
@@ -32,6 +33,7 @@ public final class TaskExecutionPolicy {
         }
         Objects.requireNonNull(call, "call");
         Objects.requireNonNull(success, "success");
+        maxAttempts = PerformanceMode.retryAttempts(maxAttempts);
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
         T lastValue = null;
         RuntimeException lastError = null;

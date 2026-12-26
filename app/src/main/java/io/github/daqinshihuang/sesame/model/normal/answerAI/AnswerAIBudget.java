@@ -6,6 +6,8 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
+
 /**
  * 「AI答」每日调用预算与请求间隔：按北京业务日落盘限制 AI / 百度 / 命令解释的每日次数，
  * 并给 AI/百度通道加最小间隔，避免答题重试与多任务并发把额度打满或触发上游限流。
@@ -143,6 +145,9 @@ public final class AnswerAIBudget {
 
     /** 今日该分类是否还有额度（未知分类或额度为 0 返回 false）。 */
     public synchronized boolean canConsume(String category, long nowMillis) {
+        if (PerformanceMode.isUnlimitedBudget()) {
+            return true;
+        }
         roll(nowMillis);
         int limit = limitOf(category);
         return limit > 0 && countOf(category) < limit;
@@ -150,6 +155,9 @@ public final class AnswerAIBudget {
 
     /** 占用一次额度并落盘；超限返回 false 且不计数、不写盘。 */
     public synchronized boolean tryConsume(String category, long nowMillis) {
+        if (PerformanceMode.isUnlimitedBudget()) {
+            return true;
+        }
         roll(nowMillis);
         if (!canConsume(category, nowMillis)) {
             return false;
@@ -165,6 +173,9 @@ public final class AnswerAIBudget {
      * 同一分类首次请求或间隔配置为 0 时返回 0。
      */
     public synchronized long delayBefore(String category, long nowMillis) {
+        if (PerformanceMode.isCooldownOff()) {
+            return 0L;
+        }
         String cat = norm(category);
         Long interval = intervals.get(cat);
         if (interval == null || interval <= 0L) {

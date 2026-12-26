@@ -13,6 +13,8 @@ import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
 
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
+
 /**
  * @author Constanline
  * @since 2023/07/17
@@ -253,6 +255,14 @@ public class TimeUtil {
     }
 
     public static void sleep(long millis) {
+        // 解除封印起所有模块 pause、节流和退避等待都不再生效；主任务轮次由 Handler 独立控制。
+        if (PerformanceMode.isCooldownOff()) {
+            // 等待被省略也不能省略代际检查，否则旧任务会因不再 sleep 而失去取消检查点。
+            if (RunGeneration.isStale()) {
+                throw new TaskCancelledException();
+            }
+            return;
+        }
         WaitScope scope = WAIT_SCOPE.get();
         long waitStart = scope == null ? 0L : System.nanoTime();
         try {

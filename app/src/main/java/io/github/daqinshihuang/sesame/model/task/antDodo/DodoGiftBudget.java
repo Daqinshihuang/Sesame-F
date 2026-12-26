@@ -5,6 +5,8 @@ import org.json.JSONObject;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
+
 /**
  * 神奇物种「赠送卡片」每日预算：按账号 + 业务日落盘，限制每日赠卡总量与单个好友上限。
  *
@@ -108,6 +110,9 @@ public final class DodoGiftBudget {
         if (targetUserId == null || targetUserId.trim().isEmpty()) {
             return false;
         }
+        if (PerformanceMode.isUnlimitedBudget()) {
+            return true;
+        }
         if (total >= dailyLimit) {
             return false;
         }
@@ -116,6 +121,9 @@ public final class DodoGiftBudget {
 
     /** 登记一次成功赠送并落盘；超出预算返回 false 且不计数。 */
     public synchronized boolean markGift(String targetUserId, long nowMillis) {
+        if (PerformanceMode.isUnlimitedBudget()) {
+            return targetUserId != null && !targetUserId.trim().isEmpty();
+        }
         roll(nowMillis);
         if (!canGift(targetUserId, nowMillis)) {
             return false;

@@ -5,6 +5,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
+
 /**
  * 保护生态「本轮循环守卫」：请求预算 + 单项目尝试上限 + 跨入口去重 + 连续失败熔断。
  *
@@ -107,8 +109,14 @@ public final class ProtectLoopGuard {
      * 通过则消耗 1 次预算并计数，返回 true。
      */
     public synchronized boolean tryAttempt(String key, int maxAttempts) {
+        if (PerformanceMode.isUnlimitedBudget()) {
+            return true;
+        }
         if (stopReason != StopReason.NONE) {
-            return false;
+            if (!PerformanceMode.isCircuitBreakerOff()) {
+                return false;
+            }
+            stopReason = StopReason.NONE;
         }
         if (maxAttempts <= 0) {
             return false;
@@ -136,6 +144,10 @@ public final class ProtectLoopGuard {
             return;
         }
         failureCount++;
+        if (PerformanceMode.isCircuitBreakerOff()) {
+            consecutiveFailures++;
+            return;
+        }
         if (outcome == ProtectResultPolicy.Outcome.RISK_CONTROL) {
             consecutiveFailures++;
             if (stopReason == StopReason.NONE) {
@@ -158,13 +170,16 @@ public final class ProtectLoopGuard {
 
     /** 手动停止本轮。 */
     public synchronized void stop() {
+        if (PerformanceMode.isCircuitBreakerOff()) {
+            return;
+        }
         if (stopReason == StopReason.NONE) {
             stopReason = StopReason.MANUAL;
         }
     }
 
     public synchronized boolean isStopped() {
-        return stopReason != StopReason.NONE;
+        return !PerformanceMode.isCircuitBreakerOff() && stopReason != StopReason.NONE;
     }
 
     public synchronized StopReason stopReason() {

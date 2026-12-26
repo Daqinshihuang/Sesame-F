@@ -6,6 +6,8 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
+
 /**
  * 游戏上报「每日预算」：按账号 + 北京业务日落盘，限制每个小游戏 / 全局的每日上报次数，
  * 并提供最小请求间隔（由调用方 sleep）。
@@ -120,6 +122,9 @@ public final class GameReportBudget {
 
     /** 是否还能为该 appId 上报一次（不消耗）。 */
     public synchronized boolean canConsume(String appId, long nowMillis) {
+        if (PerformanceMode.isUnlimitedBudget()) {
+            return !norm(appId).isEmpty();
+        }
         roll(nowMillis);
         String id = norm(appId);
         if (id.isEmpty()) {
@@ -134,6 +139,9 @@ public final class GameReportBudget {
 
     /** 消耗一次配额并落盘；额度已满返回 false。 */
     public synchronized boolean tryConsume(String appId, long nowMillis) {
+        if (PerformanceMode.isUnlimitedBudget()) {
+            return !norm(appId).isEmpty();
+        }
         if (!canConsume(appId, nowMillis)) {
             return false;
         }
@@ -161,6 +169,9 @@ public final class GameReportBudget {
 
     /** 距离下一次可请求还需等待的毫秒数（最小间隔）。 */
     public synchronized long delayBefore(String appId, long nowMillis) {
+        if (PerformanceMode.isCooldownOff()) {
+            return 0L;
+        }
         roll(nowMillis);
         if (minIntervalMs <= 0L || lastRequestAt <= 0L) {
             return 0L;

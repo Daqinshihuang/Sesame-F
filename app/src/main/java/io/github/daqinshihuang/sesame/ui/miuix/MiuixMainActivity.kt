@@ -1877,6 +1877,12 @@ fun ConfigTab(activity: MiuixMainActivity, onAccountDragChange: (Boolean) -> Uni
     // 功能：全局配置（不分账号），与上面的「按账号配置」并列放在配置页更合理
     SmallTitle(text = "功能")
     CardColumn {
+        // 全局执行强度覆盖各账号、各模块自己的保护配置，入口放在多号切换上方
+        ArrowPreference(
+            title = "执行强度",
+            summary = "全局调整熔断、风控、冷却、预算与重试（优先级最高）",
+            onClick = { context.startActivity(Intent(context, MiuixPerformanceModeActivity::class.java)) }
+        )
         // 多号切换相关配置都是全局的，集中在这一处设置，不再分散到每个账号的独立设置里
         ArrowPreference(
             title = "多号切换",

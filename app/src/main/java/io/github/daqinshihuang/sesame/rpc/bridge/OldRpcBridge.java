@@ -2,6 +2,7 @@ package io.github.daqinshihuang.sesame.rpc.bridge;
 
 import org.json.JSONException;
 import org.json.JSONObject;
+import io.github.daqinshihuang.sesame.data.PerformanceMode;
 import io.github.daqinshihuang.sesame.data.RuntimeInfo;
 import io.github.daqinshihuang.sesame.entity.RpcEntity;
 import io.github.daqinshihuang.sesame.hook.ApplicationHook;
@@ -102,6 +103,10 @@ public class OldRpcBridge implements RpcBridge {
     }
 
     private RpcEntity doRequestObject(RpcEntity rpcEntity, int tryCount, int retryInterval) {
+        tryCount = PerformanceMode.retryAttempts(tryCount);
+        if (PerformanceMode.isCooldownOff()) {
+            retryInterval = 0;
+        }
         // 本代已作废就不再发请求，避免旧代继续消耗资产
         if (RunGeneration.isStale()) {
             throw new TaskCancelledException();
