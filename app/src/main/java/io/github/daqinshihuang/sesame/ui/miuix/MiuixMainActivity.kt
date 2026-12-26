@@ -34,6 +34,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -52,6 +53,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -103,6 +105,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop as dockLayerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop as rememberDockLayerBackdrop
+import io.github.daqinshihuang.sesame.ui.theme.layouts.CrystalColors
+import io.github.daqinshihuang.sesame.ui.theme.layouts.DockSize
+import io.github.daqinshihuang.sesame.ui.theme.layouts.LocalCrystal
+import io.github.daqinshihuang.sesame.ui.theme.layouts.SesameLiquidDock
 import io.github.daqinshihuang.sesame.R
 import io.github.daqinshihuang.sesame.data.Agreement
 import io.github.daqinshihuang.sesame.data.AppConfig
@@ -680,13 +688,15 @@ fun MainScreen(activity: MiuixMainActivity) {
     val pageAccent = MiuixTheme.colorScheme.primary
     // 内置主题选了背景色时，每个 tab 都铺光带，玻璃卡片与底栏在任何页面都有东西可透
     val backdropActive = ThemePrefs.backdropStyle != BackdropStyle.NONE
-    // 底栏采样真实滚动内容（官方 layerBackdrop 录制）；底栏是内容层的兄弟节点，不会录进快照。
-    val contentBackdrop = rememberLayerBackdrop(backgroundColor = pageBackground)
+    // 第三方 LiquidBottomTabs 使用 Kyant 采样真实滚动内容；底栏是内容层的兄弟节点，不会录进快照。
+    val dockContentBackdrop = rememberDockLayerBackdrop()
     // 卡片不能消费自己所在的 LayerBackdrop（自采样会被官方跳过）；
     // 页面本身是纯色底，用独立采样层提供同样的真实模糊/折射采样源。
     val cardBackdrop = rememberLayerBackdrop(backgroundColor = pageBackground)
     // 卡片采样层与是否悬浮底栏无关；否则关闭底栏后卡片只剩纯色采样，看起来就是白卡。
     val useGlassBackdrop = LiquidGlass.effectiveLevel != GlassLevel.OFF && LiquidGlass.realGlassSupported
+    // 第三方底栏在 Android 12 也能用系统模糊，按第三方逻辑单独判断是否录制内容。
+    val dockGlassActive = LiquidGlass.effectiveLevel != GlassLevel.OFF && LiquidGlass.backdropSampling
 
     Scaffold(
         bottomBar = {
@@ -768,7 +778,8 @@ fun MainScreen(activity: MiuixMainActivity) {
             }
         } else {
         CompositionLocalProvider(LocalLiquidGlassBackdrop provides cardBackdrop) {
-            Box(Modifier.fillMaxSize().padding(padding)) {
+            BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+                val dockSize = DockSize(maxWidth, maxHeight, floatingNav, LocalDensity.current.fontScale)
                 if (useGlassBackdrop) {
                     // 卡片不能采样自己所在的图层，之前 cardBackdrop 只带底色，
                     // 卡片实际「模糊的是一块纯色」，所以看起来永远是磨砂白卡。
@@ -791,11 +802,14 @@ fun MainScreen(activity: MiuixMainActivity) {
                     Modifier
                         .fillMaxSize()
                         .then(
-                            if (useGlassBackdrop) Modifier.layerBackdrop(contentBackdrop)
-                            else Modifier.background(pageBackground)
+                            if (dockGlassActive) {
+                                Modifier.dockLayerBackdrop(dockContentBackdrop)
+                            } else {
+                                Modifier.background(pageBackground)
+                            }
                         )
                 ) {
-                    if (useGlassBackdrop && (backdropActive || selectedTab == 0)) {
+                    if ((useGlassBackdrop || dockGlassActive) && (backdropActive || selectedTab == 0)) {
                         // 与卡片采样层同款光带：让首页真正「有东西可透」，否则透明玻璃在纯色底上等于白块
                         Box(
                             Modifier
@@ -840,26 +854,30 @@ fun MainScreen(activity: MiuixMainActivity) {
                 }
 
                 if (floatingNav && !hideBottomNav) {
-                    FloatingGlassNavBar(
-                        backdrop = if (useGlassBackdrop) contentBackdrop else null,
-                        items = listOf(
-                            GlassNavItem(Icons.Filled.Home, "首页"),
-                            GlassNavItem(Icons.Filled.Description, "日志"),
-                            GlassNavItem(Icons.Filled.Tune, "配置"),
-                            GlassNavItem(Icons.Filled.Settings, "设置")
-                        ),
-                        selectedIndex = selectedTab,
-                        onSelect = { tab ->
-                            selectedTab = tab
-                            // 切回首页时刷新数据统计，避免停留在旧值
-                            if (tab == 0) activity.refreshStatistics()
-                        },
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(horizontal = 16.dp)
-                            // 内容已铺到屏幕底部，这里上移一个系统导航栏高度，避免和悬浮的三键按键重叠
-                            .padding(bottom = 12.dp + navBarInset)
-                    )
+                    // 与第三方主题完全同款 LiquidBottomTabs：选中圆滴、图标样式、磨砂与折射均由同一组件负责。
+                    CompositionLocalProvider(
+                        LocalCrystal provides CrystalColors(
+                            dark = pageBackground.luminance() < 0.35f,
+                            primary = glassAmbientAccent(pageAccent)
+                        )
+                    ) {
+                        SesameLiquidDock(
+                            backdrop = dockContentBackdrop,
+                            size = dockSize,
+                            selectedIndex = selectedTab,
+                            onSelect = { tab ->
+                                selectedTab = tab
+                                // 切回首页时刷新数据统计，避免停留在旧值
+                                if (tab == 0) activity.refreshStatistics()
+                            },
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(horizontal = dockSize.margin)
+                                .widthIn(max = dockSize.maxWidth)
+                                // 内容已铺到屏幕底部，这里上移一个系统导航栏高度，避免和悬浮的三键按键重叠
+                                .padding(bottom = 12.dp + navBarInset)
+                        )
+                    }
                 }
             }
         }

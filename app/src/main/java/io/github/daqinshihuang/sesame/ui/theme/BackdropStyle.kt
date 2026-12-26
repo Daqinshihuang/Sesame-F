@@ -25,38 +25,59 @@ enum class BackdropStyle(
     ),
     MIST(
         value = "mist",
-        label = "雾青",
-        summary = "浅青绿底，玻璃折光最自然",
+        label = "原野",
+        summary = "草绿、青绿与嫩黄撞色",
         lightColor = Color(0xFFD8E9DF),
-        darkColor = Color(0xFF14201C)
+        darkColor = Color(0xFF142016)
     ),
     DAWN(
         value = "dawn",
-        label = "晨曦",
-        summary = "暖杏底，阅读更柔和",
-        lightColor = Color(0xFFF7EBDE),
-        darkColor = Color(0xFF221B15)
+        label = "暖阳",
+        summary = "橙金与珊瑚暖色撞色",
+        lightColor = Color(0xFFF5E2C8),
+        darkColor = Color(0xFF251A12)
+    ),
+    SUNSET(
+        value = "sunset",
+        label = "晚霞",
+        summary = "粉红、橘光与暮紫撞色",
+        lightColor = Color(0xFFF2D9E0),
+        darkColor = Color(0xFF251522)
+    ),
+    MORNING(
+        value = "morning",
+        label = "晨光",
+        summary = "天蓝、桃光与淡紫撞色",
+        lightColor = Color(0xFFE5EDF0),
+        darkColor = Color(0xFF151D28)
     ),
     OCEAN(
         value = "ocean",
-        label = "深海",
-        summary = "冷蓝底，玻璃层次更明显",
-        lightColor = Color(0xFFE1EAF6),
-        darkColor = Color(0xFF111C2A)
+        label = "星空",
+        summary = "星蓝、紫罗兰与深靛撞色",
+        lightColor = Color(0xFFD8E1F2),
+        darkColor = Color(0xFF0E1628)
+    ),
+    RAIN(
+        value = "rain",
+        label = "听雨",
+        summary = "雨青、雾蓝与深灰蓝撞色",
+        lightColor = Color(0xFFDCE8EC),
+        darkColor = Color(0xFF111D24)
     ),
     LAVENDER(
         value = "lavender",
-        label = "紫夜",
-        summary = "淡紫底，偏夜间观感",
-        lightColor = Color(0xFFEBE5F5),
-        darkColor = Color(0xFF1B1626)
+        label = "雪梅",
+        summary = "梅粉、雪紫与深莓色撞色",
+        lightColor = Color(0xFFF2E6ED),
+        darkColor = Color(0xFF211821)
     ),
     STONE(
         value = "stone",
-        label = "素灰",
-        summary = "中性灰底，最接近原生",
-        lightColor = Color(0xFFECEEF0),
-        darkColor = Color(0xFF191B1D)
+        label = "静夜",
+        summary = "石灰、暗紫与深夜蓝撞色",
+        lightColor = Color(0xFFE2E4EA),
+        darkColor = Color(0xFF15161D)
     );
 
     /** 当前明暗模式下实际生效的底色；「无」返回 null，表示不改页面底色 */

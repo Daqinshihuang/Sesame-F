@@ -406,6 +406,7 @@ fun GlassCardColumn(
     val spec = LiquidGlass.cardSpec(level)
     val scheme = MiuixTheme.colorScheme
     val dark = hostStyle?.dark ?: (scheme.surface.luminance() < 0.35f)
+    val ambientCardTint = glassAmbientCardTint(dark)
     val activeRefraction = previewGlass?.refraction ?: LiquidGlass.refraction
     val glassStyle = remember(dark, activeRefraction) { liquidGlassStyle(dark, activeRefraction) }
     val shape = remember { GlassCardShape }
@@ -530,6 +531,17 @@ fun GlassCardColumn(
     }
 
     Box(modifier = modifier.fillMaxWidth().then(glassModifier)) {
+        if (glass && ambientCardTint != null) {
+            // 背景撞色同时轻微染到卡片；真实采样不可用的设备也不会只剩一张白卡。
+            Box(
+                Modifier.matchParentSize().drawBehind {
+                    drawRoundRect(
+                        color = ambientCardTint,
+                        cornerRadius = CornerRadius(with(density) { 24.dp.toPx() })
+                    )
+                }
+            )
+        }
         if (realGlass && specular) {
             // 底栏选中胶囊同款的「浅亮玻璃面」。必须画在内容之下，否则会盖住文字；
             // 白度按面积调低（胶囊约 0.9，大卡片 0.44~0.52），避免整块变白、背景透不出来。

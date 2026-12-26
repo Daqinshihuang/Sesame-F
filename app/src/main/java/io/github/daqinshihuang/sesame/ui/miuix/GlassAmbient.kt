@@ -5,6 +5,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.lerp
 import io.github.daqinshihuang.sesame.ui.theme.BackdropStyle
 import io.github.daqinshihuang.sesame.ui.theme.LocalHostThemeStyle
 import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
@@ -31,15 +32,53 @@ internal fun glassPageContainerColor(): Color =
  * 这里刻意制造亮度和色相的起伏与方向性，卡片与底栏才折得出东西；主界面与所有子页面共用同一份实现，
  * 保证卡片采样层与用户看到的背景完全一致。
  */
+internal data class GlassAmbientPalette(val main: Color, val aux: Color, val deep: Color)
+
+/** 八种背景各自独立的撞色组合；深色模式只压暗亮度，保留色相差异。 */
+internal fun glassAmbientPalette(style: BackdropStyle, dark: Boolean): GlassAmbientPalette {
+    val palette = when (style) {
+        BackdropStyle.MIST -> GlassAmbientPalette(Color(0xFF67C587), Color(0xFFC3D96B), Color(0xFF2E6B4F))
+        BackdropStyle.DAWN -> GlassAmbientPalette(Color(0xFFFFB45C), Color(0xFFFFE07A), Color(0xFFC85C42))
+        BackdropStyle.SUNSET -> GlassAmbientPalette(Color(0xFFF58AA4), Color(0xFFFFB36B), Color(0xFF8C5AA8))
+        BackdropStyle.MORNING -> GlassAmbientPalette(Color(0xFF8CC9F2), Color(0xFFFFD39A), Color(0xFF6A83C5))
+        BackdropStyle.OCEAN -> GlassAmbientPalette(Color(0xFF5D8FE8), Color(0xFF9B7DE3), Color(0xFF243A78))
+        BackdropStyle.RAIN -> GlassAmbientPalette(Color(0xFF65B8C8), Color(0xFF8EA8E8), Color(0xFF36566F))
+        BackdropStyle.LAVENDER -> GlassAmbientPalette(Color(0xFFEAA7C0), Color(0xFFC7B4EA), Color(0xFF9B597C))
+        BackdropStyle.STONE -> GlassAmbientPalette(Color(0xFF7C8FAE), Color(0xFFA89BC8), Color(0xFF3C455C))
+        BackdropStyle.NONE -> GlassAmbientPalette(Color(0xFF63D6A4), Color(0xFFA8DC78), Color(0xFF286B58))
+    }
+    return if (dark) {
+        GlassAmbientPalette(
+            main = lerp(palette.main, Color.Black, 0.30f),
+            aux = lerp(palette.aux, Color.Black, 0.30f),
+            deep = lerp(palette.deep, Color.Black, 0.20f)
+        )
+    } else {
+        palette
+    }
+}
+
+/** 底栏选中色与当前背景同源，八种配色不再共用一个绿色强调色。 */
+@Composable
+internal fun glassAmbientAccent(fallback: Color): Color =
+    if (glassAmbientActive()) glassAmbientPalette(ThemePrefs.backdropStyle, false).main else fallback
+
+/** 即使设备退回模拟玻璃，也给卡片一点当前配色的染色，避免仍然是一张纯白卡。 */
+@Composable
+internal fun glassAmbientCardTint(dark: Boolean): Color? =
+    if (!glassAmbientActive()) null
+    else glassAmbientPalette(ThemePrefs.backdropStyle, dark).main.copy(alpha = if (dark) 0.12f else 0.10f)
+
 internal fun DrawScope.drawGlassAmbient(dark: Boolean, accent: Color) {
     val w = size.width
     val h = size.height
     if (w <= 0f || h <= 0f) {
         return
     }
-    val main = if (dark) Color(0xFF2B6E58) else Color(0xFF63D6A4)
-    val aux = if (dark) Color(0xFF3E7A46) else Color(0xFFA8DC78)
-    val deep = if (dark) Color(0xFF0A2B22) else Color(0xFF286B58)
+    val palette = glassAmbientPalette(ThemePrefs.backdropStyle, dark)
+    val main = palette.main
+    val aux = palette.aux
+    val deep = palette.deep
     // 白雾只留少量通透感，避免刚铺好的饱和色又被一层白冲淡。
     drawRect(
         Brush.verticalGradient(
