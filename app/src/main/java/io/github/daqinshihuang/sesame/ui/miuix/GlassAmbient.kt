@@ -50,11 +50,11 @@ internal fun glassContentDark(fallbackDark: Boolean): Boolean =
  */
 internal fun glassInverseColors(base: Colors, contentDark: Boolean, ambient: Color): Colors {
     if (contentDark) {
-        // 深壁纸：正文接近白、按钮用提亮的壁纸色、小节标题取壁纸色的亮调
+        // 深壁纸：正文保持中性近白，按钮与小节标题取壁纸色的亮调
         val accent = lerp(ambient, Color.White, 0.30f)
-        val onStrong = lerp(Color(0xFFF5F8F6), ambient, 0.08f)
-        val onSecond = lerp(Color(0xFFC6CEC9), ambient, 0.10f)
-        val section = lerp(ambient, Color.White, 0.45f)
+        val onStrong = Color(0xFFF5F8F6)
+        val onSecond = Color(0xFFC6CEC9)
+        val section = lerp(ambient, Color.White, 0.40f)
         val card = Color(0x61101614)
         return base.copy(
             primary = accent,
@@ -68,7 +68,7 @@ internal fun glassInverseColors(base: Colors, contentDark: Boolean, ambient: Col
             onSurface = onStrong,
             onSurfaceSecondary = onSecond,
             onSurfaceVariantSummary = onSecond,
-            onSurfaceVariantActions = accent,
+            onSurfaceVariantActions = onStrong.copy(alpha = 0.88f),
             surfaceContainer = card,
             onSurfaceContainer = onStrong,
             onSurfaceContainerVariant = onSecond,
@@ -88,11 +88,11 @@ internal fun glassInverseColors(base: Colors, contentDark: Boolean, ambient: Col
             sliderBackground = Color.White.copy(alpha = 0.24f)
         )
     }
-    // 浅壁纸：正文接近黑、按钮用压深的壁纸色、小节标题取壁纸色的深调
+    // 浅壁纸：正文保持中性近黑，按钮与小节标题取壁纸色的深调
     val accent = lerp(ambient, Color.Black, 0.42f)
-    val onStrong = lerp(Color(0xFF16201C), ambient, 0.10f)
-    val onSecond = lerp(Color(0xFF48544E), ambient, 0.12f)
-    val section = lerp(ambient, Color.Black, 0.58f)
+    val onStrong = Color(0xFF16201C)
+    val onSecond = Color(0xFF48544E)
+    val section = lerp(ambient, Color.Black, 0.52f)
     val card = Color(0x80FFFFFF)
     return base.copy(
         primary = accent,
@@ -105,7 +105,7 @@ internal fun glassInverseColors(base: Colors, contentDark: Boolean, ambient: Col
         onSurface = onStrong,
         onSurfaceSecondary = onSecond,
         onSurfaceVariantSummary = onSecond,
-        onSurfaceVariantActions = accent,
+        onSurfaceVariantActions = onStrong.copy(alpha = 0.90f),
         surfaceContainer = card,
         onSurfaceContainer = onStrong,
         onSurfaceContainerVariant = onSecond,
