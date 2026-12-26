@@ -1356,15 +1356,14 @@ fun liquidGlassCardBrush(): Brush {
 internal fun liquidTextFieldColors(): TextFieldColors {
     val scheme = MiuixTheme.colorScheme
     val dark = LocalHostThemeStyle.current?.dark ?: glassContentDark(scheme.surface.luminance() < 0.35f)
-    // 壁纸场景下 surface 保持主题底色（浅色），深色文字需要一块对应的深底才不会糊掉
-    val baseSurface = if (glassAmbientActive()) {
-        if (dark) Color(0xFF181C1A) else Color.White
+    val ambient = glassAmbientActive()
+    // 壁纸场景下输入框不再铺一层不透明底：半透明的一层文字色压在卡片上，
+    // 才是「卡片里的一格玻璃」，不会变成一块刺眼的小白块。
+    val fill = if (ambient) {
+        scheme.onSurface.copy(alpha = if (dark) 0.12f else 0.06f)
     } else {
-        scheme.surface
+        scheme.onSurface.copy(alpha = if (dark) 0.06f else 0.015f).compositeOver(scheme.surface)
     }
-    val fill = scheme.onSurface
-        .copy(alpha = if (dark) 0.06f else 0.015f)
-        .compositeOver(baseSurface)
     // 边框也用中性灰：默认的 primary 会在展开输入时出现一圈蓝色，和玻璃风格冲突
     return TextFieldDefaults.textFieldColors(
         backgroundColor = fill,
@@ -1390,16 +1389,12 @@ fun LiquidGlassSearchField(
     val scheme = MiuixTheme.colorScheme
     val dark = LocalHostThemeStyle.current?.dark ?: glassContentDark(scheme.surface.luminance() < 0.35f)
     val shape = remember { RoundedCornerShape(16.dp) }
-    // 与配置页搜索框完全一致：使用不透明玻璃基底，避免叠在玻璃头上时透出内层色块。
-    val fill = scheme.onSurface
-        .copy(alpha = if (dark) 0.06f else 0.015f)
-        .compositeOver(
-            if (glassAmbientActive()) {
-                if (dark) Color(0xFF181C1A) else Color.White
-            } else {
-                scheme.surface
-            }
-        )
+    // 与配置页输入框一致：壁纸场景下用半透明的一层文字色，避免白块盖在壁纸上
+    val fill = if (glassAmbientActive()) {
+        scheme.onSurface.copy(alpha = if (dark) 0.12f else 0.06f)
+    } else {
+        scheme.onSurface.copy(alpha = if (dark) 0.06f else 0.015f).compositeOver(scheme.surface)
+    }
     Box(
         modifier = modifier
             .shadow(
