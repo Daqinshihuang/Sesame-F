@@ -69,6 +69,7 @@ fun LiquidBottomTabs(
     glass: Boolean = true,
     refraction: Float = 1f,
     edgeHighlightAlpha: Float = 1f,
+    capsuleChromaticAberration: Boolean = true,
     content: @Composable RowScope.() -> Unit
 ) {
 
@@ -256,7 +257,7 @@ fun LiquidBottomTabs(
                         if (refraction > 0f) lens(
                             10f.dp.toPx() * ratio * progress,
                             14f.dp.toPx() * ratio * progress * refraction,
-                            chromaticAberration = true
+                            chromaticAberration = capsuleChromaticAberration
                         )
                     },
                     highlight = {

@@ -1,17 +1,24 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import io.github.daqinshihuang.sesame.ui.theme.BackdropStyle
 import io.github.daqinshihuang.sesame.ui.theme.LocalHostThemeStyle
 import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-/** 内置主题选过背景色时，页面才需要自己铺一层程序化渐变 */
+/** 内置主题选过背景时，页面才需要自己铺一层壁纸 */
 @Composable
 internal fun glassAmbientActive(): Boolean =
     LocalHostThemeStyle.current == null && ThemePrefs.backdropStyle != BackdropStyle.NONE
@@ -34,17 +41,15 @@ internal fun glassPageContainerColor(): Color =
  */
 internal data class GlassAmbientPalette(val main: Color, val aux: Color, val deep: Color)
 
-/** 八种背景各自独立的撞色组合；深色模式只压暗亮度，保留色相差异。 */
+/** 六套壁纸对应的强调色；深色模式只压暗亮度，保留色相差异。 */
 internal fun glassAmbientPalette(style: BackdropStyle, dark: Boolean): GlassAmbientPalette {
     val palette = when (style) {
-        BackdropStyle.MIST -> GlassAmbientPalette(Color(0xFF67C587), Color(0xFFC3D96B), Color(0xFF2E6B4F))
-        BackdropStyle.DAWN -> GlassAmbientPalette(Color(0xFFFFB45C), Color(0xFFFFE07A), Color(0xFFC85C42))
-        BackdropStyle.SUNSET -> GlassAmbientPalette(Color(0xFFF58AA4), Color(0xFFFFB36B), Color(0xFF8C5AA8))
-        BackdropStyle.MORNING -> GlassAmbientPalette(Color(0xFF8CC9F2), Color(0xFFFFD39A), Color(0xFF6A83C5))
-        BackdropStyle.OCEAN -> GlassAmbientPalette(Color(0xFF5D8FE8), Color(0xFF9B7DE3), Color(0xFF243A78))
-        BackdropStyle.RAIN -> GlassAmbientPalette(Color(0xFF65B8C8), Color(0xFF8EA8E8), Color(0xFF36566F))
-        BackdropStyle.LAVENDER -> GlassAmbientPalette(Color(0xFFEAA7C0), Color(0xFFC7B4EA), Color(0xFF9B597C))
-        BackdropStyle.STONE -> GlassAmbientPalette(Color(0xFF7C8FAE), Color(0xFFA89BC8), Color(0xFF3C455C))
+        BackdropStyle.MIST -> GlassAmbientPalette(Color(0xFF5DA788), Color(0xFFB8D9B0), Color(0xFF1F5B4A))
+        BackdropStyle.DAWN -> GlassAmbientPalette(Color(0xFFE6854E), Color(0xFFAEB5D6), Color(0xFF311D2B))
+        BackdropStyle.SUNSET -> GlassAmbientPalette(Color(0xFFE68CAF), Color(0xFF9B77B9), Color(0xFF45315E))
+        BackdropStyle.MORNING -> GlassAmbientPalette(Color(0xFF9DB8A3), Color(0xFFE7E3D4), Color(0xFF536D62))
+        BackdropStyle.OCEAN -> GlassAmbientPalette(Color(0xFF22566C), Color(0xFFE06B63), Color(0xFF0D2635))
+        BackdropStyle.RAIN -> GlassAmbientPalette(Color(0xFFC5AE78), Color(0xFFA1A7B0), Color(0xFF4B4A52))
         BackdropStyle.NONE -> GlassAmbientPalette(Color(0xFF63D6A4), Color(0xFFA8DC78), Color(0xFF286B58))
     }
     return if (dark) {
@@ -58,7 +63,7 @@ internal fun glassAmbientPalette(style: BackdropStyle, dark: Boolean): GlassAmbi
     }
 }
 
-/** 底栏选中色与当前背景同源，八种配色不再共用一个绿色强调色。 */
+/** 底栏选中色与当前背景同源，六套配色不再共用一个绿色强调色。 */
 @Composable
 internal fun glassAmbientAccent(fallback: Color): Color =
     if (glassAmbientActive()) glassAmbientPalette(ThemePrefs.backdropStyle, false).main else fallback
@@ -68,6 +73,51 @@ internal fun glassAmbientAccent(fallback: Color): Color =
 internal fun glassAmbientCardTint(dark: Boolean): Color? =
     if (!glassAmbientActive()) null
     else glassAmbientPalette(ThemePrefs.backdropStyle, dark).main.copy(alpha = if (dark) 0.12f else 0.10f)
+
+/**
+ * 同一张壁纸同时作为可见背景与玻璃采样源。浅色模式只加可读性纱层，
+ * 不再叠加程序化光斑，避免壁纸颜色被冲淡或卡片采样到另一套背景。
+ */
+@Composable
+internal fun GlassAmbientBackground(dark: Boolean, accent: Color, modifier: Modifier = Modifier) {
+    val imageRes = ThemePrefs.backdropStyle.imageRes
+    Box(modifier) {
+        if (imageRes != null) {
+            Image(
+                painter = painterResource(imageRes),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+            Box(
+                Modifier.fillMaxSize().drawBehind {
+                    val scrim = if (dark) {
+                        listOf(
+                            Color.Black.copy(alpha = 0.50f),
+                            Color.Black.copy(alpha = 0.32f),
+                            Color.Black.copy(alpha = 0.54f)
+                        )
+                    } else {
+                        listOf(
+                            Color.White.copy(alpha = 0.62f),
+                            Color.White.copy(alpha = 0.16f),
+                            Color.White.copy(alpha = 0.30f)
+                        )
+                    }
+                    drawRect(
+                        Brush.verticalGradient(
+                            0f to scrim[0],
+                            0.46f to scrim[1],
+                            1f to scrim[2]
+                        )
+                    )
+                }
+            )
+        } else {
+            Box(Modifier.fillMaxSize().drawBehind { drawGlassAmbient(dark, accent) })
+        }
+    }
+}
 
 internal fun DrawScope.drawGlassAmbient(dark: Boolean, accent: Color) {
     val w = size.width

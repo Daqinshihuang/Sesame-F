@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.background
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -64,9 +63,9 @@ open class MiuixBaseActivity : AppCompatActivity() {
     }
 
     /**
-     * 页面是否自己绘制程序化渐变底。
-     * <p>主界面需要按 tab 切换光带，并且底栏要采样滚动内容，采样层结构与其它页面不同，
-     * 因此由主界面自行绘制，Base 不再重复铺一层（重复铺会让两边的光斑位置不一致）。
+     * 页面是否自己绘制内置背景。
+     * <p>主界面底栏需要采样滚动内容，采样层结构与其它页面不同，
+     * 因此由主界面自行绘制，Base 不再重复铺一层。
      */
     protected open val drawsOwnGlassAmbient: Boolean = false
 
@@ -171,7 +170,8 @@ open class MiuixBaseActivity : AppCompatActivity() {
                         // 让页面底色/内容直接延伸到系统按键下方（按键浮在内容之上）。
                         // 先补一遍 legacy 沉浸标志，避免主题重建后标志被系统还原。
                         applyImmersiveLayoutFlags()
-                        window.statusBarColor = systemBarColor
+                        window.statusBarColor =
+                            if (backdropColor != null && hostStyle == null) Color.TRANSPARENT else systemBarColor
                         // 选了三键导航 + 背景色时，导航栏直接用同一色调：
                         // 继续透明会被系统垫一层白/黑底，按键区就留下一条与页面不同的色带。
                         window.navigationBarColor =
@@ -228,11 +228,10 @@ open class MiuixBaseActivity : AppCompatActivity() {
                                 // 同一层既是可见背景，也是 GlassCardColumn 的卡片采样源，
                                 // 否则卡片只会折射到一块纯色，看起来永远是白卡。
                                 val ambientAccent = MiuixTheme.colorScheme.primary
-                                Box(
-                                    Modifier
-                                        .fillMaxSize()
-                                        .layerBackdrop(cardBackdrop)
-                                        .drawBehind { drawGlassAmbient(darkTheme, ambientAccent) }
+                                GlassAmbientBackground(
+                                    dark = darkTheme,
+                                    accent = ambientAccent,
+                                    modifier = Modifier.fillMaxSize().layerBackdrop(cardBackdrop)
                                 )
                             }
                             content()

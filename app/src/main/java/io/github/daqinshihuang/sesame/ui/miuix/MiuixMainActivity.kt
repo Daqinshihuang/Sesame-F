@@ -781,22 +781,16 @@ fun MainScreen(activity: MiuixMainActivity) {
             BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
                 val dockSize = DockSize(maxWidth, maxHeight, floatingNav, LocalDensity.current.fontScale)
                 if (useGlassBackdrop) {
-                    // 卡片不能采样自己所在的图层，之前 cardBackdrop 只带底色，
-                    // 卡片实际「模糊的是一块纯色」，所以看起来永远是磨砂白卡。
-                    // 这里单独铺一层可采样的底：页面底色 + 首页光带，让卡片也有真实背景可透。
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .layerBackdrop(cardBackdrop)
-                            .drawBehind {
-                                if (backdropActive || selectedTab == 0) {
-                                    drawGlassAmbient(
-                                        dark = pageBackground.luminance() < 0.35f,
-                                        accent = pageAccent
-                                    )
-                                }
-                            }
-                    )
+                    // 卡片采样层与可见页面使用同一张壁纸，不能只给采样层铺底色。
+                    if (backdropActive || selectedTab == 0) {
+                        GlassAmbientBackground(
+                            dark = pageBackground.luminance() < 0.35f,
+                            accent = pageAccent,
+                            modifier = Modifier.fillMaxSize().layerBackdrop(cardBackdrop)
+                        )
+                    } else {
+                        Box(Modifier.fillMaxSize().layerBackdrop(cardBackdrop).background(pageBackground))
+                    }
                 }
                 Box(
                     Modifier
@@ -804,23 +798,18 @@ fun MainScreen(activity: MiuixMainActivity) {
                         .then(
                             if (dockGlassActive) {
                                 Modifier.dockLayerBackdrop(dockContentBackdrop)
+                            } else if (backdropActive) {
+                                Modifier
                             } else {
                                 Modifier.background(pageBackground)
                             }
                         )
                 ) {
-                    if ((useGlassBackdrop || dockGlassActive) && (backdropActive || selectedTab == 0)) {
-                        // 与卡片采样层同款光带：让首页真正「有东西可透」，否则透明玻璃在纯色底上等于白块
-                        Box(
-                            Modifier
-                                .fillMaxSize()
-                                .drawBehind {
-                                    // 与卡片采样层共用同一份渐变，保证底栏折射到的背景和看到的一致
-                                    drawGlassAmbient(
-                                        dark = pageBackground.luminance() < 0.35f,
-                                        accent = pageAccent
-                                    )
-                                }
+                    if (backdropActive || ((useGlassBackdrop || dockGlassActive) && selectedTab == 0)) {
+                        GlassAmbientBackground(
+                            dark = pageBackground.luminance() < 0.35f,
+                            accent = pageAccent,
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
                     if (selectedTab == 1) {
@@ -870,8 +859,8 @@ fun MainScreen(activity: MiuixMainActivity) {
                                 // 切回首页时刷新数据统计，避免停留在旧值
                                 if (tab == 0) activity.refreshStatistics()
                             },
-                            // 内置页背景与卡片边线对比更强，外缘高光比第三方默认稍柔，避免上下两条硬白线。
-                            edgeHighlightAlpha = 0.45f,
+                            // 只关闭内置页选中胶囊的色散，消除上下缘黄蓝亮线；第三方主题保持原效果。
+                            capsuleChromaticAberration = false,
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .padding(horizontal = dockSize.margin)

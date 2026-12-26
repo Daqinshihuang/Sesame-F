@@ -531,8 +531,8 @@ fun GlassCardColumn(
     }
 
     Box(modifier = modifier.fillMaxWidth().then(glassModifier)) {
-        if (glass && ambientCardTint != null) {
-            // 背景撞色同时轻微染到卡片；真实采样不可用的设备也不会只剩一张白卡。
+        if (glass && !realGlass && ambientCardTint != null) {
+            // 只有降级方案补染色；真玻璃直接折射壁纸，不再额外盖一层颜色。
             Box(
                 Modifier.matchParentSize().drawBehind {
                     drawRoundRect(

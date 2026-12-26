@@ -1,18 +1,15 @@
 package io.github.daqinshihuang.sesame.ui.theme
 
+import androidx.annotation.DrawableRes
 import androidx.compose.ui.graphics.Color
+import io.github.daqinshihuang.sesame.R
 
-/**
- * 内置主题（经典 / 液态玻璃）可选的页面背景色。
- *
- * 只有内置主题开放这项设置：导入主题自带背景图与配色，保持原样。
- * 选中后替换页面底色（background / surface），卡片仍使用 surfaceContainer，
- * 页面因此有了带色调的底色，液态玻璃的磨砂、折射与底栏光泽才有东西可衬托。
- */
+/** 内置主题的六套压缩壁纸；value 保持原键值，已有选择在升级后继续生效。 */
 enum class BackdropStyle(
     val value: String,
     val label: String,
     val summary: String,
+    @DrawableRes val imageRes: Int?,
     private val lightColor: Color,
     private val darkColor: Color
 ) {
@@ -20,64 +17,57 @@ enum class BackdropStyle(
         value = "none",
         label = "无",
         summary = "沿用主题默认底色",
+        imageRes = null,
         lightColor = Color.Unspecified,
         darkColor = Color.Unspecified
     ),
     MIST(
         value = "mist",
-        label = "原野",
-        summary = "草绿、青绿与嫩黄撞色",
-        lightColor = Color(0xFFD8E9DF),
-        darkColor = Color(0xFF142016)
+        label = "青漪",
+        summary = "青绿玻璃，层层涟漪",
+        imageRes = R.drawable.backdrop_green_ripple,
+        lightColor = Color(0xFFD8E7DE),
+        darkColor = Color(0xFF10251F)
     ),
     DAWN(
         value = "dawn",
-        label = "暖阳",
-        summary = "橙金与珊瑚暖色撞色",
-        lightColor = Color(0xFFF5E2C8),
-        darkColor = Color(0xFF251A12)
+        label = "橙夜微光",
+        summary = "橙光落入深夜磨砂",
+        imageRes = R.drawable.backdrop_orange_night,
+        lightColor = Color(0xFFE4DCE0),
+        darkColor = Color(0xFF211B27)
     ),
     SUNSET(
         value = "sunset",
-        label = "晚霞",
-        summary = "粉红、橘光与暮紫撞色",
-        lightColor = Color(0xFFF2D9E0),
-        darkColor = Color(0xFF251522)
+        label = "粉汐",
+        summary = "粉色晚霞与温柔海潮",
+        imageRes = R.drawable.backdrop_pink_tide,
+        lightColor = Color(0xFFEDD5E1),
+        darkColor = Color(0xFF281C31)
     ),
     MORNING(
         value = "morning",
-        label = "晨光",
-        summary = "天蓝、桃光与淡紫撞色",
-        lightColor = Color(0xFFE5EDF0),
-        darkColor = Color(0xFF151D28)
+        label = "竹间雾",
+        summary = "薄雾竹影，清淡留白",
+        imageRes = R.drawable.backdrop_bamboo_cloud,
+        lightColor = Color(0xFFE9ECE5),
+        darkColor = Color(0xFF17221D)
     ),
     OCEAN(
         value = "ocean",
-        label = "星空",
-        summary = "星蓝、紫罗兰与深靛撞色",
-        lightColor = Color(0xFFD8E1F2),
-        darkColor = Color(0xFF0E1628)
+        label = "日照丹峰",
+        summary = "青蓝山色映衬丹红峰顶",
+        imageRes = R.drawable.backdrop_red_peak,
+        lightColor = Color(0xFFD3E0E5),
+        darkColor = Color(0xFF101D27)
     ),
     RAIN(
         value = "rain",
-        label = "听雨",
-        summary = "雨青、雾蓝与深灰蓝撞色",
-        lightColor = Color(0xFFDCE8EC),
-        darkColor = Color(0xFF111D24)
-    ),
-    LAVENDER(
-        value = "lavender",
-        label = "雪梅",
-        summary = "梅粉、雪紫与深莓色撞色",
-        lightColor = Color(0xFFF2E6ED),
-        darkColor = Color(0xFF211821)
-    ),
-    STONE(
-        value = "stone",
-        label = "静夜",
-        summary = "石灰、暗紫与深夜蓝撞色",
-        lightColor = Color(0xFFE2E4EA),
-        darkColor = Color(0xFF15161D)
+        label = "浮金",
+        summary = "金灰浮光，细腻磨砂",
+        imageRes = R.drawable.backdrop_golden_mist,
+        lightColor = Color(0xFFE4DED0),
+        darkColor = Color(0xFF28251F)
     );
 
     /** 当前明暗模式下实际生效的底色；「无」返回 null，表示不改页面底色 */
@@ -85,8 +75,11 @@ enum class BackdropStyle(
         if (this == NONE) null else if (dark) darkColor else lightColor
 
     companion object {
-        fun fromValue(value: String?): BackdropStyle =
-            entries.firstOrNull { it.value.equals(value?.trim(), ignoreCase = true) } ?: NONE
+        fun fromValue(value: String?): BackdropStyle = when (value?.trim()?.lowercase()) {
+            "lavender" -> SUNSET
+            "stone" -> RAIN
+            else -> entries.firstOrNull { it.value.equals(value?.trim(), ignoreCase = true) } ?: NONE
+        }
 
         /** 主题设置页的可选项，顺序与枚举声明一致 */
         fun settingOptions(): List<ThemeSettingOption> =

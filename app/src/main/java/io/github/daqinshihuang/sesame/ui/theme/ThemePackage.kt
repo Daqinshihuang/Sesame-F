@@ -254,13 +254,13 @@ private val floatingNavSetting: ThemeSettingDefinition =
 private val monetSetting: ThemeSettingDefinition =
     defaultThemeSettings.first { it.binding == BINDING_MONET }
 
-/** 内置主题共用的「背景色」：页面底色带色调后，液态玻璃才有可衬托的背景 */
+/** 内置主题共用的六套壁纸：可见背景与卡片、底栏共用同一采样源。 */
 private val backdropSetting: ThemeSettingDefinition = ThemeSettingDefinition(
     key = "backdrop",
     binding = BINDING_BACKDROP_STYLE,
     type = ThemeSettingType.CHOICE,
-    title = "背景色",
-    summary = "页面底色；有底色衬托，液态玻璃的磨砂与折射更明显",
+    title = "背景",
+    summary = "选择内置壁纸，衬托卡片与底栏的液态玻璃",
     options = BackdropStyle.settingOptions(),
     defaultValue = BackdropStyle.NONE.value
 )
