@@ -77,6 +77,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -811,30 +812,45 @@ fun MainScreen(activity: MiuixMainActivity) {
                             }
                         )
                 ) {
-                    if (selectedTab == 1) {
-                        // 日志 tab：直接全屏嵌入日志查看页（横向分类条 + 日志列表），
-                        // 自管理滚动，不套外层 verticalScroll；embedded 模式不再重复预留状态栏
-                        ThemeSectionFontScale("logs") {
-                            LogScreen(
-                                activity, LogType.RUNTIME, embedded = true,
-                                bottomInset = (if (floatingNav) 88.dp else 12.dp) + navBarInset
-                            )
-                        }
-                    } else {
-                        Column(
-                            Modifier
-                                .fillMaxSize()
-                                .verticalScroll(rememberScrollState(), enabled = !configDragging)
-                                .padding(horizontal = 16.dp, vertical = 12.dp)
-                                // 悬浮底栏时留出高度，最后一项不会被永久遮住；
-                                // 滚动过程中内容从底栏下方穿过，形成玻璃透视区
-                                .padding(bottom = (if (floatingNav) 88.dp else 12.dp) + navBarInset)
-                        ) {
-                            ThemeSectionFontScale(when (selectedTab) { 0 -> "home"; 2 -> "config"; else -> "settings" }) {
-                                when (selectedTab) {
-                                    0 -> HomeTab(activity)
-                                    2 -> ConfigTab(activity) { configDragging = it }
-                                    3 -> SettingsTab(activity)
+                    // 切标签时先空出一帧再显示内容：卡面/底栏是简单色块，文字要等字体排版，
+                    // 不拦一下就会看到「卡片先落、文字后落」。
+                    var contentShown by remember { mutableStateOf(false) }
+                    LaunchedEffect(selectedTab) {
+                        contentShown = false
+                        withFrameNanos { }
+                        withFrameNanos { }
+                        contentShown = true
+                    }
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = if (contentShown) 1f else 0f }
+                    ) {
+                        if (selectedTab == 1) {
+                            // 日志 tab：直接全屏嵌入日志查看页（横向分类条 + 日志列表），
+                            // 自管理滚动，不套外层 verticalScroll；embedded 模式不再重复预留状态栏
+                            ThemeSectionFontScale("logs") {
+                                LogScreen(
+                                    activity, LogType.RUNTIME, embedded = true,
+                                    bottomInset = (if (floatingNav) 88.dp else 12.dp) + navBarInset
+                                )
+                            }
+                        } else {
+                            Column(
+                                Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState(), enabled = !configDragging)
+                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                                    // 悬浮底栏时留出高度，最后一项不会被永久遮住；
+                                    // 滚动过程中内容从底栏下方穿过，形成玻璃透视区
+                                    .padding(bottom = (if (floatingNav) 88.dp else 12.dp) + navBarInset)
+                            ) {
+                                ThemeSectionFontScale(when (selectedTab) { 0 -> "home"; 2 -> "config"; else -> "settings" }) {
+                                    when (selectedTab) {
+                                        0 -> HomeTab(activity)
+                                        2 -> ConfigTab(activity) { configDragging = it }
+                                        3 -> SettingsTab(activity)
+                                    }
                                 }
                             }
                         }
