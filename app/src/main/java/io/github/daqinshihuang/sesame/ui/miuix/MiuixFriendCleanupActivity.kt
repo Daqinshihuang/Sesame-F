@@ -135,7 +135,7 @@ fun FriendCleanupScreen(activity: MiuixFriendCleanupActivity) {
                 )
             }
         },
-        containerColor = MiuixTheme.colorScheme.surface
+        containerColor = pageContainerColor()
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (shownPending == null || shownPending!!.isEmpty()) {

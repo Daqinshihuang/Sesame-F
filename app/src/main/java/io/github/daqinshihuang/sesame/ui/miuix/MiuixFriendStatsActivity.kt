@@ -214,7 +214,7 @@ fun FriendStatsScreen(activity: MiuixFriendStatsActivity) {
                 )
             }
         },
-        containerColor = MiuixTheme.colorScheme.surface
+        containerColor = pageContainerColor()
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             // ── 排序 ────────────────────────────────────────────────

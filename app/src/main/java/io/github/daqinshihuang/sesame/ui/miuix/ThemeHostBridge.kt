@@ -93,7 +93,7 @@ fun ThemeDeclarativePageHost(
     val frameworkInjection = activity.frameworkInjection
     val frameworkRoot = activity.frameworkRoot
     val buildState = githubBuildState.value
-    val dark = LocalHostThemeStyle.current?.dark ?: (MiuixTheme.colorScheme.surface.luminance() < 0.35f)
+    val dark = LocalHostThemeStyle.current?.dark ?: uiIsDark()
 
     val basePages = remember(statisticsPages) {
         statisticsPages.map { it.toIllustratedPage(emptyMap()) }
@@ -441,11 +441,10 @@ private fun buildEnvironmentRows(
 @Composable
 fun ThemeSectionFontScale(section: String, content: @Composable () -> Unit) {
     val d = LocalDensity.current
-    val fontScale = ThemePrefs.sectionFontScale(section)
-    val uiScale = ThemePrefs.uiScale
-    // UI 比例同时缩放 dp 布局与文字；分界面字体比例只在 UI 比例基础上再缩放文字。
-    val scaled = remember(d, fontScale, uiScale) {
-        Density(d.density * uiScale, d.fontScale * fontScale)
+    // 全局字体比例与 UI 比例已在 MiuixBaseActivity 顶层统一生效，这里只叠加分界面字体倍率。
+    val sectionScale = ThemePrefs.fontPercentFor(ThemePrefs.activeTheme, section) / 100f
+    val scaled = remember(d, sectionScale) {
+        Density(d.density, d.fontScale * sectionScale)
     }
     CompositionLocalProvider(LocalDensity provides scaled) { content() }
 }

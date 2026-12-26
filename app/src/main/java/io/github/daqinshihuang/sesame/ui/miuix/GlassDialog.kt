@@ -16,6 +16,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
+import com.kyant.backdrop.drawBackdrop as kyantDrawBackdrop
+import com.kyant.backdrop.effects.blur as kyantBlur
+import com.kyant.backdrop.effects.colorControls as kyantColorControls
+import com.kyant.backdrop.effects.lens as kyantLens
+import com.kyant.backdrop.highlight.Highlight as KyantHighlight
+import com.kyant.backdrop.shadow.Shadow as KyantShadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -23,6 +30,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -43,7 +51,59 @@ fun GlassDialogCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val scheme = MiuixTheme.colorScheme
-    val dark = scheme.surface.luminance() < 0.35f
+    val dark = uiIsDark()
+    when (currentGlassBackend()) {
+        GlassRenderBackend.NATIVE -> {
+            Box(
+                modifier
+                    .fillMaxWidth()
+                    .shadow(
+                        elevation = 6.dp,
+                        shape = shape,
+                        clip = false,
+                        ambientColor = Color(0x1C000000),
+                        spotColor = Color(0x22000000)
+                    )
+                    .clip(shape)
+                    .background(scheme.surfaceContainer, shape)
+            ) {
+                Column(Modifier.padding(contentPadding), content = content)
+            }
+            return
+        }
+        GlassRenderBackend.KYANT -> {
+            // 弹窗是独立 window，无法采样页面：用当前背景色方案生成 CanvasBackdrop 再走 Kyant 管线
+            val previewSpec = ThemePrefs.backdropStyle.spec(dark)
+                ?: io.github.daqinshihuang.sesame.ui.theme.neutralBackdropSpec(
+                    base = scheme.surface, accent = scheme.primary, dark = dark
+                )
+            val canvasBackdrop = rememberCanvasBackdrop { previewSpec.draw(this) }
+            val fill = if (dark) Color(0xFF121212).copy(alpha = 0.46f) else Color(0xFFFAFAFA).copy(alpha = 0.56f)
+            Box(
+                modifier
+                    .fillMaxWidth()
+                    .kyantDrawBackdrop(
+                        backdrop = canvasBackdrop,
+                        shape = { shape },
+                        effects = {
+                            kyantColorControls(
+                                brightness = if (dark) 0f else 0.18f,
+                                saturation = 1.5f
+                            )
+                            kyantBlur((if (dark) 8f else 12f).dp.toPx())
+                            kyantLens(24.dp.toPx(), 48.dp.toPx(), depthEffect = true)
+                        },
+                        highlight = { KyantHighlight.Plain },
+                        shadow = { KyantShadow(radius = 28.dp, color = Color.Black.copy(alpha = if (dark) 0.42f else 0.16f)) },
+                        onDrawSurface = { drawRect(fill) }
+                    )
+            ) {
+                Column(Modifier.padding(contentPadding), content = content)
+            }
+            return
+        }
+        GlassRenderBackend.LEGACY_MIUIX -> Unit
+    }
     // 深色档用玻璃基底压暗，浅色档用白玻璃；两者都留一点透明度，让弹窗后面的页面透出来
     val fill = if (dark) {
         // 深色档：接近底栏玻璃基底的深灰，保留一点透明度透出页面
@@ -104,9 +164,57 @@ fun GlassPillButton(
     emphasized: Boolean = false
 ) {
     val scheme = MiuixTheme.colorScheme
-    val dark = scheme.surface.luminance() < 0.35f
+    val dark = uiIsDark()
     val shape = RoundedCornerShape(percent = 50)
     val tint = if (emphasized) scheme.primary else scheme.onSurface
+    if (currentGlassBackend() == GlassRenderBackend.KYANT) {
+        val capsule = RoundedCornerShape(percent = 50)
+        val fill = if (emphasized) scheme.primary
+        else if (dark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.46f)
+        Box(
+            modifier
+                .clip(capsule)
+                .background(fill, capsule)
+                .border(
+                    1.dp,
+                    if (emphasized) Color.White.copy(alpha = 0.30f)
+                    else if (dark) Color.White.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.70f),
+                    capsule
+                )
+                .clickable(onClick = onClick)
+                .padding(horizontal = 20.dp, vertical = 9.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = text,
+                fontSize = 14.sp,
+                fontWeight = if (emphasized) FontWeight.Medium else FontWeight.Normal,
+                color = if (emphasized) scheme.onPrimary else scheme.onBackground
+            )
+        }
+        return
+    }
+    if (currentGlassBackend() == GlassRenderBackend.NATIVE) {
+        Box(
+            modifier
+                .clip(shape)
+                .background(
+                    if (emphasized) scheme.primary else scheme.surfaceContainerHigh,
+                    shape
+                )
+                .clickable(onClick = onClick)
+                .padding(horizontal = 20.dp, vertical = 9.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = text,
+                fontSize = 14.sp,
+                fontWeight = if (emphasized) FontWeight.Medium else FontWeight.Normal,
+                color = if (emphasized) scheme.onPrimary else scheme.onSurface
+            )
+        }
+        return
+    }
     val fill = tint.copy(alpha = if (emphasized) 0.14f else if (dark) 0.10f else 0.06f)
     val borderBrush = Brush.verticalGradient(
         if (dark) {

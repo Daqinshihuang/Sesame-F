@@ -33,6 +33,11 @@ import io.github.daqinshihuang.sesame.ui.miuix.liquidGlassMaterial
 import io.github.daqinshihuang.sesame.ui.miuix.LocalLiquidGlassBackdrop
 import io.github.daqinshihuang.sesame.ui.miuix.LiquidGlass
 import io.github.daqinshihuang.sesame.ui.miuix.GlassLevel
+import io.github.daqinshihuang.sesame.ui.miuix.GlassRenderBackend
+import io.github.daqinshihuang.sesame.ui.miuix.cardSurfaceColor
+import io.github.daqinshihuang.sesame.ui.miuix.currentGlassBackend
+import io.github.daqinshihuang.sesame.ui.miuix.uiIsDark
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.ui.graphics.luminance
 
 /**
@@ -306,7 +311,44 @@ fun ThemeActionButton(
 ) {
     val style = LocalHostThemeStyle.current
     if (style == null) {
-        top.yukonga.miuix.kmp.basic.TextButton(text = text, onClick = onClick)
+        // 经典 / 液态玻璃：不套用 Miuix 默认实色按钮（在深色与彩色背景下是一块死板色块），
+        // 与卡片一致共用页面背景，只做半透明胶囊 + 细描边；玻璃主题再叠一层亮边高光。
+        val dark = uiIsDark()
+        val scheme = MiuixTheme.colorScheme
+        val kyant = currentGlassBackend() == GlassRenderBackend.KYANT
+        val shape = RoundedCornerShape(percent = 50)
+        val cardBg = cardSurfaceColor()
+        val fill = when {
+            !enabled -> scheme.onSurface.copy(alpha = 0.06f)
+            primary -> scheme.primary
+            cardBg.alpha < 1f -> cardBg.copy(alpha = (cardBg.alpha + 0.14f).coerceAtMost(0.62f))
+            else -> scheme.surfaceContainerHigh
+        }
+        val fg = when {
+            !enabled -> scheme.onSurface.copy(alpha = 0.40f)
+            primary -> scheme.onPrimary
+            else -> scheme.onBackground
+        }
+        val borderColor = when {
+            primary -> Color.White.copy(alpha = 0.28f)
+            kyant -> if (dark) Color.White.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.70f)
+            else -> if (dark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.55f)
+        }
+        Box(
+            Modifier
+                .clip(shape)
+                .background(fill, shape)
+                .border(1.dp, borderColor, shape)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            BasicText(
+                text = text,
+                style = TextStyle(fontSize = 14.sp, color = fg, fontWeight = FontWeight.Medium),
+                maxLines = 1
+            )
+        }
         return
     }
     val p = style.palette

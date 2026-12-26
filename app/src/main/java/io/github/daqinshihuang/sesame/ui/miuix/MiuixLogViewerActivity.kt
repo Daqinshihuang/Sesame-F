@@ -711,7 +711,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
 
     Scaffold(
         topBar = {},
-        containerColor = MiuixTheme.colorScheme.surface,
+        containerColor = pageContainerColor(),
         // 两种模式都由组件自己处理 inset，Scaffold 不再重复预留
         contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { padding ->
@@ -1047,7 +1047,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                                     Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(16.dp))
-                                        .background(MiuixTheme.colorScheme.surface)
+                                        .background(pageContainerColor())
                                         .padding(6.dp)
                                 ) {
                                     enabledTabs.forEach { tab ->
@@ -1585,6 +1585,7 @@ private fun AccountHeader(account: String, showDivider: Boolean) {
 @Composable
 private fun LogQuickScrollbar(listState: LazyListState, itemCount: Int, onScrollingChanged: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
+    val scrollbarColor = MiuixTheme.colorScheme.onSurface
     var trackHeightPx by remember { mutableIntStateOf(0) }
     Box(
         modifier
@@ -1611,7 +1612,7 @@ private fun LogQuickScrollbar(listState: LazyListState, itemCount: Int, onScroll
             }
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            drawRoundRect(color = Color.Black.copy(alpha = 0.06f), cornerRadius = CornerRadius(6.dp.toPx()))
+            drawRoundRect(color = scrollbarColor.copy(alpha = 0.08f), cornerRadius = CornerRadius(6.dp.toPx()))
             val layout = listState.layoutInfo
             val viewport = layout.viewportEndOffset - layout.viewportStartOffset
             val first = listState.firstVisibleItemIndex +
@@ -1620,7 +1621,7 @@ private fun LogQuickScrollbar(listState: LazyListState, itemCount: Int, onScroll
             val progress = if (itemCount <= 1) 0f else (1f - first / (itemCount - 1)).coerceIn(0f, 1f)
             val top = progress * (size.height - thumbHeight)
             drawRoundRect(
-                color = Color.Black.copy(alpha = 0.28f),
+                color = scrollbarColor.copy(alpha = 0.32f),
                 topLeft = Offset(0f, top),
                 size = Size(size.width, thumbHeight),
                 cornerRadius = CornerRadius(6.dp.toPx())
@@ -1727,7 +1728,7 @@ fun LogTopBar(
     Column(
         Modifier
             .fillMaxWidth()
-            .then(if (transparentBackground) Modifier else Modifier.background(MiuixTheme.colorScheme.surface))
+            .then(if (transparentBackground) Modifier else Modifier.background(pageContainerColor()))
             .then(if (statusBars) Modifier.statusBarsPadding() else Modifier)
     ) {
         Row(

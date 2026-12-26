@@ -960,20 +960,6 @@ fun SettingsTab(activity: MiuixMainActivity, openThemes: () -> Unit, themeName: 
                 onDismiss = { pendingIconHidden = null }
             )
         }
-        var followSystem by remember { mutableStateOf(readUiFollowSystem(activity)) }
-        var darkMode by remember { mutableStateOf(readUiDarkMode(activity)) }
-        BooleanSwitch("深色模式", darkMode) {
-            // 手动切换深色模式时退出「跟随系统」，否则开关看起来没有效果
-            val saved = saveUiMode(activity, darkMode = it, followSystem = false)
-            if (!saved) ToastUtil.show(context, SystemSettingsPolicy.uiModeSaveFailedText())
-            darkMode = it
-            followSystem = false
-            if (SettingsFunctionPolicy.isActivityAlive(activity.isFinishing, activity.isDestroyed)) {
-                activity.window.decorView.post {
-                    runCatching { activity.recreate() }
-                }
-            }
-        }
         var logViewByRun by remember { mutableStateOf(AppConfig.INSTANCE.logViewByRun ?: false) }
         BooleanSwitch("日志查看切换", logViewByRun) {
             AppConfig.INSTANCE.logViewByRun = it
@@ -982,16 +968,6 @@ fun SettingsTab(activity: MiuixMainActivity, openThemes: () -> Unit, themeName: 
             } else {
                 // 写盘失败回滚内存值，开关保持原状态，避免界面与磁盘不一致
                 AppConfig.INSTANCE.logViewByRun = !it
-            }
-        }
-        BooleanSwitch("跟随系统设置", followSystem) {
-            val saved = saveUiMode(activity, followSystem = it)
-            if (!saved) ToastUtil.show(context, SystemSettingsPolicy.uiModeSaveFailedText())
-            followSystem = it
-            if (SettingsFunctionPolicy.isActivityAlive(activity.isFinishing, activity.isDestroyed)) {
-                activity.window.decorView.post {
-                    runCatching { activity.recreate() }
-                }
             }
         }
         var keepWifiOnWake by remember { mutableStateOf(AppConfig.INSTANCE.keepWifiOnWake ?: true) }

@@ -145,7 +145,7 @@ fun AccountSwitchScreen(activity: MiuixAccountSwitchActivity) {
                 onBack = { activity.finish() }
             )
         },
-        containerColor = MiuixTheme.colorScheme.surface
+        containerColor = pageContainerColor()
     ) { padding ->
         Column(
             Modifier

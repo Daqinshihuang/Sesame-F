@@ -240,7 +240,7 @@ fun TaskScheduleScreen(activity: MiuixTaskScheduleActivity) {
                 onBack = { activity.saveAndFinish() }
             )
         },
-        containerColor = MiuixTheme.colorScheme.surface
+        containerColor = pageContainerColor()
     ) { padding ->
         Column(
             Modifier
@@ -420,7 +420,7 @@ private fun ScheduleEditor(
                 Text(
                     text = "「基础」勾选后会把所有任务跑一遍",
                     modifier = Modifier.padding(start = 24.dp, top = 2.dp),
-                    color = androidx.compose.ui.graphics.Color.Gray
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                 )
             }
         }

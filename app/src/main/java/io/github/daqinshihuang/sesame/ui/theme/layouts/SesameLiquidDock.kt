@@ -1,6 +1,7 @@
 package io.github.daqinshihuang.sesame.ui.theme.layouts
 
 import io.github.daqinshihuang.sesame.ui.miuix.*
+import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -52,12 +53,11 @@ internal fun SesameLiquidDock(
     modifier: Modifier = Modifier
 ) {
     val dark = CrystalTheme.colorScheme.surface.luminance() < .35f
-    val level = packLevel
     val selectedState = rememberUpdatedState(selectedIndex)
     val select = rememberUpdatedState(onSelect)
-    val glass = level != GlassLevel.OFF && android.os.Build.VERSION.SDK_INT >= 31
-    val strength = if (level == GlassLevel.ENHANCED && LiquidGlass.supported)
-        packRefraction.dp / 24f else 0f
+    // 悬浮底栏默认统一使用液态玻璃；主题 fixedBindings 显式声明 floatingNavGlass=false 才关闭
+    val glass = ThemePrefs.floatingNavGlassEnabled && android.os.Build.VERSION.SDK_INT >= 31
+    val strength = if (glass && LiquidGlass.supported) packRefraction.dp / 24f else 0f
     LiquidBottomTabs(
         selectedTabIndex = remember { { selectedState.value } },
         onTabSelected = { if (selectedState.value != it) select.value(it) },
@@ -67,7 +67,8 @@ internal fun SesameLiquidDock(
         isLightTheme = !dark,
         accentColor = CrystalTheme.colorScheme.primary,
         glass = glass,
-        refraction = strength
+        refraction = strength,
+        staticGlass = glass
     ) {
         destinations.forEachIndexed { index, item ->
             val active = selectedIndex == index

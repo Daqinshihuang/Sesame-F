@@ -584,7 +584,7 @@ fun SelectionEditContent(
             )
             }
         },
-        containerColor = MiuixTheme.colorScheme.surface
+        containerColor = pageContainerColor()
     ) { padding ->
         Column(
             modifier = Modifier

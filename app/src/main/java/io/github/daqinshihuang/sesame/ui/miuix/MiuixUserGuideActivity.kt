@@ -61,7 +61,7 @@ private fun UserGuideScreen(activity: MiuixUserGuideActivity) {
 
     Scaffold(
         topBar = { LogTopBar(title = "使用说明", onBack = { activity.finish() }) },
-        containerColor = MiuixTheme.colorScheme.surface
+        containerColor = pageContainerColor()
     ) { padding ->
         Column(
             Modifier

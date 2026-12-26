@@ -370,21 +370,24 @@ class ThemeParserTest {
         assertFalse(BuiltInClassicTheme.isDeclarative)
         assertFalse(BuiltInLiquidGlassTheme.isDeclarative)
         assertEquals("off", BuiltInClassicTheme.fixedBindings[BINDING_GLASS_LEVEL])
-        assertNull(BuiltInLiquidGlassTheme.fixedBindings[BINDING_GLASS_LEVEL])
+        assertEquals("false", BuiltInClassicTheme.fixedBindings[BINDING_FLOATING_NAV])
+        assertEquals("false", BuiltInClassicTheme.fixedBindings[BINDING_MONET])
+        assertEquals("enhanced", BuiltInLiquidGlassTheme.fixedBindings[BINDING_GLASS_LEVEL])
+        assertEquals("false", BuiltInLiquidGlassTheme.fixedBindings[BINDING_MONET])
+        assertEquals("1.1", BuiltInClassicTheme.version)
+        assertEquals("1.1", BuiltInLiquidGlassTheme.version)
 
         assertEquals(
-            listOf("floatingNav", "monet", "backdropStyle"),
+            listOf("backdropStyle"),
             BuiltInClassicTheme.effectiveSettings().map { it.binding }
         )
         assertEquals(
-            listOf("floatingNav", "monet", "backdropStyle", "glassLevel", "glassRefraction"),
+            listOf("floatingNav", "backdropStyle"),
             BuiltInLiquidGlassTheme.effectiveSettings().map { it.binding }
         )
-        val classicNav = BuiltInClassicTheme.effectiveSettings().first { it.binding == BINDING_FLOATING_NAV }
-        assertEquals("false", classicNav.defaultValue)
-        val glass = BuiltInLiquidGlassTheme.effectiveSettings().first { it.binding == BINDING_GLASS_LEVEL }
-        assertEquals(listOf("standard", "enhanced"), glass.options.map { it.value })
-        assertEquals("enhanced", glass.defaultValue)
+        assertTrue(BuiltInClassicTheme.effectiveSettings().none { it.binding == BINDING_GLASS_LEVEL })
+        assertTrue(BuiltInLiquidGlassTheme.effectiveSettings().none { it.binding == BINDING_GLASS_LEVEL })
+        assertTrue(BuiltInLiquidGlassTheme.effectiveSettings().none { it.binding == BINDING_GLASS_REFRACTION })
         // 背景色：经典默认「无」，液态玻璃默认「雾青」，让玻璃有底色可衬托
         val classicBackdrop = BuiltInClassicTheme.effectiveSettings().first { it.binding == BINDING_BACKDROP_STYLE }
         assertEquals(BackdropStyle.NONE.value, classicBackdrop.defaultValue)
@@ -403,6 +406,36 @@ class ThemeParserTest {
         assertNotNull(BackdropStyle.MIST.color(false))
         assertNotNull(BackdropStyle.MIST.color(true))
         assertNotEquals(BackdropStyle.MIST.color(false), BackdropStyle.MIST.color(true))
+    }
+
+    @Test
+    fun fixedBindingsParseSerializeAndValidate() {
+        val pkg = ThemeParser.parse("""
+            {"schema":2,"id":"a","name":"A",
+             "settings":[{"key":"floatingNav","binding":"floatingNav","type":"boolean","title":"悬浮底栏","default":false}],
+             "fixedBindings":{"monet":false,"glassLevel":"enhanced","glassRefraction":"weak","classicTextStyle":"theme","logCategoryStyle":"tabs"},
+             "pages":{"home":{"type":"text","text":"x"}}}
+        """.trimIndent(), "3.9.1")
+        assertEquals("false", pkg.fixedBindings["monet"])
+        assertEquals("enhanced", pkg.fixedBindings["glassLevel"])
+        assertEquals("weak", pkg.fixedBindings["glassRefraction"])
+        assertEquals("theme", pkg.fixedBindings["classicTextStyle"])
+        val restored = ThemeParser.parse(ThemeParser.toJson(pkg), "3.9.1")
+        assertEquals(pkg.fixedBindings, restored.fixedBindings)
+        assertEquals(FONT_SETTINGS_STYLE_COMBINED, restored.fontSettingsStyle)
+
+        expectFail("不支持") {
+            ThemeParser.parse("""{"schema":2,"id":"a","name":"A","fixedBindings":{"unknown":"x"},"pages":{"home":{"type":"text","text":"x"}}}""")
+        }
+        expectFail("不能重复") {
+            ThemeParser.parse("""{"schema":2,"id":"a","name":"A","settings":[{"key":"floatingNav","binding":"floatingNav","type":"boolean","title":"底栏"}],"fixedBindings":{"floatingNav":true},"pages":{"home":{"type":"text","text":"x"}}}""")
+        }
+        expectFail("取值不合法") {
+            ThemeParser.parse("""{"schema":2,"id":"a","name":"A","fixedBindings":{"glassLevel":"ultra"},"pages":{"home":{"type":"text","text":"x"}}}""")
+        }
+        expectFail("true / false") {
+            ThemeParser.parse("""{"schema":2,"id":"a","name":"A","fixedBindings":{"monet":"yes"},"pages":{"home":{"type":"text","text":"x"}}}""")
+        }
     }
 
     private fun expectFail(expectedPart: String, block: () -> Unit) {

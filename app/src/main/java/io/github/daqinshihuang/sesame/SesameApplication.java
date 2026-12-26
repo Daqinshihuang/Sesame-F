@@ -11,6 +11,7 @@ import io.github.daqinshihuang.sesame.util.Log;
 import io.github.libxposed.service.XposedService;
 import io.github.libxposed.service.XposedServiceHelper;
 import io.github.daqinshihuang.sesame.ui.HostBridge;
+import io.github.daqinshihuang.sesame.ui.theme.BundledThemeInstaller;
 
 /**
  * 模块自身 App 进程的 Application。
@@ -33,6 +34,8 @@ public class SesameApplication extends Application implements XposedServiceHelpe
         super.onCreate();
         installCrashLogger();
         cleanRetiredSecKillSilence();
+        // 共存测试包内置示例主题：assets 中有 bundled_themes 时自动导入（正式包无该目录，直接跳过）
+        BundledThemeInstaller.ensureInstalled(this);
         XposedServiceHelper.registerListener(this);
         // 首次启动先配对：此时宿主多半没在跑，进前台时 MiuixMainActivity 会再试一次
         HostBridge.ensurePaired(this);

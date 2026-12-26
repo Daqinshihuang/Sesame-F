@@ -16,8 +16,13 @@ import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import io.github.daqinshihuang.sesame.ui.theme.BackdropStyle
 import io.github.daqinshihuang.sesame.ui.theme.ThemeBackgroundImage
 import io.github.daqinshihuang.sesame.ui.theme.LocalHostThemeStyle
+import io.github.daqinshihuang.sesame.ui.theme.neutralBackdropSpec
+import androidx.compose.ui.draw.drawBehind
+import com.kyant.backdrop.backdrops.layerBackdrop as kyantLayerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop as rememberKyantLayerBackdrop
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Box
@@ -25,6 +30,8 @@ import androidx.compose.foundation.background
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
@@ -69,24 +76,21 @@ open class MiuixBaseActivity : AppCompatActivity() {
             // 外观偏好：Monet 动态取色（Android 12+，跟随系统壁纸）
             LaunchedEffect(Unit) { LiquidGlass.ensureLoaded(this@MiuixBaseActivity) }
             val fontScale = ThemePrefs.fontScale
+            val uiScale = ThemePrefs.uiScale
             // 主题管理页固定经典样式，避免主题包异常时管理入口本身被影响
             val classicOnly = this@MiuixBaseActivity is MiuixThemeActivity
             val classicTextStyle = if (classicOnly) "classic" else ThemePrefs.classicTextStyle
-            val monet = LiquidGlass.monetEnabled && LiquidGlass.monetSupported
-            val followSystem = preferUiFollowSystem()
-            val colorSchemeMode = when {
-                followSystem ->
-                    if (monet) ColorSchemeMode.MonetSystem else ColorSchemeMode.System
-                preferUiDarkMode() ->
-                    if (monet) ColorSchemeMode.MonetDark else ColorSchemeMode.Dark
-                else ->
-                    if (monet) ColorSchemeMode.MonetLight else ColorSchemeMode.Light
-            }
+            // 动态取色与主题背景色/强调色冲突，已从内置主题与示例移除，统一使用主题自身配色
+            val systemDark = (LocalConfiguration.current.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+            // 深浅色按「当前主题自己的设置」决定：双模式主题可在主题设置里选跟随系统/浅色/深色，
+            // 单模式主题由主题包 colorMode 固定（例如只有深色设计的深海极光）。
+            val darkTheme = ThemePrefs.isDarkFor(ThemePrefs.activeTheme, systemDark)
+            val colorSchemeMode = if (darkTheme) ColorSchemeMode.Dark else ColorSchemeMode.Light
             val controller = remember(colorSchemeMode) {
                 ThemeController(colorSchemeMode = colorSchemeMode)
             }
             MiuixTheme(controller) {
-                val darkTheme = isDarkTheme()
             val colors = controller.currentColors()
                 val threeButtonNav = isThreeButtonNavigation()
                 val adaptedColors = if (threeButtonNav) {
@@ -145,18 +149,84 @@ open class MiuixBaseActivity : AppCompatActivity() {
                 } else {
                     adaptedColors
                 }
-                // 内置主题选的背景色：只替换页面底色，卡片仍用 surfaceContainer，
-                // 页面有了带色调的底，液态玻璃的磨砂/折射才有可衬托的背景。
-                // 三键导航下页面底色必须对齐系统栏纯黑/纯白，否则又会出现分界线，故不叠加。
-                val backdropColor = if (threeButtonNav) null else ThemePrefs.backdropStyle.color(darkTheme)
-                val themedColors = if (backdropColor != null && hostStyle == null) {
-                    finalColors.copy(background = backdropColor, surface = backdropColor)
-                } else {
-                    finalColors
+                // 主题玻璃后端：管理/例外页面固定使用原生经典样式
+                val glassBackend = backendForThemeId(ThemePrefs.activeTheme.id)
+                // 内置主题选的背景色：渐变+柔光画在根层，脚手架底透明，卡片仍用独立表面
+                // 三键导航下页面底色必须对齐系统栏纯黑/纯白，否则又会出现分界线，故不叠加渐变。
+                val backdropStyle = if (threeButtonNav || hostStyle != null) BackdropStyle.NONE else ThemePrefs.backdropStyle
+                val chosenBackdropSpec = backdropStyle.spec(darkTheme)
+                // 内置液态玻璃即使选「无」，也用主题表面色 + 淡氛围光作为默认底，避免纯色平涂让玻璃完全不可见
+                val kyantDefaultSpec = if (glassBackend == GlassRenderBackend.KYANT && chosenBackdropSpec == null &&
+                    !threeButtonNav && hostStyle == null
+                ) {
+                    neutralBackdropSpec(
+                        base = finalColors.surface,
+                        accent = finalColors.primary,
+                        dark = darkTheme
+                    )
+                } else null
+                val backdropSpec = chosenBackdropSpec ?: kyantDefaultSpec
+                val bgSurface = if (backdropSpec != null) backdropStyle.surface(darkTheme) else ComposeColor.Unspecified
+                val bgSurfaceHigh = if (backdropSpec != null) backdropStyle.surfaceHigh(darkTheme) else ComposeColor.Unspecified
+                val bgAccent = if (backdropSpec != null) backdropStyle.accent(darkTheme) else ComposeColor.Unspecified
+                val hasBgSurface = bgSurface != ComposeColor.Unspecified
+                val hasBgAccent = bgAccent != ComposeColor.Unspecified
+                val onAccent = backdropStyle.onAccent(darkTheme)
+                val textPrimary = if (darkTheme) ComposeColor(0xFFF4F7FA) else ComposeColor(0xFF141C24)
+                val textSecondary = if (darkTheme) ComposeColor(0xFFD6E0EA) else ComposeColor(0xFF3D4854)
+                val textMuted = if (darkTheme) ComposeColor(0xFFB4C0CD) else ComposeColor(0xFF586472)
+                var merged = finalColors
+                if (hasBgAccent) {
+                    val accentContainer = bgAccent.copy(alpha = if (darkTheme) 0.30f else 0.16f)
+                    merged = merged.copy(
+                        // 只把主强调色换成背景配套色；secondary 保持中性/主题默认，
+                        // 否则开关「开」与「关」轨道都会变成同一个强调色，看不出状态变化。
+                        primary = bgAccent,
+                        onPrimary = onAccent,
+                        primaryVariant = bgAccent,
+                        onPrimaryVariant = onAccent,
+                        primaryContainer = accentContainer,
+                        secondaryContainer = accentContainer,
+                        tertiaryContainer = accentContainer,
+                        sliderKeyPoint = bgAccent
+                    )
                 }
+                if (hasBgSurface) {
+                    merged = merged.copy(
+                        background = bgSurface,
+                        surface = bgSurface,
+                        surfaceVariant = bgSurface,
+                        surfaceContainer = bgSurface,
+                        surfaceContainerHigh = bgSurfaceHigh,
+                        surfaceContainerHighest = bgSurfaceHigh
+                    )
+                }
+                // 非主题自带配色页面统一高对比文字色，避免默认主题色在深色/彩色背景下看不清
+                if (hostStyle == null) {
+                    merged = merged.copy(
+                        error = if (darkTheme) ComposeColor(0xFFFF8A80) else ComposeColor(0xFFC62828),
+                        onError = if (darkTheme) ComposeColor(0xFF4A0906) else ComposeColor.White,
+                        onBackground = textPrimary,
+                        onBackgroundVariant = textSecondary,
+                        onSurface = textPrimary,
+                        onSurfaceSecondary = textSecondary,
+                        onSurfaceVariantSummary = textMuted,
+                        onSurfaceVariantActions = textSecondary,
+                        onSurfaceContainer = textPrimary,
+                        onSurfaceContainerVariant = textSecondary,
+                        onSurfaceContainerHigh = textPrimary,
+                        onSurfaceContainerHighest = textPrimary,
+                        onPrimaryContainer = textPrimary,
+                        onSecondaryContainer = textPrimary,
+                        onTertiaryContainer = textPrimary,
+                        outline = textMuted.copy(alpha = 0.45f),
+                        dividerLine = textMuted.copy(alpha = 0.28f)
+                    )
+                }
+                val themedColors = merged
                 // 外层保留 controller 提供的 ColorSchemeMode，避免 Monet 等组件失去主题模式。
                 MiuixTheme(themedColors) {
-                    val systemBarColor = (hostStyle?.palette?.background ?: MiuixTheme.colorScheme.surface).toArgb()
+                    val systemBarColor = (backdropSpec?.base ?: hostStyle?.palette?.background ?: MiuixTheme.colorScheme.surface).toArgb()
                     LaunchedEffect(systemBarColor, darkTheme) {
                         // 状态栏保持与页面同色；三键导航栏改为透明悬浮，
                         // 让页面底色/内容直接延伸到系统按键下方（按键浮在内容之上）。
@@ -179,36 +249,73 @@ open class MiuixBaseActivity : AppCompatActivity() {
                     val cardBackdrop = rememberLayerBackdrop(backgroundColor = pageBackground)
                     // 当前主题自己的字体大小：缩放全部界面文字（首页、日志、配置、设置项与弹窗）
                     val density = LocalDensity.current
-                    val scaledDensity = remember(density, fontScale) {
-                        Density(density.density, density.fontScale * fontScale)
+                    // UI 比例与全局字体比例在 Activity 顶层统一生效：主界面、底栏、弹窗与所有子页面整体缩放；
+                    // 分界面字体倍率再由 ThemeSectionFontScale 叠加。
+                    val scaledDensity = remember(density, fontScale, uiScale) {
+                        Density(density.density * uiScale, density.fontScale * fontScale)
+                    }
+                    // 内置液态玻璃的卡片采样层：录制页面底（渐变或主题默认色），子页面与弹窗内卡片共用
+                    val pageBg = if (backdropSpec != null) backdropSpec.base else MiuixTheme.colorScheme.surface
+                    val kyantCardBackdrop = if (glassBackend == GlassRenderBackend.KYANT) {
+                        rememberKyantLayerBackdrop()
+                    } else {
+                        null
                     }
                     // 全局移除点按波纹/指示气泡：Miuix 组件读取 LocalIndication.current，
                     // 在内层主题内提供 NoIndication，让底栏与界面的点按反馈更纯净，贴近 c001apk。
                     CompositionLocalProvider(
                         LocalDensity provides scaledDensity,
+                        LocalPageBackdropActive provides (backdropSpec != null),
+                        LocalGlassRenderBackend provides glassBackend,
+                        LocalUiDarkMode provides darkTheme,
+                        LocalKyantCardBackdrop provides kyantCardBackdrop,
                         LocalLiquidGlassBackdrop provides cardBackdrop,
                         LocalIndication provides NoIndication,
                         LocalHostThemeStyle provides hostStyle
                     ) {
                         Box(Modifier.fillMaxSize()) {
-                            if (hostStyle != null) {
-                                ThemeBackgroundImage(
-                                    filePath = hostStyle.backgroundPath,
-                                    modifier = Modifier.fillMaxSize(),
-                                    fallbackColor = hostStyle.palette.background
-                                )
-                                if (hostStyle.dark) {
+                            when {
+                                hostStyle != null -> {
+                                    ThemeBackgroundImage(
+                                        filePath = hostStyle.backgroundPath,
+                                        modifier = Modifier.fillMaxSize(),
+                                        fallbackColor = hostStyle.palette.background
+                                    )
+                                    if (hostStyle.dark) {
+                                        Box(
+                                            Modifier
+                                                .fillMaxSize()
+                                                .background(
+                                                    Brush.verticalGradient(
+                                                        listOf(
+                                                            hostStyle.tokens.darkScrimTop,
+                                                            hostStyle.tokens.darkScrimBottom
+                                                        )
+                                                    )
+                                                )
+                                        )
+                                    }
+                                }
+                                backdropSpec != null -> {
+                                    val spec = backdropSpec
                                     Box(
                                         Modifier
                                             .fillMaxSize()
-                                            .background(
-                                                Brush.verticalGradient(
-                                                    listOf(
-                                                        hostStyle.tokens.darkScrimTop,
-                                                        hostStyle.tokens.darkScrimBottom
-                                                    )
-                                                )
+                                            .then(
+                                                if (kyantCardBackdrop != null) {
+                                                    Modifier.kyantLayerBackdrop(kyantCardBackdrop)
+                                                } else Modifier
                                             )
+                                            .drawBehind { spec.draw(this) }
+                                    )
+                                }
+                                kyantCardBackdrop != null -> {
+                                    // 液态玻璃「无」背景色：录制主题默认页面底，供卡片磨砂采样
+                                    Box(
+                                        Modifier
+                                            .fillMaxSize()
+                                            .kyantLayerBackdrop(kyantCardBackdrop)
+                                            .background(pageBg)
                                     )
                                 }
                             }
@@ -238,11 +345,6 @@ open class MiuixBaseActivity : AppCompatActivity() {
     }
 
     private fun isDarkTheme(): Boolean = isAppInDarkMode(this)
-
-    // 独立界面进程可能无法写入宿主共享目录里的 appConfig.json：只有写失败才退化到 UI 私有副本
-    private fun preferUiFollowSystem(): Boolean = readUiFollowSystem(this)
-
-    private fun preferUiDarkMode(): Boolean = readUiDarkMode(this)
 
     private fun isThreeButtonNavigation(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return true
@@ -309,12 +411,10 @@ fun saveUiMode(context: Context, darkMode: Boolean? = null, followSystem: Boolea
 
 fun isAppInDarkMode(context: Context): Boolean {
     val app = context.applicationContext
-    val followSystem = readUiFollowSystem(context)
-    return if (followSystem) {
-        (app.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-    } else {
-        readUiDarkMode(context)
-    }
+    val systemDark = (app.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+        Configuration.UI_MODE_NIGHT_YES
+    // 深浅色按当前主题自己的显示模式设置决定
+    return ThemePrefs.isDarkForActive(app, systemDark)
 }
 
 /**

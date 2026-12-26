@@ -75,7 +75,7 @@ private fun UpdateLogScreen(activity: MiuixUpdateLogActivity) {
 
     Scaffold(
         topBar = { LogTopBar(title = "更新记录", onBack = { activity.finish() }) },
-        containerColor = MiuixTheme.colorScheme.surface
+        containerColor = pageContainerColor()
     ) { padding ->
         if (!loaded) {
             Box(

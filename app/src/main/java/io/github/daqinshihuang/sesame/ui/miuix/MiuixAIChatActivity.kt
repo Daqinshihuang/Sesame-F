@@ -341,7 +341,7 @@ private fun AIChatScreen(activity: MiuixAIChatActivity) {
                 }
             )
         },
-        containerColor = MiuixTheme.colorScheme.surface
+        containerColor = pageContainerColor()
     ) { padding ->
         Column(
             Modifier

@@ -640,7 +640,7 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                 )
             }
         },
-        containerColor = MiuixTheme.colorScheme.surface
+        containerColor = pageContainerColor()
     ) { padding ->
         Column(
             Modifier
