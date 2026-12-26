@@ -41,6 +41,36 @@ final class AntForestEnergy {
 
     private final AntForestV2 host;
 
+    /**
+     * 本轮收能量被跳过的首个原因（空串表示没有跳过）。
+     * <p>收能量各入口的 return 分支很多，过去全靠 `Log.i` 写调试日志，运行日志里等于静默：
+     * 首页异常包、好友榜失败、闸门拦截都只表现为「本轮完成」却一克没收到。
+     * 这里统一记下第一条原因，由宿主在收尾时打一条明确结论。
+     */
+    private static volatile String firstSkipReason = "";
+
+    /** 本轮是否已打过「收取请求被闸门拦下」的日志，避免几十个好友刷屏。 */
+    private static volatile boolean gateDeniedLogged = false;
+
+    /** 记录一条跳过原因（只保留本轮第一条），供收尾小结使用。 */
+    static void noteSkipReason(String reason) {
+        if (reason == null || reason.trim().isEmpty() || !firstSkipReason.isEmpty()) {
+            return;
+        }
+        firstSkipReason = reason.trim();
+    }
+
+    /** 本轮跳过原因：没有跳过时返回空串。 */
+    static String skipReason() {
+        return firstSkipReason;
+    }
+
+    /** 每轮开头清空跳过原因。 */
+    static void resetSkipReason() {
+        firstSkipReason = "";
+        gateDeniedLogged = false;
+    }
+
     /** 抢点时段（蹲点集中触发）临时放开的森林子任务并发上限，与 SystemChildTaskExecutor 对齐 */
     private static final int BOOST_CHILD_TASK_THREADS =
             io.github.daqinshihuang.sesame.data.task.SystemChildTaskExecutor.BOOST_CHILD_TASK_THREADS;
@@ -332,6 +362,12 @@ final class AntForestEnergy {
     JSONObject collectSelfEnergy() {
         try {
             JSONObject selfHomeObject = querySelfHome();
+            // 空对象/缺 now 都是异常应答（闸门拦截、RPC 降级或网络错误包）：未熔断时重试一次，
+            // 否则一个异常包就会让本轮自己能量静默漏收
+            if ((selfHomeObject == null || !selfHomeObject.has("now")) && !ForestRequestGate.isStopped()) {
+                Log.record("收取自己能量⚠️首页应答异常[" + describeHome(selfHomeObject) + "]#重试一次");
+                selfHomeObject = querySelfHome();
+            }
             if (selfHomeObject != null) {
                 if (AntForestGame.isWhackMoleClosed()) {
                     JSONObject propertiesObject = selfHomeObject.optJSONObject("properties");
@@ -355,7 +391,26 @@ final class AntForestEnergy {
         } catch (Throwable t) {
             Log.printStackTrace(t);
         }
+        // 两次都没能拿到有效首页：必须写进运行日志，不能只留一句「本轮完成」
+        Log.record("收取自己能量⚠️未能拿到有效首页#本轮自己能量未收取");
+        noteSkipReason("自己首页查询失败");
         return null;
+    }
+
+    /** 首页应答的简短描述：用于区分空响应（闸门/降级）、带错误码的业务失败与字段缺失。 */
+    private static String describeHome(JSONObject home) {
+        if (home == null) {
+            return "无响应";
+        }
+        if (home.length() == 0) {
+            return "空响应(请求可能被本地闸门拦下)";
+        }
+        String code = home.optString("resultCode", home.optString("code", ""));
+        String memo = home.optString("memo", home.optString("desc", home.optString("resultDesc", "")));
+        if (!code.isEmpty() || !memo.isEmpty()) {
+            return code + "/" + memo;
+        }
+        return "缺少now与resultCode";
     }
 
     /** 今天是否已确认被森林处罚（USER_HAS_BEEN_PUNISHED）：处罚期间收取/浇水都必然失败 */
@@ -402,6 +457,9 @@ final class AntForestEnergy {
         if (ForestCollectPolicy.shouldSkipCollect(AntForestV2.hasErrorWait,
                 io.github.daqinshihuang.sesame.model.base.TaskCommon.skipForestActionIfRestricted("收能量"),
                 isPunishedToday())) {
+            // 三种跳过原因（本轮已判错 / 森林封禁 / 已确认处罚）必须落到小结里，不能让调用方以为收过了
+            noteSkipReason(AntForestV2.hasErrorWait ? "本轮已判错停止收能量"
+                    : (isPunishedToday() ? "账号已被森林处罚" : "森林封禁"));
             return userHomeObject;
         }
         try {
@@ -410,6 +468,7 @@ final class AntForestEnergy {
                 String memo = userHomeObject.optString("memo", "");
                 if ("USER_HAS_BEEN_PUNISHED".equals(code)) {
                     markPunishedToday(userHomeObject.optString("resultDesc", memo));
+                    noteSkipReason("账号已被森林处罚");
                     return userHomeObject;
                 }
                 if ("302".equals(code) || "NOT_FRIEND".equals(code) || "非好友".equals(memo)) {
@@ -417,13 +476,26 @@ final class AntForestEnergy {
                         Status.flagToday("forest::notFriend::" + userId);
                         Log.forest("[" + UserIdMap.getMaskName(userId) + "]已不是好友，今日不再尝试收取");
                     }
+                    return userHomeObject;
+                }
+                // 以前这里只有 Log.i（调试日志）：运行日志里完全静默，用户只看到「本轮完成」却没收到能量。
+                // 空对象=请求被本地闸门拦下（根本没发出去），其它=服务端业务失败
+                noteSkipReason("主页响应异常[" + describeHome(userHomeObject) + "]");
+                if (Objects.equals(userId, host.selfId)) {
+                    Log.forest("收取自己能量⚠️主页响应异常[" + describeHome(userHomeObject)
+                            + "]#本轮自己能量未收取");
                 }
                 return userHomeObject;
             }
 
             long serverTime = userHomeObject.optLong("now", -1);
             if (!ForestCollectPolicy.isUsableServerTime(serverTime)) {
-                Log.forest("[" + UserIdMap.getMaskName(userId) + "]好友主页无有效时间戳，本轮跳过");
+                if (Objects.equals(userId, host.selfId)) {
+                    Log.forest("收取自己能量⚠️自己主页无有效时间戳，本轮跳过自己能量");
+                    noteSkipReason("自己主页无有效时间戳");
+                } else {
+                    Log.forest("[" + UserIdMap.getMaskName(userId) + "]好友主页无有效时间戳，本轮跳过");
+                }
                 return null;
             }
             boolean isSelf = Objects.equals(userId, host.selfId);
@@ -549,6 +621,11 @@ final class AntForestEnergy {
             if (isCollectEnergy) {
                 JSONArray jaBubbles = userHomeObject.optJSONArray("bubbles");
                 if (jaBubbles == null) {
+                    // 主页缺 bubbles 字段：记原因，避免「没收到」被当成「没有能量」
+                    noteSkipReason("主页缺少bubbles字段[" + UserIdMap.getMaskName(userId) + "]");
+                    if (Objects.equals(userId, host.selfId)) {
+                        Log.forest("收取自己能量⚠️自己主页缺少bubbles字段#本轮自己能量未收取");
+                    }
                     return userHomeObject;
                 }
                 List<Long> bubbleIdList = new ArrayList<>();
@@ -657,10 +734,12 @@ final class AntForestEnergy {
 
     void collectFriendsEnergy(List<String> idList, String getType) {
         if (io.github.daqinshihuang.sesame.model.base.TaskCommon.skipForestActionIfRestricted("收能量")) {
+            noteSkipReason("森林封禁");
             return;
         }
         try {
             if (AntForestV2.hasErrorWait) {
+                noteSkipReason("本轮已判错停止收能量");
                 return;
             }
             collectFriendsEnergy(new JSONObject(AntForestRpcCall.fillUserRobFlag(new JSONArray(idList).toString())), getType);
@@ -671,11 +750,14 @@ final class AntForestEnergy {
 
     void collectFriendsEnergy(JSONObject friendsObject, String getType) {
         if (AntForestV2.hasErrorWait || io.github.daqinshihuang.sesame.model.base.TaskCommon.skipForestActionIfRestricted("收能量")) {
+            noteSkipReason(AntForestV2.hasErrorWait ? "本轮已判错停止收能量" : "森林封禁");
             return;
         }
         try {
             JSONArray jaFriendRanking = friendsObject.optJSONArray("friendRanking");
             if (jaFriendRanking == null) {
+                // 好友榜缺 friendRanking：和「没有好友能量」不是一回事，必须记下来
+                noteSkipReason("好友榜缺少friendRanking字段");
                 return;
             }
             for (int i = 0, len = jaFriendRanking.length(); i < len; i++) {
@@ -895,6 +977,15 @@ final class AntForestEnergy {
                 String reqData = rpcEntity.getRequestData();
                 if (!ForestRequestGate.allow(AntForestRpcCall.requestKey(reqMethod, reqData),
                         AntForestRpcCall.categoryOf(reqMethod, reqData))) {
+                    // 收取请求被闸门拦下（熔断/预算/同 key 超限）时请求根本没发出：
+                    // 记原因并每轮打一条，避免整轮「0 收取却显示完成」
+                    String why = "收取请求被闸门拦下" + (ForestRequestGate.isStopped()
+                            ? "（" + ForestRequestGate.stopDetail() + "）" : "（当日预算或同key上限）");
+                    noteSkipReason(why);
+                    if (!gateDeniedLogged) {
+                        gateDeniedLogged = true;
+                        Log.record("收取能量⏸" + why + "#请求未发出");
+                    }
                     return;
                 }
                 // 命中风控后按账号整体降档：放慢间隔并叠加抖动，避免固定节拍继续撞同一个频率模型
@@ -1063,7 +1154,7 @@ final class AntForestEnergy {
                             Log.i("收取耗时[" + spendTime + "]ms");
                             Toast.show(str);
                         }
-                        AntForestV2.totalCollected += collected;
+                        host.addRoundCollected(collected);
                         Statistics.addData(Statistics.DataType.COLLECTED, collected);
                     } else {
                         Log.forest("一键收取[" + username + "]的能量失败，好友：" + userId + "，气泡：" + newBubbleIdList);
@@ -1108,7 +1199,7 @@ final class AntForestEnergy {
                             Log.i("收取耗时[" + spendTime + "]ms");
                             Toast.show(str);
                         }
-                        AntForestV2.totalCollected += collected;
+                        host.addRoundCollected(collected);
                         Statistics.addData(Statistics.DataType.COLLECTED, collected);
                     } else {
                         Log.forest("收取[" + username + "]的能量失败");
@@ -1272,7 +1363,7 @@ final class AntForestEnergy {
             if ("SUCCESS".equalsIgnoreCase(jo.optString("resultCode"))) {
                 int collectEnergy = jo.optInt("collectEnergy");
                 Log.forest("额外能量🎄收取[" + collectEnergy + "g]");
-                AntForestV2.totalCollected += collectEnergy;
+                host.addRoundCollected(collectEnergy);
                 Statistics.addData(Statistics.DataType.COLLECTED, collectEnergy);
                 return;
             }
@@ -1358,7 +1449,7 @@ final class AntForestEnergy {
             if (collectedEnergy > 0) {
                 String title = scene.equals("FEEDS") ? "绿色医疗" : "电子小票";
                 Log.forest("医疗健康🧾收取[" + title + "]#获得[" + collectedEnergy + "g能量]");
-                AntForestV2.totalCollected += collectedEnergy;
+                host.addRoundCollected(collectedEnergy);
                 Statistics.addData(Statistics.DataType.COLLECTED, collectedEnergy);
                 return true;
             }

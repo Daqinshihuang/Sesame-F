@@ -10,6 +10,8 @@ package io.github.daqinshihuang.sesame.model.task.antForest;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import android.os.Looper;
+
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -496,6 +498,23 @@ final class MultiplierCardPlanner {
         JSONObject result = consumeProp(item, secondConfirm);
         for (int retry = 1; retry <= VERIFY_RETRY_TIMES && MessageUtil.isSecurityVerify(result); retry++) {
             if (ForestRequestGate.isStopped()) {
+                break;
+            }
+            /*
+             * 滑块已经判定「多次失败、放弃本轮」时不再重发：重发只会再弹一次验证、
+             * 再滑一次，既滑不过去又把风控分推高。等冷却结束后的下一轮重新验证。
+             */
+            if (io.github.daqinshihuang.sesame.hook.PuzzleCaptchaSolver.isVerifySessionGaveUp()) {
+                Log.record("倍卡规划🧮 使用[" + item.propName + "]安全验证已放弃自动重试，本次不再重复提交");
+                break;
+            }
+            /*
+             * VERIFY_WAIT_MILLIS 是阻塞等待（内部 Thread.sleep）：任务链正常都在工作线程，
+             * 但手动执行等路径有可能从主线程进来，那样会把宿主界面卡住 8 秒。
+             * 主线程上不等待，直接结束本次重试，留给下一轮处理。
+             */
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                Log.record("倍卡规划🧮 使用[" + item.propName + "]需要安全验证，当前在主线程，跳过等待");
                 break;
             }
             Log.record("倍卡规划🧮 使用[" + item.propName + "]需要安全验证，等待验证后重试("

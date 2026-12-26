@@ -68,6 +68,17 @@ public final class PuzzleCaptchaSolver {
     private static final long SLIDE_MAX_MS = 950L;
     /** 连续扫描多少次都没有找到 WebView 就判定"不是 H5 拼图"，立即退回本地滑动方案。 */
     private static final int NO_WEBVIEW_POLLS = 2;
+    /**
+     * 同一个验证会话最多自动尝试几次（字段直提与拼图拖动共用这一份额度）。
+     * <p>3.9.1 反馈「滑块不通过还在不停地滑」：拖动次数原先只按 WebView 计数，
+     * 每次重新弹出验证码都是新的 WebView，计数从 0 开始；服务端只要一直不放行，
+     * 加上任务侧的验证重试，就能无限滑下去。这里按「会话」再卡一道硬上限。
+     */
+    private static final int MAX_SESSION_ATTEMPTS = 3;
+    /** 同一会话两次自动尝试的最小间隔：失败后必须冷却，避免连续快速滑动加重风控。 */
+    private static final long SESSION_COOLDOWN_MS = 5000L;
+    /** 会话闲置多久算新会话（这一轮任务已结束、下一轮再遇到验证时重新给满次数）。 */
+    private static final long SESSION_IDLE_RESET_MS = 180_000L;
 
     private static final float REFERENCE_WIDTH = 1264f;
     private static final float START_X = 236f;
@@ -120,6 +131,12 @@ public final class PuzzleCaptchaSolver {
     private static volatile boolean handling;
     /** 本轮是否真的识别到并拖动过拼图：页面兜底的“请手动完成”只在这种情况下提示。 */
     private static volatile boolean sawPuzzle;
+    /** 当前验证会话已自动尝试的次数（字段直提 + 拼图拖动共用）。 */
+    private static int sessionAttempts;
+    /** 当前会话最近一次自动尝试的时刻（uptimeMillis）。 */
+    private static long sessionLastAttemptAt;
+    /** 当前会话是否已用完次数并放弃自动验证：放弃后不再自动重试，直到会话重置。 */
+    private static boolean sessionGaveUp;
 
     private PuzzleCaptchaSolver() {
     }
@@ -196,6 +213,53 @@ public final class PuzzleCaptchaSolver {
     /** 拼图方案是否正在接管验证。 */
     public static boolean isHandling() {
         return handling;
+    }
+
+    /**
+     * 申请一次自动验证配额：同一个验证会话最多 {@link #MAX_SESSION_ATTEMPTS} 次，
+     * 两次之间至少间隔 {@link #SESSION_COOLDOWN_MS}。字段直提（PuzzleCaptchaHook）与
+     * 拼图拖动（本类）共用这一份额度，避免两边各算一套、合计还是无限次。
+     *
+     * @return 0 表示已占一次可以动手；&gt;0 表示仍在冷却、需要等待的毫秒数；&lt;0 表示本会话配额已用完
+     */
+    public static synchronized long acquireVerifyAttempt() {
+        long now = SystemClock.uptimeMillis();
+        if (sessionAttempts > 0 && now - sessionLastAttemptAt > SESSION_IDLE_RESET_MS) {
+            // 闲置足够久：上一轮验证早已结束，这属于新的验证会话，重新给满次数
+            resetVerifySession();
+        }
+        if (sessionGaveUp) {
+            return -1;
+        }
+        if (sessionAttempts >= MAX_SESSION_ATTEMPTS) {
+            sessionGaveUp = true;
+            Log.i(TAG, "滑块多次失败，放弃本轮：本会话已自动尝试 " + MAX_SESSION_ATTEMPTS + " 次");
+            return -1;
+        }
+        long wait = SESSION_COOLDOWN_MS - (now - sessionLastAttemptAt);
+        if (sessionAttempts > 0 && wait > 0) {
+            return wait;
+        }
+        sessionAttempts++;
+        sessionLastAttemptAt = now;
+        return 0;
+    }
+
+    /** 验证通过：清零会话配额，下一次新的验证重新给满次数。 */
+    public static synchronized void onVerifyPassed() {
+        resetVerifySession();
+    }
+
+    /** 本会话是否已放弃自动验证（次数用完）。任务侧据此不再反复重发触发新验证。 */
+    public static synchronized boolean isVerifySessionGaveUp() {
+        return sessionGaveUp;
+    }
+
+    /** 归零会话配额；调用方分布在主线程与 Hook 线程，统一用同步块保证可见性。 */
+    private static synchronized void resetVerifySession() {
+        sessionAttempts = 0;
+        sessionLastAttemptAt = 0L;
+        sessionGaveUp = false;
     }
 
     /** 指定视图中是否包含（支付宝的）WebView，用于判断验证是否由 H5 渲染。 */
@@ -617,6 +681,26 @@ public final class PuzzleCaptchaSolver {
             release.run();
             return;
         }
+        /*
+         * 硬上限：同一个验证会话最多自动尝试 3 次，两次之间冷却 5 秒。
+         * 达到上限就彻底停手并交给人工 —— 服务端不放行时继续滑只会加重风控，
+         * 用户看到的就是「滑块不通过还在不停地滑」。
+         */
+        long gate = acquireVerifyAttempt();
+        if (gate < 0) {
+            Log.i(TAG, "滑块多次失败，放弃本轮：本会话自动尝试已达 " + MAX_SESSION_ATTEMPTS + " 次，转人工验证");
+            Log.record("拼图验证⚠️滑块多次失败，放弃本轮自动验证");
+            polling = false;
+            release.run();
+            fireFallback("滑块多次失败，放弃本轮");
+            return;
+        }
+        if (gate > 0) {
+            Log.i(TAG, "距上次自动拖动不足 " + SESSION_COOLDOWN_MS + "ms，冷却 " + gate + "ms 后再识别");
+            release.run();
+            MAIN.postDelayed(() -> retry(root), gate);
+            return;
+        }
         final int attempt = attemptsOf(web) + 1;
         ATTEMPTS.put(web, attempt);
         long duration = SLIDE_MIN_MS + RandomUtil.nextInt(0, (int) (SLIDE_MAX_MS - SLIDE_MIN_MS + 1));
@@ -654,6 +738,7 @@ public final class PuzzleCaptchaSolver {
                         }
                         handling = false;
                         ATTEMPTS.remove(web); // 验证成功：尝试次数归零
+                        resetVerifySession(); // 会话配额一起归零，下一次新的验证重新给满次数
                         ServerGuard.onVerifySolved();
                         Log.record("拼图验证✅成功（拖动后验证窗口已关闭）");
                         if (sent) {

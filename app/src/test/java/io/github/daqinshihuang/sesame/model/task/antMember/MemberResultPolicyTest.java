@@ -80,14 +80,15 @@ public class MemberResultPolicyTest {
     }
 
     @Test
-    public void busyIsLoopStopButNotDayStop() {
+    public void busyIsNeitherLoopStopNorDayStop() {
         MemberResultPolicy.Outcome o1 = MemberResultPolicy.classify("102", "");
         MemberResultPolicy.Outcome o2 = MemberResultPolicy.classify("", "系统繁忙，请稍后再试。");
         MemberResultPolicy.Outcome o3 = MemberResultPolicy.classify("", "服务器开小差了");
         assertEquals(MemberResultPolicy.Outcome.SERVER_BUSY, o1);
         assertEquals(MemberResultPolicy.Outcome.SERVER_BUSY, o2);
         assertEquals(MemberResultPolicy.Outcome.SERVER_BUSY, o3);
-        assertTrue(MemberResultPolicy.shouldStopLoop(o1));
+        // 3.9.1：102 只跳过当前项，由连续失败阈值收敛，不再熔断整轮
+        assertFalse(MemberResultPolicy.shouldStopLoop(o1));
         assertFalse(MemberResultPolicy.shouldStopDay(o1));
     }
 
@@ -111,8 +112,10 @@ public class MemberResultPolicyTest {
                 MemberResultPolicy.classify("", "XRiverNotFound"));
         assertTrue(MemberResultPolicy.canRetry(MemberResultPolicy.Outcome.RETRYABLE));
         assertFalse(MemberResultPolicy.shouldStopDay(MemberResultPolicy.Outcome.RETRYABLE));
-        assertTrue(MemberResultPolicy.shouldStopLoop(MemberResultPolicy.Outcome.TERMINAL));
-        assertTrue(MemberResultPolicy.shouldStopLoop(MemberResultPolicy.Outcome.UNSUPPORTED));
+        // 3.9.1：终态/不支持只跳过单项，不再熔断整轮
+        assertFalse(MemberResultPolicy.shouldStopLoop(MemberResultPolicy.Outcome.TERMINAL));
+        assertFalse(MemberResultPolicy.shouldStopLoop(MemberResultPolicy.Outcome.UNSUPPORTED));
+        assertFalse(MemberResultPolicy.shouldStopLoop(MemberResultPolicy.Outcome.SERVER_BUSY));
     }
 
     @Test

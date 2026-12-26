@@ -2,7 +2,8 @@ package io.github.daqinshihuang.sesame.model.task.antMember;
 
 /**
  * 会员（antMember）动作节拍控制器：给会员签到/任务列表/凭证领取/黄金票/芝麻粒/快递等
- * 连续请求加「最小间隔 + 稳定抖动」，并在风控、上限、繁忙、终态或连续失败时即时熔断。
+ * 连续请求加「最小间隔 + 稳定抖动」，并在风控、上限或连续失败时熔断（繁忙计入连续失败，
+ * 终态/不支持只跳过单项，不停整轮）。
  *
  * <p>现状问题（antMember/ 模块）：
  * <ul>
@@ -14,6 +15,10 @@ package io.github.daqinshihuang.sesame.model.task.antMember;
  * <p>用法：每轮开始时 {@link #reset()}；发请求前 {@link #canRequest()}；请求结束调
  * {@link #record(MemberResultPolicy.Outcome, long)} 登记结果并驱动熔断；调用方需要等待时用
  * {@link #delayBeforeNext(long)} 计算应睡毫秒数。纯逻辑类，无 Android / Xposed 依赖，线程安全。
+ *
+ * <p>3.9.1 修订：单项任务碰到 102（SERVER_BUSY）或「不支持 rpc」（UNSUPPORTED）时不再立即熔断整轮，
+ * 只跳过这一项继续后面的步骤（102 计连续失败达阈值才熔断，UNSUPPORTED/TERMINAL 不计入），
+ * 避免一处接口不支持就把当天剩下所有步骤全部停掉（对齐 v3.8.2 行为）。
  */
 public final class MemberActionPacer {
 
@@ -24,9 +29,9 @@ public final class MemberActionPacer {
         QUOTA_LIMIT,
         /** 命中风控（1009 等）。 */
         RISK_CONTROL,
-        /** 服务端繁忙（102 等）。 */
+        /** 服务端繁忙（仅供外部 {@code stop(...)} 手动标记，102 回包不再自动触发）。 */
         SERVER_BUSY,
-        /** 终态失败（1004 / 参数非法 / 不支持）。 */
+        /** 终态失败（仅供外部手动标记，参数非法/不支持等回包不再自动触发）。 */
         TERMINAL,
         /** 连续失败达到阈值。 */
         CONSECUTIVE_FAILURES,
@@ -135,11 +140,16 @@ public final class MemberActionPacer {
                 stopReason = StopReason.QUOTA_LIMIT;
                 break;
             case SERVER_BUSY:
-                stopReason = StopReason.SERVER_BUSY;
+                // 102 只算一次软失败：连续达到阈值才熔断，避免一次繁忙就把本轮后续步骤全部停掉
+                consecutiveFailures++;
+                if (consecutiveFailures >= maxConsecutiveFailures) {
+                    stopReason = StopReason.CONSECUTIVE_FAILURES;
+                }
                 break;
             case TERMINAL:
             case UNSUPPORTED:
-                stopReason = StopReason.TERMINAL;
+                // 参数非法/未开通/不支持 rpc 只跳过当前项：不熔断整轮，也不计入连续失败；
+                // 同一 key 的重复由 MemberLoopGuard 的每轮尝试上限兜住，不会死循环
                 break;
             case RETRYABLE:
             case UNKNOWN:

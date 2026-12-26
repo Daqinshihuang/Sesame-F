@@ -203,7 +203,6 @@ public abstract class ModelTask extends Model {
             Log.record("执行开始-" + task.getName());
             Log.startModuleLogCount();
             Log.resetUnresolved();
-            long startAt = System.currentTimeMillis();
             // 今日台账：绑定本轮实例，子任务与手工作线程只写入各自账号的这一轮
             TodayLedger.Entry ledgerEntry = TodayLedger.start(task.getName());
             TodayLedger.Scope ledgerScope = TodayLedger.bind(ledgerEntry);
@@ -211,6 +210,9 @@ public abstract class ModelTask extends Model {
             String ledgerReason = "";
             // 耗时埋点：开启本模块 RPC 统计会话（仅计数，不影响请求行为）
             RpcStats.Session rpcSession = RpcStats.begin(task.getName());
+            // 净耗时起点：紧贴 run()，上面的派发/登记与下面的收尾都不计入
+            long startNs = System.nanoTime();
+            TimeUtil.WaitScope waitScope = TimeUtil.beginWaitScope();
             try {
                 task.run();
             } catch (TaskCancelledException e) {
@@ -224,12 +226,19 @@ public abstract class ModelTask extends Model {
                 ledgerReason = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
                 Log.printStackTrace(e);
             } finally {
+                // 净耗时：墙钟 - 主动等待（节流/轮次间隔/固定停留），且不含下面这些收尾动作。
+                // 用 nanoTime 单调时钟，用户改系统时间或校时不会让耗时变成负数/离谱大值。
+                long elapsedMs = Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);
+                long waitedMs = TimeUtil.endWaitScope(waitScope);
+                long netMs = Math.max(0L, elapsedMs - waitedMs);
+                // 中断/失败的一轮没有完整业务逻辑，台账里不写耗时，今日概览就不会显示误导性的时长
+                long ledgerCostMs = TodayLedger.DONE.equals(ledgerState) ? netMs : 0L;
                 // 先取本轮操作条数与「是否仍有待完成/待领取」再写台账：
                 // 「1 秒跑完但一条操作都没有」和「跑完还有待领」都要能在今日概览里看见
                 int actions = Log.stopModuleLogCount();
                 boolean unresolved = Log.isUnresolved();
                 TodayLedger.finish(ledgerEntry, ledgerState,
-                        System.currentTimeMillis() - startAt, ledgerReason, actions, unresolved);
+                        ledgerCostMs, ledgerReason, actions, unresolved);
                 ledgerScope.close();
                 // 作废期间被静音的错误日志条数一并报告，避免真故障无声丢失
                 int dropped = Log.takeDroppedStaleLogCount();
@@ -243,7 +252,7 @@ public abstract class ModelTask extends Model {
                 Log.moduleSummary(task.getName()
                         + (unresolved ? "⏳仍有待完成或待领取任务"
                         : (actions == 0 ? "✅本轮无操作" : "✅本轮完成")));
-                Log.record("执行结束-" + task.getName() + "，耗时" + formatCost(System.currentTimeMillis() - startAt));
+                Log.record(endLine(task.getName(), ledgerState, ledgerReason, actions, unresolved, netMs, waitedMs));
                 // 耗时埋点：调试日志开启时输出本模块 RPC 次数/累计耗时，供后续优化定位慢模块
                 if (Boolean.TRUE.equals(io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableDebugLog())) {
                     Log.record("⏱️" + task.getName() + "：RPC " + rpcSession.count + "次，累计"
@@ -268,6 +277,24 @@ public abstract class ModelTask extends Model {
         }
 
     };
+
+    /**
+     * 模块收尾行：把「跳过（原因）」和「耗时」分开写。
+     * <p>原来无条件输出 {@code 执行结束-X，耗时N秒}：没跑业务的一轮（中断/无操作）也被报成耗时多久，
+     * 分不清是「跳过」还是「真的执行了这么久」。现在只有真正跑过业务的一轮才报耗时，
+     * 且耗时为净业务时间；等待超过 1 秒时附带「含等待」，让净耗时与墙钟的差额一眼可见。
+     */
+    static String endLine(String name, String state, String reason, int actions, boolean unresolved,
+                          long netMs, long waitedMs) {
+        if (!TodayLedger.DONE.equals(state)) {
+            return "执行结束-" + name + "，跳过#" + (StringUtil.isEmpty(reason) ? "本轮中断" : reason);
+        }
+        if (actions == 0 && !unresolved) {
+            return "执行结束-" + name + "，跳过#本轮无操作";
+        }
+        return "执行结束-" + name + "，耗时" + formatCost(netMs)
+                + (waitedMs >= 1000L ? "#含等待" + formatCost(waitedMs) : "");
+    }
 
     /**
      * 把毫秒耗时格式化成「分秒」，比裸毫秒直观看得懂：

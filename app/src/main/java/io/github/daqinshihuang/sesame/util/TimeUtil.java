@@ -217,7 +217,44 @@ public class TimeUtil {
         return Calendar.getInstance();
     }
 
+    /**
+     * 本线程「主动等待」计时作用域：{@link #sleep(long)} 累计其中的节流/轮次间隔/固定停留时长。
+     * <p>模块耗时要求「真正执行业务逻辑 → 业务逻辑结束」的净时间，这段等待不是业务耗时，
+     * 由 {@code ModelTask} 在 run() 前后开启/收尾并从墙钟里扣掉；不开启作用域时零额外开销。
+     */
+    private static final ThreadLocal<WaitScope> WAIT_SCOPE = new ThreadLocal<>();
+
+    /** 一次模块执行的等待累计；parent 支持 isSync 同线程嵌套（内层结束后恢复外层）。 */
+    public static final class WaitScope {
+
+        final WaitScope parent;
+
+        long waitedMs;
+
+        WaitScope(WaitScope parent) {
+            this.parent = parent;
+        }
+    }
+
+    /** 开启等待计时作用域；返回句柄供收尾读取并恢复外层。 */
+    public static WaitScope beginWaitScope() {
+        WaitScope scope = new WaitScope(WAIT_SCOPE.get());
+        WAIT_SCOPE.set(scope);
+        return scope;
+    }
+
+    /** 收尾：返回本作用域累计的等待毫秒数，并恢复外层作用域。 */
+    public static long endWaitScope(WaitScope scope) {
+        if (scope == null) {
+            return 0L;
+        }
+        WAIT_SCOPE.set(scope.parent);
+        return Math.max(0L, scope.waitedMs);
+    }
+
     public static void sleep(long millis) {
+        WaitScope scope = WAIT_SCOPE.get();
+        long waitStart = scope == null ? 0L : System.nanoTime();
         try {
             long deadline = System.currentTimeMillis() + millis;
             while (true) {
@@ -233,6 +270,10 @@ public class TimeUtil {
         } catch (InterruptedException e) {
             // 线程池会复用线程，不能残留中断位影响下一代任务。
             Thread.interrupted();
+        } finally {
+            if (scope != null) {
+                scope.waitedMs += Math.max(0L, (System.nanoTime() - waitStart) / 1_000_000L);
+            }
         }
         if (RunGeneration.isStale()) {
             throw new TaskCancelledException();

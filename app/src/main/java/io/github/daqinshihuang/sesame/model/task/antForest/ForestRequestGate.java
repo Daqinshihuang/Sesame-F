@@ -1,6 +1,9 @@
 package io.github.daqinshihuang.sesame.model.task.antForest;
 
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -26,10 +29,12 @@ import io.github.daqinshihuang.sesame.util.TimeUtil;
  * {@code requestObject}）统一纳入：
  * <ul>
  *   <li>每日预算：按接口路径映射到 {@code MemberActionBudget} 的森林分类（{@code forest.*}），
- *       落盘 {@code forest_daily_budget.json}；</li>
+ *       落盘 {@code forest_daily_budget.json}；收取主链路（{@link #CORE_APIS}）不占预算，
+ *       避免好友多/轮次密时超限把整天的收能量一起锁死；</li>
  *   <li>节拍：最小间隔 350ms + 250ms 稳定抖动；调用点原有的停留/间隔由 {@link #pause(long)} 补足；</li>
  *   <li>循环守卫：单轮 1000 次请求上限、同 key 尝试上限（收能量/游戏放宽，主页/商城收紧）；</li>
- *   <li>熔断：连续 3 次失败、风控（1009）、繁忙（102）、终态（参数非法/活动结束）立即停；</li>
+ *   <li>熔断：风控（1009）、连续 3 次失败立即停；102（繁忙）与参数非法/活动结束只跳过当前项，不停整轮
+ *       （一项接口繁忙不该把当天的收能量一起带走，见 {@code MemberActionPacer}）；</li>
  *   <li>结果分级：{@link #classify(JSONObject)} 兼容森林的 {@code success/resultCode=100|SUCCESS/memo=SUCCESS}
  *       口径；「已领取/已领完/已收取/今日上限/次数上限/已参与/未中奖/非好友/CONFIG_NOT_EXIST」
  *       等幂等或额度类按收尾处理（映射为 ALREADY_DONE），不熔断整轮——森林一轮里几十个好友、
@@ -60,6 +65,22 @@ public final class ForestRequestGate {
                     MAX_CONSECUTIVE_FAILURES, 3),
             ForestBudget::consume);
 
+    /**
+     * 收取主链路接口：每日预算耗尽时仍然放行（节拍与熔断照旧）。
+     *
+     * <p>实测故障：好友多、轮次密的账号单日 queryFriendHomePage 次数轻松超过「主页与状态」的
+     * 320 次上限，一旦超限 {@link #allow} 就把整条收取链路一起拒掉——请求根本没发出、
+     * 调用方拿到 "{}" 静默返回，日志只剩「0.6 秒结束、本轮完成」和「能量明细[无响应]」。
+     * 预算的目的是压制任务/道具/游戏这类可选步骤的重复空撞，不该把「收自己能量、收好友能量」
+     * 这条主链路锁死，因此这几个接口只受节拍、同 key 上限与风控熔断约束。
+     */
+    private static final Set<String> CORE_APIS = new HashSet<>(Arrays.asList(
+            "alipay.antforest.forest.h5.queryHomePage",
+            "alipay.antforest.forest.h5.queryFriendHomePage",
+            "alipay.antforest.forest.h5.queryEnergyRanking",
+            "alipay.antforest.forest.h5.fillUserRobFlag",
+            "alipay.antmember.forest.h5.collectEnergy"));
+
     private ForestRequestGate() {
     }
 
@@ -76,14 +97,30 @@ public final class ForestRequestGate {
 
     /**
      * 请求前门控：未熔断 + 同 key 本轮尝试未超上限 + 对应分类每日预算未超限。
+     * <p>{@link #CORE_APIS}（收自己/好友能量的首页、好友榜、收取）不吃每日预算，只受节拍与熔断约束。
      *
      * @param key      RPC 路径 + 关键参数（如 userId / taskId / propId / gameId）
      * @param category {@code MemberActionBudget.CAT_FOREST_*} 分类
      */
     public static boolean allow(String key, String category) {
-        return !GATE.isStopped()
-                && GATE.tryRequest(key, maxAttemptsFor(category))
-                && GATE.consumeBudget(category);
+        if (GATE.isStopped() || !GATE.tryRequest(key, maxAttemptsFor(category))) {
+            return false;
+        }
+        if (isCoreApi(key)) {
+            // 收取主链路不吃每日预算：否则一次超限就让整天收不到能量（见 CORE_APIS 注释）
+            return true;
+        }
+        return GATE.consumeBudget(category);
+    }
+
+    /** key 形如 {@code 接口路径|关键参数}，取接口路径判断是否属于收取主链路。 */
+    private static boolean isCoreApi(String key) {
+        if (key == null) {
+            return false;
+        }
+        int bar = key.indexOf('|');
+        String api = (bar < 0 ? key : key.substring(0, bar)).trim();
+        return CORE_APIS.contains(api);
     }
 
     /**

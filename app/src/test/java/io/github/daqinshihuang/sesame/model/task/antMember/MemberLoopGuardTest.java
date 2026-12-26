@@ -8,6 +8,8 @@ import org.junit.Test;
 
 public class MemberLoopGuardTest {
 
+    // 3.9.1：仅为 QUOTA_LIMIT/RISK_CONTROL 熔断；102 计入连续失败，终态/不支持只跳过单项。
+
     @Test
     public void budgetCapsRequestsPerRound() {
         MemberLoopGuard g = new MemberLoopGuard(3, 12, 3);
@@ -67,12 +69,28 @@ public class MemberLoopGuardTest {
         assertEquals(MemberLoopGuard.StopReason.QUOTA_LIMIT, g.stopReason());
 
         g.beginRound();
-        assertFalse(g.record(MemberResultPolicy.Outcome.SERVER_BUSY));
-        assertEquals(MemberLoopGuard.StopReason.SERVER_BUSY, g.stopReason());
+        // 102 只算软失败：单次仍可继续，计入连续失败
+        assertTrue(g.record(MemberResultPolicy.Outcome.SERVER_BUSY));
+        assertEquals(MemberLoopGuard.StopReason.NONE, g.stopReason());
+        assertEquals(1, g.consecutiveFailures());
 
         g.beginRound();
-        assertFalse(g.record(MemberResultPolicy.Outcome.TERMINAL));
-        assertEquals(MemberLoopGuard.StopReason.TERMINAL, g.stopReason());
+        // 终态/不支持：不熔断整轮，也不计入连续失败
+        assertTrue(g.record(MemberResultPolicy.Outcome.TERMINAL));
+        assertEquals(MemberLoopGuard.StopReason.NONE, g.stopReason());
+        assertEquals(0, g.consecutiveFailures());
+        assertTrue(g.record(MemberResultPolicy.Outcome.UNSUPPORTED));
+        assertEquals(MemberLoopGuard.StopReason.NONE, g.stopReason());
+        assertEquals(0, g.consecutiveFailures());
+    }
+
+    @Test
+    public void repeatedServerBusyTripsConsecutiveFailures() {
+        MemberLoopGuard g = new MemberLoopGuard();
+        assertTrue(g.record(MemberResultPolicy.Outcome.SERVER_BUSY));
+        assertTrue(g.record(MemberResultPolicy.Outcome.SERVER_BUSY));
+        assertFalse(g.record(MemberResultPolicy.Outcome.SERVER_BUSY));
+        assertEquals(MemberLoopGuard.StopReason.CONSECUTIVE_FAILURES, g.stopReason());
     }
 
     @Test

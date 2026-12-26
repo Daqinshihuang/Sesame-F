@@ -323,6 +323,20 @@ public final class PuzzleCaptchaHook {
     private static boolean handleDialogShownLegacy(Object dialog, String tips, View view) {
         if (view != null && AlipayVersionProfile.current().isAutoCaptchaMissing()) {
             Log.i(TAG, "当前版本 10.7.76~10.7.88 无自动验证模式，直接手势兜底");
+            /*
+             * 手势兜底也要受会话级硬上限约束：每次重新弹验证码都是新弹窗，
+             * 不卡次数的话服务端一直拒绝就会一直滑（3.9.1 反馈的「还在不停地滑」）。
+             */
+            long gate = PuzzleCaptchaSolver.acquireVerifyAttempt();
+            if (gate < 0) {
+                Log.record("滑块多次失败，放弃本轮：本会话自动验证次数已用完，保留弹窗等待手动完成");
+                reportManualNeeded(dialog, tips);
+                return true;
+            }
+            if (gate > 0) {
+                Log.i(TAG, "距上次自动滑动不足冷却时间（" + gate + "ms），保留原验证流程");
+                return true;
+            }
             return fallbackSwipe(view, "当前版本无自动验证模式");
         }
         if (view != null && (isVerifyTips(tips) || detectSliderMode(view) != SliderMode.UNKNOWN)) {
@@ -1187,6 +1201,20 @@ public final class PuzzleCaptchaHook {
             }
 
             Log.i(TAG, "自动验证: 触发方法" + map.get("operationType"));
+            /*
+             * 后台验证入口同样要受会话级硬上限约束：这条路径每次「请进行验证」都会被调用一次，
+             * 原先直接 driveSlider 不带任何次数限制，服务端一直拒绝时就会无限滑。
+             * 配额用完或仍在冷却时返回 false，保留原验证弹窗交给人工/下一轮。
+             */
+            long gate = PuzzleCaptchaSolver.acquireVerifyAttempt();
+            if (gate < 0) {
+                Log.record("滑块多次失败，放弃本轮：本会话自动验证次数已用完，保留弹窗等待手动完成");
+                return false;
+            }
+            if (gate > 0) {
+                Log.i(TAG, "距上次自动验证不足冷却时间（" + gate + "ms），保留原验证流程");
+                return false;
+            }
             if (!driveSlider(view)) {
                 // 当前结构无法自动驱动：返回 false，调用方会保留原弹窗供手动验证。
                 Log.i(TAG, "后台自动验证未触发，保留原验证流程");
@@ -1581,6 +1609,22 @@ public final class PuzzleCaptchaHook {
             Log.i(TAG, "距上次自动提交 " + (now - last) + "ms，跳过重复提交");
             return true;
         }
+        /*
+         * 会话级硬上限（与拼图拖动共用）：上面的次数只按「弹窗对象」记，
+         * 而每次重新弹验证码都是一个新弹窗、计数会从 0 开始 ——
+         * 服务端一直不放行时，加上任务侧的验证重试，就是 3.9.1 反馈的「滑块不通过还在不停地滑」。
+         */
+        long gate = PuzzleCaptchaSolver.acquireVerifyAttempt();
+        if (gate < 0) {
+            Log.record("滑块多次失败，放弃本轮：本会话自动验证次数已用完，保留弹窗等待手动完成");
+            reportManualNeeded(dialog, sLastCaptchaTips);
+            return true;
+        }
+        if (gate > 0) {
+            Log.i(TAG, "距上次自动验证不足冷却时间，延后 " + gate + "ms 再提交");
+            MAIN_HANDLER.postDelayed(() -> scheduleDirectSubmit(dialog, view), gate);
+            return true;
+        }
         if (sDirectSubmitScheduled.put(dialog, Boolean.TRUE) != null) {
             return true;
         }
@@ -1673,6 +1717,8 @@ public final class PuzzleCaptchaHook {
         if (success) {
             // 自动/手动过验证成功后立刻解除验证冷却，任务不用再等到冷却到期
             ServerGuard.onVerifySolved();
+            // 会话级自动验证配额一起归零，下一次新的验证重新给满次数
+            PuzzleCaptchaSolver.onVerifyPassed();
         }
         showResultToast(success);
     }

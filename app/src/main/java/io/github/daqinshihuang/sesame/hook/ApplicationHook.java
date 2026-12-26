@@ -849,19 +849,11 @@ public class ApplicationHook {
                                     if (!init) {
                                         return;
                                     }
-                                    // 自动切号：切号中/轮次等待中不再启动新一轮任务
+                                    // 自动切号正在执行（切号中）：不再启动新一轮任务
                                     if (AccountSwitchController.isPaused()) {
                                         Log.record("自动切号中，暂停任务执行");
                                         return;
                                     }
-                                    /*
-                                     * 轮次等待期间：常态保持账号已经切回来了，
-                                     * 要停着等「切号轮次间隔」再开始下一轮 ——
-                                     * 这里不能让它按执行间隔自己跑一轮，
-                                     * 否则「切回常态账号 → 又执行一次任务」。
-                                     * <p>这一轮不跑任务，但要排上下一跳，
-                                     * 否则任务链会断。
-                                     */
                                     /*
                                      * 跨账号执行进行中：当前账号的任务不该起跑。
                                      * <p>这时支付宝可能正停在别的账号上，
@@ -875,7 +867,27 @@ public class ApplicationHook {
                                                 + (checkInterval > 0 ? checkInterval : FALLBACK_INTERVAL));
                                         return;
                                     }
-                                    if (AccountSwitchController.isRoundWaiting()) {
+                                    /*
+                                     * 轮次等待期间：只停「切号」，不停「干活」。
+                                     * <p>常态保持账号切回来之后仍可能有没做完的任务
+                                     * （浇水/收能量/喂鸡等），原先这里直接跳过整轮，
+                                     * 于是保持账号要一直干等到「切号轮次间隔」结束，
+                                     * 也就是用户反馈的「常驻账号在等待期完全不干活」。
+                                     * <p>现在按普通轮次再跑一轮：不切号（tick 走 awaitingResume
+                                     * 分支，根本到不了切号判定）、不动 resumeAt、不打断轮次计时。
+                                     * 补跑由 AccountSwitchController 节流（间隔不小于常规检查周期），
+                                     * 定时切号到点仍由 tick 优先抢占。
+                                     * 没配常态保持账号、当前登录的不是保持账号、或还没到补跑点时，
+                                     * 仍走原来的「暂不执行任务」并排下一跳。
+                                     */
+                                    boolean roundWaitCatchUp = AccountSwitchController.isRoundWaiting()
+                                            && AccountSwitchController.tryRoundWaitCatchUp(
+                                                    checkInterval > 0 ? checkInterval : FALLBACK_INTERVAL);
+                                    if (roundWaitCatchUp) {
+                                        Log.record("轮次等待中·保持账号补跑（本次等待第 "
+                                                + AccountSwitchController.getRoundWaitCatchUpCount()
+                                                + " 次，只跑任务不切号）");
+                                    } else if (AccountSwitchController.isRoundWaiting()) {
                                         Log.record("轮次等待中，暂不执行任务");
                                         execDelayedHandler(checkInterval > 0 ? checkInterval : FALLBACK_INTERVAL);
                                         /*
@@ -1526,8 +1538,8 @@ public class ApplicationHook {
                 AccountSwitchController.onRunResumed(resolveLoggedUid());
                 execHandler();
                 /*
-                 * 轮次等待中的兜底：这一轮不会跑任务，没人刷新通知正文，
-                 * 状态栏会停在 runInit 里写下的「启动中」。
+                 * 轮次等待中的兜底：这一跳可能不跑任务（没配保持账号或补跑被节流），
+                 * 没人刷新通知正文，状态栏会停在 runInit 里写下的「启动中」。
                  * MAIN_TASK 线程起跳后也会写一次（那里写得更准），
                  * 这里只是防止线程没抢到执行槽时正文一直停在「启动中」。
                  */
@@ -2540,7 +2552,8 @@ public class ApplicationHook {
 
     /**
      * 轮次等待期间刷新一次通知正文。
-     * <p>轮次等待中这一轮不跑任务，没人调用 trackTaskStart/trackTaskEnd，
+     * <p>轮次等待中这一跳可能不跑任务（没配保持账号或补跑被节流），
+     * 没人调用 trackTaskStart/trackTaskEnd，
      * updateLastExecText 也就不会被触发，通知正文会停在「启动中」。
      * 这里补写「等待执行 + 下次执行」，下次执行用轮次到期时刻（resumeAt）。
      * <p>不在轮次等待中时什么都不做：正常路径由模块任务收尾写「等待执行」。

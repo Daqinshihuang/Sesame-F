@@ -8,6 +8,8 @@ import org.junit.Test;
 
 public class MemberActionPacerTest {
 
+    // 3.9.1：102/终态/不支持不再立即熔断整轮，这里断言同步为新语义（连续失败阈值才停）。
+
     @Test
     public void firstRequestHasNoDelayAndIntervalHasBoundedJitter() {
         MemberActionPacer p = new MemberActionPacer(10, 450L, 350L, 3);
@@ -60,7 +62,7 @@ public class MemberActionPacerTest {
     }
 
     @Test
-    public void riskQuotaBusyTerminalStopImmediately() {
+    public void riskQuotaStopImmediatelyWhileBusyAndTerminalOnlySkip() {
         MemberActionPacer p = new MemberActionPacer(10, 0L, 0L, 3);
         assertFalse(p.record(MemberResultPolicy.Outcome.RISK_CONTROL, 1L));
         assertEquals(MemberActionPacer.StopReason.RISK_CONTROL, p.stopReason());
@@ -69,13 +71,31 @@ public class MemberActionPacerTest {
         assertFalse(p.record(MemberResultPolicy.Outcome.QUOTA_LIMIT, 1L));
         assertEquals(MemberActionPacer.StopReason.QUOTA_LIMIT, p.stopReason());
 
+        // 102 只算一次软失败：单次不熔断，计入连续失败
         p.reset();
-        assertFalse(p.record(MemberResultPolicy.Outcome.SERVER_BUSY, 1L));
-        assertEquals(MemberActionPacer.StopReason.SERVER_BUSY, p.stopReason());
+        assertTrue(p.record(MemberResultPolicy.Outcome.SERVER_BUSY, 1L));
+        assertEquals(MemberActionPacer.StopReason.NONE, p.stopReason());
+        assertEquals(1, p.consecutiveFailures());
 
+        // 终态/不支持：既不熔断整轮，也不计入连续失败
         p.reset();
-        assertFalse(p.record(MemberResultPolicy.Outcome.TERMINAL, 1L));
-        assertEquals(MemberActionPacer.StopReason.TERMINAL, p.stopReason());
+        assertTrue(p.record(MemberResultPolicy.Outcome.TERMINAL, 1L));
+        assertEquals(MemberActionPacer.StopReason.NONE, p.stopReason());
+        assertEquals(0, p.consecutiveFailures());
+        assertTrue(p.record(MemberResultPolicy.Outcome.UNSUPPORTED, 2L));
+        assertEquals(MemberActionPacer.StopReason.NONE, p.stopReason());
+        assertEquals(0, p.consecutiveFailures());
+    }
+
+    @Test
+    public void repeatedServerBusyTripsConsecutiveFailures() {
+        MemberActionPacer p = new MemberActionPacer(10, 0L, 0L, 3);
+        assertTrue(p.record(MemberResultPolicy.Outcome.SERVER_BUSY, 1L));
+        assertTrue(p.record(MemberResultPolicy.Outcome.SERVER_BUSY, 2L));
+        assertFalse(p.record(MemberResultPolicy.Outcome.SERVER_BUSY, 3L));
+        assertEquals(3, p.consecutiveFailures());
+        assertEquals(MemberActionPacer.StopReason.CONSECUTIVE_FAILURES, p.stopReason());
+        assertFalse(p.canRequest());
     }
 
     @Test

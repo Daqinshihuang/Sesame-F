@@ -37,7 +37,8 @@ import io.github.daqinshihuang.sesame.util.TimeUtil;
  *          导致没配常态账号时一轮永远走不完、轮次间隔永远不触发。
  * 切号顺序：按 config_common.json 中的账号列表顺序循环；
  *          本轮所有可用账号都访问过、且当前账号或切号目标就是轮次收尾账号时，这一轮才算走完，
- *          随即切回收尾账号并**不启动任务**，等「切号轮次间隔」到了再开始下一轮；
+ *          随即切回收尾账号并不立即启动新任务，等「切号轮次间隔」到了再开始下一轮；
+ *          等待期内收尾账号仍按执行间隔补跑自身任务（只跑任务、不切号，见 tryRoundWaitCatchUp）；
  *          轮次间隔的计时起点是「本轮走完的那一刻」，不是切入第一个账号时。
  * 轮次状态：本轮已访问的账号、轮次收尾时刻、轮次等待到期时刻都落在 config_common.json 里，
  *          支付宝进程重启后接着上一轮继续，不会因为重启把正在等的轮次间隔作废、
@@ -75,6 +76,15 @@ public final class AccountSwitchController {
     private static final long MANUAL_LOGIN_RETRY_MILLIS = 10 * 60_000L;
     /** 轮次等待期间输出等待状态的间隔 */
     private static final long ROUND_WAIT_LOG_INTERVAL_MILLIS = 30 * 60_000L;
+    /**
+     * 轮次等待期间「保持账号补跑」的最小间隔下限。
+     * <p>补跑本质上是把常态保持账号当成一次普通轮次再跑一轮，
+     * 常规轮次本来就按「执行间隔」反复执行，所以节流只需要保证
+     * 「两次补跑之间不小于一个常规检查周期」；
+     * 再加一个 1 分钟硬下限，挡住配置重载/广播/闹钟唤醒等多条入口
+     * 在同一时刻把补跑打成风暴。
+     */
+    private static final long ROUND_WAIT_CATCH_UP_MIN_GAP_MILLIS = 60_000L;
     /** 账号列表不足时补充读取支付宝账号的最小间隔 */
     private static final long ACCOUNT_SYNC_INTERVAL_MILLIS = 30_000L;
     /** 账号列表够用时的定期复核间隔：新登录的账号会自动追加到列表末尾 */
@@ -168,6 +178,10 @@ public final class AccountSwitchController {
     private static volatile boolean intervalWaitLogged;
     /** 上一次输出轮次等待状态的时间 */
     private static volatile long roundWaitLastLogAt;
+    /** 本次轮次等待内上一次「保持账号补跑」的时刻；0 表示本次等待还没补跑过 */
+    private static volatile long roundWaitCatchUpAt;
+    /** 本次轮次等待内已补跑的次数（仅用于日志，便于在日志里看清补跑节奏） */
+    private static volatile int roundWaitCatchUpCount;
     /** 轮次切号连续网络失败次数：超过上限就放弃本次切换，转入轮次等待 */
     private static volatile int resumeNetworkRetryCount = 0;
 
@@ -305,7 +319,10 @@ public final class AccountSwitchController {
         }
     }
 
-    /** 主任务被暂停（切号中/轮次等待中）时，ApplicationHook 不应执行新一轮任务 */
+    /**
+     * 主任务被暂停（切号执行中）时，ApplicationHook 不应执行新一轮任务。
+     * <p>轮次等待不在其列：等待期间保持账号仍会补跑自身任务（见 {@link #tryRoundWaitCatchUp(long)}）。
+     */
     public static boolean isPaused() {
         return paused;
     }
@@ -322,10 +339,93 @@ public final class AccountSwitchController {
     /**
      * 是否处于「轮次等待」中：一轮已走完并切回了常态保持账号，
      * 正等着「切号轮次间隔」再开始下一轮。
-     * <p>等待期间常态保持账号**不执行任务** —— 切回来就再跑一轮不是期望的行为。
+     * <p>等待期间**不切号**，但常态保持账号仍要继续执行自己的模块任务：
+     * 主任务链通过 {@link #tryRoundWaitCatchUp(long)} 放行「保持账号补跑」。
+     * 原先这里连任务一起停，保持账号有未完成的浇水/收能量/喂鸡任务也只能干等到下一轮开始。
      */
     public static boolean isRoundWaiting() {
         return awaitingResume;
+    }
+
+    /**
+     * 轮次等待期间是否放行一次「保持账号补跑」。
+     *
+     * <p>轮次等待的语义是「不切号」，不是「不干活」：常态保持账号切回来之后
+     * 仍可能有未完成的任务（浇水/收能量/喂鸡等），一直干等到下一轮才执行，
+     * 用户看到的就是「常驻账号在等待期完全不干活」。
+     * 这里把它当成一次普通轮次放行，但**绝不触碰** {@link #resumeAt}，也不进切号流程
+     * （tick 走的是 awaitingResume 分支，会直接跳过后面的切号判定）。
+     *
+     * <p>返回 false（即继续保持原「暂不执行任务」行为）的情况：
+     * <ul>
+     *   <li>没配「常态保持账号」：没有「保持」这个主体，不凭空选账号来跑；</li>
+     *   <li>当前登录的不是保持账号（切号没成功/用户手动换过号）：补跑会跑在错误账号上；</li>
+     *   <li>距上次补跑不足一个常规检查周期：节流，避免配置重载/广播/闹钟唤醒等
+     *       多条入口在等待期内把补跑打成风暴；</li>
+     *   <li>离轮次到期已不足一个检查周期：这时候起跑会挡住到点切号。</li>
+     * </ul>
+     *
+     * <p>定时切号不受影响：tick 里的定时点判定在 awaitingResume 分支之前，
+     * 到点仍会按原逻辑优先终止任务并切号。
+     *
+     * @param checkIntervalMillis 主任务链的常规检查周期，作为补跑间隔的下限
+     * @return true 表示本次允许按常规轮次跑一轮（只跑任务，不切号）
+     */
+    public static boolean tryRoundWaitCatchUp(long checkIntervalMillis) {
+        if (!awaitingResume) {
+            return false;
+        }
+        String holdUid;
+        try {
+            // 读缓存即可：read() 会比对文件修改时间，界面改了配置也能感知到
+            holdUid = AccountSwitchConfig.read().getAccountSwitchFinalAccountUid();
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + "#读取常态保持账号失败", t);
+            return false;
+        }
+        if (StringUtil.isEmpty(holdUid)) {
+            // 没配常态保持账号：没有「保持」的账号可补跑，保持原逻辑继续等待
+            return false;
+        }
+        Host currentHost = host;
+        String currentUid = currentHost != null ? currentHost.currentUid() : null;
+        if (StringUtil.isEmpty(currentUid) || !holdUid.equals(currentUid)) {
+            // 当前登录的不是保持账号：补跑会跑在错误账号上，等 tick 在 resumeAt 交给切号流程
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        long gap = Math.max(checkIntervalMillis, ROUND_WAIT_CATCH_UP_MIN_GAP_MILLIS);
+        /*
+         * 离轮次到期已经不足一个检查周期：不再补跑。
+         * 现在起跑的任务跑不完就会挡住 resumeAt 那一刻的切号
+         * （tick 要等 ModelTask 全部结束才切），等于把轮次间隔往后拖。
+         */
+        if (resumeAt > 0 && resumeAt - now <= gap) {
+            return false;
+        }
+        if (roundWaitCatchUpAt > 0 && now - roundWaitCatchUpAt < gap) {
+            // 节流：本次等待内刚补跑过，间隔不足一个常规检查周期
+            return false;
+        }
+        // 主任务链只有一条，先记时刻即可完成节流（不必加锁）
+        roundWaitCatchUpAt = now;
+        roundWaitCatchUpCount++;
+        return true;
+    }
+
+    /** 本次轮次等待内已补跑的次数（日志用） */
+    public static int getRoundWaitCatchUpCount() {
+        return roundWaitCatchUpCount;
+    }
+
+    /**
+     * 复位「保持账号补跑」的节流状态。
+     * <p>进入/退出轮次等待、切号完成时调用：新旧等待窗口之间不能互相节流，
+     * 否则新一轮等待开头会白白少跑一次。
+     */
+    private static void resetRoundWaitCatchUp() {
+        roundWaitCatchUpAt = 0L;
+        roundWaitCatchUpCount = 0;
     }
 
     /**
@@ -518,6 +618,8 @@ public final class AccountSwitchController {
         pendingSwitchResolved = true;
         intervalWaitLogged = false;
         roundWaitLastLogAt = 0;
+        // 换号即新的驻留窗口：补跑节流状态不跨账号复用
+        resetRoundWaitCatchUp();
         // 切号后清掉跨账号的内存缓存（shryou 学习到的 uid 等），避免上一账号数据串到本账号
         MiniGameVendorReporter.clearShryouUidCache();
         Log.record("自动切号🔄️ 账号开始运行: " + label(uid));
@@ -627,12 +729,14 @@ public final class AccountSwitchController {
             clearPersistedRoundState();
             return;
         }
-        // 还在等待期：常态保持账号停着不跑任务，等到期再开始下一轮
+        // 还在等待期：常态保持账号可继续跑任务（保持账号补跑），但绝不切号，
+        // 等到期再开始下一轮
         awaitingResume = true;
         resumeAt = persistedResumeAt;
         pendingSwitchUid = null;
         pendingSwitchResolved = false;
         roundWaitLastLogAt = now;
+        resetRoundWaitCatchUp();
         Log.record("自动切号🔄️ 恢复轮次等待状态，还需 "
                 + ((persistedResumeAt - now + 59_999L) / 60_000L) + " 分钟后开始下一轮");
     }
@@ -746,6 +850,7 @@ public final class AccountSwitchController {
         pendingSwitchUid = startAccount.getUid();
         pendingSwitchResolved = true;
         roundWaitLastLogAt = System.currentTimeMillis();
+        resetRoundWaitCatchUp();
         resumeAt = System.currentTimeMillis() + waitRemainMillis;
         // 落盘「正在轮次等待」：进程重启后要把这个等待接回来。
         // 不落盘的话，支付宝一重启等待就被作废，模块立刻再跑一轮任务，
@@ -756,11 +861,14 @@ public final class AccountSwitchController {
                 + label(host != null ? host.currentUid() : "")
                 + "，等待约 "
                 + ((waitRemainMillis + 59_999L) / 60_000L) + " 分钟后从 "
-                + label(startAccount.getUid()) + " 开始下一轮");
+                + label(startAccount.getUid()) + " 开始下一轮"
+                + (holdUsable ? "（等待期内保持账号照常补跑自身任务，只是不切号）" : ""));
         /*
-         * 轮次等待期间不跑任务 ⇒ 没人刷新通知正文，状态栏会停在「启动中」或
-         * 上一轮的「等待执行」。这里显式写「等待执行 + 下次执行」，
-         * 下次执行用轮次到期时刻（resumeAt），不是执行间隔排出来的时刻。
+         * 轮次等待期间不切号，但保持账号会按执行间隔补跑任务；
+         * 补跑被节流或没配保持账号时没人刷新通知正文，状态栏会停在
+         * 「启动中」或上一轮的「等待执行」。这里先写一次
+         * 「等待执行 + 下次执行」，下次执行用轮次到期时刻（resumeAt），
+         * 不是执行间隔排出来的时刻。
          */
         NotificationUtil.updateIdleText(resumeAt);
     }
@@ -1040,6 +1148,8 @@ public final class AccountSwitchController {
                     pendingSwitchUid = null;
                     awaitingResume = false;
                     roundWaitLastLogAt = 0;
+                    // 本次等待结束：补跑节流状态归零，下一轮等待从零开始计数
+                    resetRoundWaitCatchUp();
                     // 轮次已经恢复执行，落盘状态不再需要
                     clearPersistedRoundState();
                     if (!StringUtil.isEmpty(pendingUid) && !pendingUid.equals(currentHost.currentUid())) {

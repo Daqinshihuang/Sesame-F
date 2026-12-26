@@ -166,8 +166,13 @@ public final class ForestRequestAudit {
                         && gate.contains("if (MemberActionBudget.CAT_FOREST_MALL.equals(category)) {\n            return 40;"),
                 "闸门节拍/预算/尝试上限参数缺失、未按分类给同 key 上限（好友批量收能量/能量雨/打地鼠循环会被误熔断）"));
 
-        out.add(new Check("门控语义：熔断→同 key 尝试→分类预算；成功口径与上限类按收尾不熔断整轮",
-                gate.contains("return !GATE.isStopped()\n                && GATE.tryRequest(key, maxAttemptsFor(category))\n                && GATE.consumeBudget(category);")
+        out.add(new Check("门控语义：熔断→同 key 尝试→分类预算（收取主链路不吃预算）；成功口径与上限类按收尾不熔断整轮",
+                gate.contains("if (GATE.isStopped() || !GATE.tryRequest(key, maxAttemptsFor(category))) {\n            return false;\n        }\n        if (isCoreApi(key)) {")
+                        && gate.contains("return GATE.consumeBudget(category);")
+                        && gate.contains("private static final Set<String> CORE_APIS")
+                        && gate.contains("\"alipay.antforest.forest.h5.queryHomePage\"")
+                        && gate.contains("\"alipay.antforest.forest.h5.queryFriendHomePage\"")
+                        && gate.contains("\"alipay.antmember.forest.h5.collectEnergy\"")
                         && gate.contains("if (jo.optBoolean(\"success\", false) || jo.optBoolean(\"isSuccess\", false)) {")
                         && gate.contains("if (\"100\".equals(resultCode) || \"SUCCESS\".equalsIgnoreCase(resultCode)) {")
                         && gate.contains("if (\"SUCCESS\".equalsIgnoreCase(jo.optString(\"memo\", \"\").trim())) {")
@@ -244,7 +249,9 @@ public final class ForestRequestAudit {
                         && browse.contains("AntForestRpcCall.call(")
                         && !browse.contains("ApplicationHook.requestString")
                         && energy.contains("ApplicationHook.requestObject(rpcEntity, 0, 0);")
-                        && energy.contains("if (!ForestRequestGate.allow(AntForestRpcCall.requestKey(reqMethod, reqData),\n                        AntForestRpcCall.categoryOf(reqMethod, reqData))) {\n                    return;\n                }")
+                        && energy.contains("if (!ForestRequestGate.allow(AntForestRpcCall.requestKey(reqMethod, reqData),")
+                        && energy.contains("noteSkipReason(why);")
+                        && energy.contains("收取能量⏸")
                         && energy.contains("ForestRequestGate.recordFailure();")
                         && energy.contains("ForestRequestGate.record(rpcEntity.getResponseString());")
                         && energy.contains("ForestRequestGate.sleep();")

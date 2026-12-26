@@ -33,6 +33,10 @@ import org.json.JSONObject;
  * 因此本模块把 {@link Outcome#RISK_CONTROL} 也视为「当日停」（与其它模块仅上限类停当日不同）。
  *
  * <p>纯逻辑类，无 Android / Xposed 依赖。
+ *
+ * <p>3.9.1 修订：{@link #shouldStopLoop(Outcome)} 只对 {@link Outcome#QUOTA_LIMIT} 与
+ * {@link Outcome#RISK_CONTROL} 返回 true；SERVER_BUSY（102）/TERMINAL/UNSUPPORTED 只跳过单项，
+ * 不再熔断整轮（此前一项「不支持 rpc」会把庄园抽抽乐、金豆、农场施肥等后续步骤全部停掉）。
  */
 public final class MemberResultPolicy {
 
@@ -48,7 +52,7 @@ public final class MemberResultPolicy {
         QUOTA_LIMIT,
         /** 风控/验证拦截（1009、人气太旺、验证后继续、操作频繁）：立即停止整轮并当日停。 */
         RISK_CONTROL,
-        /** 服务端繁忙（102、系统繁忙、开小差）：本轮不再继续打，但不下整日封禁。 */
+        /** 服务端繁忙（102、系统繁忙、开小差）：算一次软失败，计入连续失败达阈值才熔断，不整轮立即停。 */
         SERVER_BUSY,
         /** 瞬时失败（3000、网络、超时、并发等）：可在预算内退避重试。 */
         RETRYABLE,
@@ -205,11 +209,14 @@ public final class MemberResultPolicy {
         return outcome == Outcome.SUCCESS || outcome == Outcome.ALREADY_DONE;
     }
 
-    /** 命中即应停止本轮该类动作：上限 / 风控 / 繁忙 / 终态 / 不支持。 */
+    /**
+     * 命中即应停止本轮该类动作：仅上限（当日已满）与风控。
+     *
+     * <p>SERVER_BUSY / TERMINAL / UNSUPPORTED 只跳过当前项：前者靠连续失败阈值收敛，
+     * 后两者靠 {@code MemberLoopGuard} 的每轮尝试上限兜住，不会死循环。
+     */
     public static boolean shouldStopLoop(Outcome outcome) {
-        return outcome == Outcome.QUOTA_LIMIT || outcome == Outcome.RISK_CONTROL
-                || outcome == Outcome.SERVER_BUSY || outcome == Outcome.TERMINAL
-                || outcome == Outcome.UNSUPPORTED;
+        return outcome == Outcome.QUOTA_LIMIT || outcome == Outcome.RISK_CONTROL;
     }
 
     /**

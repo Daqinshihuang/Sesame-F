@@ -129,7 +129,8 @@ public class MemberRequestGateTest {
     public void beginRoundResetsPacerGuardAndDayKey() {
         List<String> consumed = new ArrayList<>();
         MemberRequestGate gate = gate(9, 9, consumed);
-        gate.record(MemberResultPolicy.Outcome.TERMINAL);
+        // 3.9.1：终态不再熔断整轮，这里改用上限类结果触发熔断以验证 beginRound 会重置
+        gate.record(MemberResultPolicy.Outcome.QUOTA_LIMIT);
         assertTrue(gate.isStopped());
         gate.beginRound();
         assertFalse(gate.isStopped());
