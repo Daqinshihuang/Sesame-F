@@ -43,7 +43,7 @@ fun GlassDialogCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val scheme = MiuixTheme.colorScheme
-    val dark = scheme.surface.luminance() < 0.35f
+    val dark = glassContentDark(scheme.surface.luminance() < 0.35f)
     // 深色档用玻璃基底压暗，浅色档用白玻璃；两者都留一点透明度，让弹窗后面的页面透出来
     val fill = if (dark) {
         // 深色档：接近底栏玻璃基底的深灰，保留一点透明度透出页面
@@ -104,7 +104,7 @@ fun GlassPillButton(
     emphasized: Boolean = false
 ) {
     val scheme = MiuixTheme.colorScheme
-    val dark = scheme.surface.luminance() < 0.35f
+    val dark = glassContentDark(scheme.surface.luminance() < 0.35f)
     val shape = RoundedCornerShape(percent = 50)
     val tint = if (emphasized) scheme.primary else scheme.onSurface
     val fill = tint.copy(alpha = if (emphasized) 0.14f else if (dark) 0.10f else 0.06f)

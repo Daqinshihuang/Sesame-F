@@ -122,7 +122,7 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
 
     val activeId = ThemePrefs.themeId
     val installedThemes = ThemePrefs.installedThemes
-    val dark = LocalHostThemeStyle.current?.dark ?: (MiuixTheme.colorScheme.surface.luminance() < 0.35f)
+    val dark = LocalHostThemeStyle.current?.dark ?: glassContentDark(MiuixTheme.colorScheme.surface.luminance() < 0.35f)
 
     var settingsThemeId by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -533,7 +533,7 @@ private fun ThemeSettingsScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val dark = LocalHostThemeStyle.current?.dark ?: (MiuixTheme.colorScheme.surface.luminance() < 0.35f)
+    val dark = LocalHostThemeStyle.current?.dark ?: glassContentDark(MiuixTheme.colorScheme.surface.luminance() < 0.35f)
     val isActive = ThemePrefs.activeTheme.prefId == theme.prefId
     val currentFontPercent = ThemePrefs.fontPercentFor(theme)
     val currentUiPercent = ThemePrefs.uiPercentFor(theme)

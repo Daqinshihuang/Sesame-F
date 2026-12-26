@@ -356,15 +356,21 @@ internal fun liquidGlassStyle(
 /**
  * 卡片/底栏玻璃体材质。官方浅色预置叠加 60% SoftLight 白 + 40% HardLight 白，
  * 在浅底上容易变成整块白卡；降低白色色层，保留官方 20dp 模糊、折射和混合方式。
+ *
+ * <p>[thin] 用于选了内置壁纸的场景：壁纸本身就是画面内容，白色色层再压一档才透得出来。
+ * 文字已按壁纸明暗反色，薄一些也不会看不清。
  */
-internal fun liquidGlassMaterial(dark: Boolean): GlassMaterial {
+internal fun liquidGlassMaterial(dark: Boolean, thin: Boolean = false): GlassMaterial {
     val base = if (dark) GlassMaterials.PuredThinGlassDark else GlassMaterials.PuredThinGlassLight
     return if (dark) {
-        base.copy(third = base.third?.let { it.copy(color = it.color.copy(alpha = 0.42f)) })
+        base.copy(
+            second = if (thin) base.second?.let { it.copy(color = it.color.copy(alpha = 0.14f)) } else base.second,
+            third = base.third?.let { it.copy(color = it.color.copy(alpha = if (thin) 0.22f else 0.42f)) }
+        )
     } else {
         base.copy(
-            second = base.second?.let { it.copy(color = it.color.copy(alpha = 0.30f)) },
-            third = base.third?.let { it.copy(color = it.color.copy(alpha = 0.18f)) }
+            second = base.second?.let { it.copy(color = it.color.copy(alpha = if (thin) 0.10f else 0.30f)) },
+            third = base.third?.let { it.copy(color = it.color.copy(alpha = if (thin) 0.06f else 0.18f)) }
         )
     }
 }
@@ -405,7 +411,10 @@ fun GlassCardColumn(
 
     val spec = LiquidGlass.cardSpec(level)
     val scheme = MiuixTheme.colorScheme
-    val dark = hostStyle?.dark ?: (scheme.surface.luminance() < 0.35f)
+    // 有壁纸时卡面明暗跟随壁纸，不跟随系统夜间模式，否则深壁纸会得到一张白卡
+    val dark = hostStyle?.dark ?: glassContentDark(scheme.surface.luminance() < 0.35f)
+    // 壁纸场景下把玻璃体调薄，让背景透出来
+    val thin = glassAmbientActive()
     val ambientCardTint = glassAmbientCardTint(dark)
     val activeRefraction = previewGlass?.refraction ?: LiquidGlass.refraction
     val glassStyle = remember(dark, activeRefraction) { liquidGlassStyle(dark, activeRefraction) }
@@ -419,7 +428,7 @@ fun GlassCardColumn(
             backdrop = requireNotNull(backdrop),
             shape = GlassShape(cornerRadius = 24.dp),
             style = glassStyle,
-            material = liquidGlassMaterial(dark),
+            material = liquidGlassMaterial(dark, thin),
             // 官方边缘光会随折射软化；清晰描边由最上层单独绘制
             shading = level == GlassLevel.ENHANCED,
             // 不画外投影：投影画在半透明卡身后会透出一块暗心，是「卡面发灰、中间有暗块」的根因。
@@ -545,6 +554,7 @@ fun GlassCardColumn(
         if (realGlass && specular) {
             // 底栏选中胶囊同款的「浅亮玻璃面」。必须画在内容之下，否则会盖住文字；
             // 白度按面积调低（胶囊约 0.9，大卡片 0.44~0.52），避免整块变白、背景透不出来。
+            // 壁纸场景（thin）再压一档：卡面白了壁纸就被盖住，文字反而更难读。
             Box(
                 Modifier.matchParentSize().drawBehind {
                     val radius = with(density) { 24.dp.toPx() }
@@ -553,15 +563,15 @@ fun GlassCardColumn(
                         brush = Brush.verticalGradient(
                             if (dark) {
                                 listOf(
-                                    Color.White.copy(alpha = 0.12f),
+                                    Color.White.copy(alpha = if (thin) 0.06f else 0.12f),
                                     scheme.primary.copy(alpha = 0.05f),
-                                    Color.White.copy(alpha = 0.08f)
+                                    Color.White.copy(alpha = if (thin) 0.04f else 0.08f)
                                 )
                             } else {
                                 listOf(
-                                    Color.White.copy(alpha = 0.34f),
+                                    Color.White.copy(alpha = if (thin) 0.16f else 0.34f),
                                     scheme.primary.copy(alpha = 0.03f),
-                                    Color.White.copy(alpha = 0.28f)
+                                    Color.White.copy(alpha = if (thin) 0.12f else 0.28f)
                                 )
                             }
                         ),
@@ -571,7 +581,7 @@ fun GlassCardColumn(
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             listOf(
-                                Color.White.copy(alpha = if (dark) 0.08f else 0.22f),
+                                Color.White.copy(alpha = if (dark) 0.08f else if (thin) 0.10f else 0.22f),
                                 Color.Transparent
                             ),
                             startY = 0f,
@@ -649,7 +659,7 @@ fun GlassSurface(
     val level = LiquidGlass.effectiveLevel
     val glass = level != GlassLevel.OFF && backdrop != null
     val hostStyle = LocalHostThemeStyle.current
-    val darkGlass = hostStyle?.dark ?: (scheme.surface.luminance() < 0.35f)
+    val darkGlass = hostStyle?.dark ?: glassContentDark(scheme.surface.luminance() < 0.35f)
     val glassBase = LiquidGlass.glassSurface(darkGlass)
     val blur = remember(level, darkGlass) {
         if (glass && LiquidGlass.realGlassSupported) LiquidGlass.blurEffect(if (darkGlass) 42f else 55f) else null
@@ -730,7 +740,7 @@ fun FloatingGlassNavBar(
     val level = LiquidGlass.effectiveLevel
     val glass = level != GlassLevel.OFF
     val realGlass = glass && backdrop != null && LiquidGlass.realGlassSupported
-    val darkGlass = LocalHostThemeStyle.current?.dark ?: (scheme.surface.luminance() < 0.35f)
+    val darkGlass = LocalHostThemeStyle.current?.dark ?: glassContentDark(scheme.surface.luminance() < 0.35f)
 
     val glassBase = LiquidGlass.glassSurface(darkGlass)
     val shape = remember { RoundedCornerShape(percent = 50) }
@@ -1254,7 +1264,8 @@ fun GlassCapsule(
     val backdrop = LocalLiquidGlassBackdrop.current
     val scheme = MiuixTheme.colorScheme
     val hostStyle = LocalHostThemeStyle.current
-    val dark = hostStyle?.dark ?: (scheme.surface.luminance() < 0.35f)
+    val dark = hostStyle?.dark ?: glassContentDark(scheme.surface.luminance() < 0.35f)
+    val thin = glassAmbientActive()
     val realGlass = level != GlassLevel.OFF && backdrop != null && LiquidGlass.realGlassSupported
 
     val canRefract = level == GlassLevel.ENHANCED
@@ -1266,7 +1277,7 @@ fun GlassCapsule(
             backdrop = requireNotNull(backdrop),
             shape = GlassShape(cornerRadius = 24.dp),
             style = liquidGlassStyle(dark),
-            material = liquidGlassMaterial(dark),
+            material = liquidGlassMaterial(dark, thin),
             stroke = liquidGlassStroke(dark, big = false),
             shading = canRefract,
             shadow = null
@@ -1315,11 +1326,13 @@ fun liquidGlassCardBrush(): Brush {
     val spec = LiquidGlass.cardSpec(level)
     val scheme = MiuixTheme.colorScheme
     val hostStyle = LocalHostThemeStyle.current
-    return remember(level, scheme, hostStyle) {
+    // 壁纸场景下卡面明暗跟随壁纸（与文字反色保持一致），否则深壁纸会得到浅色行底
+    val ambientDark = glassContentDark(scheme.surface.luminance() < 0.35f)
+    return remember(level, scheme, hostStyle, ambientDark) {
         if (hostStyle != null) {
             Brush.verticalGradient(listOf(hostStyle.palette.cardTop, hostStyle.palette.cardBottom))
         } else {
-            val dark = hostStyle?.dark ?: (scheme.surface.luminance() < 0.35f)
+            val dark = hostStyle?.dark ?: ambientDark
             val glassBase = LiquidGlass.glassSurface(dark)
             if (glass) {
                 Brush.verticalGradient(
@@ -1342,10 +1355,16 @@ fun liquidGlassCardBrush(): Brush {
 @Composable
 internal fun liquidTextFieldColors(): TextFieldColors {
     val scheme = MiuixTheme.colorScheme
-    val dark = LocalHostThemeStyle.current?.dark ?: (scheme.surface.luminance() < 0.35f)
+    val dark = LocalHostThemeStyle.current?.dark ?: glassContentDark(scheme.surface.luminance() < 0.35f)
+    // 壁纸场景下 surface 保持主题底色（浅色），深色文字需要一块对应的深底才不会糊掉
+    val baseSurface = if (glassAmbientActive()) {
+        if (dark) Color(0xFF181C1A) else Color.White
+    } else {
+        scheme.surface
+    }
     val fill = scheme.onSurface
         .copy(alpha = if (dark) 0.06f else 0.015f)
-        .compositeOver(scheme.surface)
+        .compositeOver(baseSurface)
     // 边框也用中性灰：默认的 primary 会在展开输入时出现一圈蓝色，和玻璃风格冲突
     return TextFieldDefaults.textFieldColors(
         backgroundColor = fill,
@@ -1369,12 +1388,18 @@ fun LiquidGlassSearchField(
     trailingIcon: @Composable (() -> Unit)? = null,
 ) {
     val scheme = MiuixTheme.colorScheme
-    val dark = LocalHostThemeStyle.current?.dark ?: (scheme.surface.luminance() < 0.35f)
+    val dark = LocalHostThemeStyle.current?.dark ?: glassContentDark(scheme.surface.luminance() < 0.35f)
     val shape = remember { RoundedCornerShape(16.dp) }
     // 与配置页搜索框完全一致：使用不透明玻璃基底，避免叠在玻璃头上时透出内层色块。
     val fill = scheme.onSurface
         .copy(alpha = if (dark) 0.06f else 0.015f)
-        .compositeOver(scheme.surface)
+        .compositeOver(
+            if (glassAmbientActive()) {
+                if (dark) Color(0xFF181C1A) else Color.White
+            } else {
+                scheme.surface
+            }
+        )
     Box(
         modifier = modifier
             .shadow(

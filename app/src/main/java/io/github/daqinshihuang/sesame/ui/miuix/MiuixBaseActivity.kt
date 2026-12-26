@@ -162,10 +162,15 @@ open class MiuixBaseActivity : AppCompatActivity() {
                 } else {
                     finalColors
                 }
+                // 壁纸模式下前景反色：深壁纸配浅色文字与深色卡片面，浅壁纸反之。
+                // 这同时把标题用的 primary 推向高对比一侧，暗背景下的小节标题不再发灰。
+                val backdropActive = backdropColor != null && hostStyle == null
+                val contentDark = if (backdropActive) ThemePrefs.backdropStyle.darkImage else darkTheme
+                val glassColors = if (backdropActive) glassInverseColors(themedColors, contentDark) else themedColors
                 // 外层保留 controller 提供的 ColorSchemeMode，避免 Monet 等组件失去主题模式。
-                MiuixTheme(themedColors) {
+                MiuixTheme(glassColors) {
                     val systemBarColor = (hostStyle?.palette?.background ?: MiuixTheme.colorScheme.surface).toArgb()
-                    LaunchedEffect(systemBarColor, darkTheme, threeButtonNav, backdropColor) {
+                    LaunchedEffect(systemBarColor, contentDark, threeButtonNav, backdropColor) {
                         // 状态栏保持与页面同色；三键导航栏改为透明悬浮，
                         // 让页面底色/内容直接延伸到系统按键下方（按键浮在内容之上）。
                         // 先补一遍 legacy 沉浸标志，避免主题重建后标志被系统还原。
@@ -181,8 +186,8 @@ open class MiuixBaseActivity : AppCompatActivity() {
                             window.navigationBarDividerColor = Color.TRANSPARENT
                         }
                         WindowCompat.getInsetsController(window, window.decorView).apply {
-                            isAppearanceLightStatusBars = !darkTheme
-                            isAppearanceLightNavigationBars = !darkTheme
+                            isAppearanceLightStatusBars = !contentDark
+                            isAppearanceLightNavigationBars = !contentDark
                         }
                     }
                     // 子页面与首页同源：官方 rememberLayerBackdrop 以页面底色为采样层，
@@ -229,7 +234,7 @@ open class MiuixBaseActivity : AppCompatActivity() {
                                 // 否则卡片只会折射到一块纯色，看起来永远是白卡。
                                 val ambientAccent = MiuixTheme.colorScheme.primary
                                 GlassAmbientBackground(
-                                    dark = darkTheme,
+                                    dark = contentDark,
                                     accent = ambientAccent,
                                     modifier = Modifier.fillMaxSize().layerBackdrop(cardBackdrop)
                                 )

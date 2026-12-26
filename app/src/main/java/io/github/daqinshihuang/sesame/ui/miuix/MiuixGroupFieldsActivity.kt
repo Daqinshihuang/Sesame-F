@@ -339,7 +339,9 @@ private fun CompactSectionTitle(text: String) {
         text = text,
         fontSize = 13.sp,
         fontWeight = FontWeight.Medium,
-        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        // 标题直接压在壁纸上：用与页面级 SmallTitle 同源的 onBackgroundVariant，
+        // 深色壁纸下自动变浅、浅色壁纸下自动变深，不再跟着「摘要色」一起发灰。
+        color = MiuixTheme.colorScheme.onBackgroundVariant,
         modifier = Modifier.fillMaxWidth().padding(start = 28.dp, end = 28.dp, bottom = 4.dp)
     )
 }

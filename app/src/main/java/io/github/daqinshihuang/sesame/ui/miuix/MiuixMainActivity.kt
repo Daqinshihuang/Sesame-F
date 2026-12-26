@@ -784,7 +784,7 @@ fun MainScreen(activity: MiuixMainActivity) {
                     // 卡片采样层与可见页面使用同一张壁纸，不能只给采样层铺底色。
                     if (backdropActive || selectedTab == 0) {
                         GlassAmbientBackground(
-                            dark = pageBackground.luminance() < 0.35f,
+                            dark = glassContentDark(pageBackground.luminance() < 0.35f),
                             accent = pageAccent,
                             modifier = Modifier.fillMaxSize().layerBackdrop(cardBackdrop)
                         )
@@ -807,7 +807,7 @@ fun MainScreen(activity: MiuixMainActivity) {
                 ) {
                     if (backdropActive || ((useGlassBackdrop || dockGlassActive) && selectedTab == 0)) {
                         GlassAmbientBackground(
-                            dark = pageBackground.luminance() < 0.35f,
+                            dark = glassContentDark(pageBackground.luminance() < 0.35f),
                             accent = pageAccent,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -846,7 +846,7 @@ fun MainScreen(activity: MiuixMainActivity) {
                     // 与第三方主题完全同款 LiquidBottomTabs：选中圆滴、图标样式、磨砂与折射均由同一组件负责。
                     CompositionLocalProvider(
                         LocalCrystal provides CrystalColors(
-                            dark = pageBackground.luminance() < 0.35f,
+                            dark = glassContentDark(pageBackground.luminance() < 0.35f),
                             primary = glassAmbientAccent(pageAccent)
                         )
                     ) {
@@ -885,7 +885,8 @@ fun HomeTab(activity: MiuixMainActivity) {
 
     // 标题与加载状态合并成一张主页横幅；示意图只表达排版，正文仍按统一边线对齐。
     val scheme = MiuixTheme.colorScheme
-    val darkCard = LocalHostThemeStyle.current?.dark ?: (scheme.surface.luminance() < 0.35f)
+    val darkCard = LocalHostThemeStyle.current?.dark
+        ?: glassContentDark(scheme.surface.luminance() < 0.35f)
     val statusText = if (darkCard) Color(0xFFA5D6A7) else Color(0xFF2E7D32)
     val statusIcon = if (darkCard) Color(0xFF81C784) else Color(0xFF2E7D32)
     GlassCardColumn(

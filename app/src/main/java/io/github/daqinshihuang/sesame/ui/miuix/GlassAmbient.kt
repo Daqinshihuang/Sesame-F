@@ -16,12 +16,101 @@ import androidx.compose.ui.res.painterResource
 import io.github.daqinshihuang.sesame.ui.theme.BackdropStyle
 import io.github.daqinshihuang.sesame.ui.theme.LocalHostThemeStyle
 import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
+import top.yukonga.miuix.kmp.theme.Colors
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** 内置主题选过背景时，页面才需要自己铺一层壁纸 */
 @Composable
 internal fun glassAmbientActive(): Boolean =
     LocalHostThemeStyle.current == null && ThemePrefs.backdropStyle != BackdropStyle.NONE
+
+/**
+ * 有壁纸时界面明暗由壁纸本身决定，而不是只跟随系统夜间模式：
+ * 浅色模式下选夜景壁纸，界面自动改用浅色文字与深色卡片，避免文字糊进暗部。
+ */
+@Composable
+internal fun glassContentDark(fallbackDark: Boolean): Boolean =
+    if (glassAmbientActive()) ThemePrefs.backdropStyle.darkImage else fallbackDark
+
+/**
+ * 把主题色板翻到与壁纸相反的一侧，只改前景、卡片面与强调色。
+ *
+ * <p>不整体替换成官方浅/深色板，是为了保留主题（含 Monet 动态取色）的色相；
+ * background / surface 不动，页面底色仍由调用方决定，避免弹窗误变透明。
+ */
+internal fun glassInverseColors(base: Colors, contentDark: Boolean): Colors {
+    if (contentDark) {
+        val onStrong = Color(0xFFF5F8F6)
+        val onSecond = Color(0xFFC6CEC9)
+        val card = Color(0x61101614)
+        val accent = lerp(base.primary, Color.White, 0.45f)
+        return base.copy(
+            primary = accent,
+            onPrimary = Color(0xFF10201A),
+            primaryVariant = accent,
+            onPrimaryVariant = Color(0xFF10201A),
+            onBackground = onStrong,
+            // 官方 SmallTitle（小节标题）默认取 onBackgroundVariant：壁纸场景下它与卡片内容同层，
+            // 太淡就会糊在壁纸上，这里直接给到接近正文的对比度。
+            onBackgroundVariant = onStrong,
+            onSurface = onStrong,
+            onSurfaceSecondary = onSecond,
+            onSurfaceVariantSummary = onSecond,
+            onSurfaceVariantActions = onStrong.copy(alpha = 0.88f),
+            surfaceContainer = card,
+            onSurfaceContainer = onStrong,
+            onSurfaceContainerVariant = onSecond,
+            surfaceContainerHigh = card,
+            onSurfaceContainerHigh = onStrong,
+            surfaceContainerHighest = card,
+            onSurfaceContainerHighest = onStrong,
+            outline = Color.White.copy(alpha = 0.26f),
+            dividerLine = Color.White.copy(alpha = 0.14f),
+            primaryContainer = accent.copy(alpha = 0.22f),
+            onPrimaryContainer = onStrong,
+            secondaryContainer = accent.copy(alpha = 0.18f),
+            onSecondaryContainer = onStrong,
+            tertiaryContainer = accent.copy(alpha = 0.18f),
+            onTertiaryContainer = onStrong,
+            sliderKeyPoint = accent,
+            sliderBackground = Color.White.copy(alpha = 0.24f)
+        )
+    }
+    val onStrong = Color(0xFF16201C)
+    val onSecond = Color(0xFF48544E)
+    val card = Color(0x80FFFFFF)
+    val accent = lerp(base.primary, Color.Black, 0.30f)
+    return base.copy(
+        primary = accent,
+        onPrimary = Color.White,
+        primaryVariant = accent,
+        onPrimaryVariant = Color.White,
+        onBackground = onStrong,
+        // 小节标题（SmallTitle）取 onBackgroundVariant，浅壁纸上也要压得住背景
+        onBackgroundVariant = onStrong,
+        onSurface = onStrong,
+        onSurfaceSecondary = onSecond,
+        onSurfaceVariantSummary = onSecond,
+        onSurfaceVariantActions = onStrong.copy(alpha = 0.90f),
+        surfaceContainer = card,
+        onSurfaceContainer = onStrong,
+        onSurfaceContainerVariant = onSecond,
+        surfaceContainerHigh = card,
+        onSurfaceContainerHigh = onStrong,
+        surfaceContainerHighest = card,
+        onSurfaceContainerHighest = onStrong,
+        outline = Color.Black.copy(alpha = 0.18f),
+        dividerLine = Color.Black.copy(alpha = 0.10f),
+        primaryContainer = accent.copy(alpha = 0.16f),
+        onPrimaryContainer = onStrong,
+        secondaryContainer = accent.copy(alpha = 0.14f),
+        onSecondaryContainer = onStrong,
+        tertiaryContainer = accent.copy(alpha = 0.14f),
+        onTertiaryContainer = onStrong,
+        sliderKeyPoint = accent,
+        sliderBackground = Color.Black.copy(alpha = 0.16f)
+    )
+}
 
 /**
  * 页面容器色：渐变底开启（或声明式主题自带背景图）时透出下层的 ambient 层，
