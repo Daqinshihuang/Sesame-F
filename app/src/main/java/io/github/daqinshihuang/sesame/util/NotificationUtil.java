@@ -152,14 +152,15 @@ public class NotificationUtil {
                     .setGroup(NOTIFICATION_GROUP)
                     .setGroupSummary(false);
             /*
-             * 前台服务通知本身就该是不可清除的：Android 13+ 允许用户直接滑掉前台服务通知，
-             * 部分 ROM 清理后台时也会顺手清掉，表现就是「通知栏挂不住」。
-             * 走 startForeground 发布（context 是 Service）时强制 ongoing，
-             * 普通通知仍按「开启状态栏禁删」配置来。
+             * 常驻通知一律不可清除：3.8.2 时代前台服务通知天然不显示清除按钮，
+             * 3.9.x 为了修「后台被杀」把 startForeground 改成可降级，一旦降级成普通通知，
+             * realme / ColorOS 的「全部清除」就会连它一起清掉（用户反馈「一 X 就掉」）。
+             * 这里不再依赖「开启状态栏禁删」开关，只要这条通知存在就强制 ongoing。
              */
-            if ((context instanceof Service)
-                    || io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableOnGoing()) {
-                builder.setOngoing(true);
+            builder.setOngoing(true);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                // 前台服务通知立即展示，避免系统把首帧延后导致通知栏短暂空白
+                builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
             }
             // 先把标题/正文/展开区填上：否则重载后不跑任务时，状态栏只剩一个没有文字的空通知
             // （正常路径随后会被 setRunning/updateLastExecText 覆盖，这里只是保证不会空）
@@ -195,6 +196,7 @@ public class NotificationUtil {
                 manager.notify(NOTIFICATION_TAG, NOTIFICATION_ID, mNotification);
             }
             scheduleStartupWatchdog();
+            scheduleSelfHealWatchdog();
         } catch (Exception e) {
             Log.printStackTrace(e);
         }
@@ -228,6 +230,108 @@ public class NotificationUtil {
             watchdogHandler.postDelayed(startupWatchdog, STARTUP_WATCHDOG_DELAY_MS);
         } catch (Throwable ignored) {
         }
+    }
+
+    /** 常驻通知自愈巡检间隔：国产 ROM 的「一键清理」会连前台服务通知一起清掉。 */
+    private static final long SELF_HEAL_INTERVAL_MS = 20_000L;
+
+    /**
+     * 通知被清掉后自动补发。
+     * <p>realme / ColorOS / MIUI 的「全部清除」按钮并不遵守 ongoing 标记，会把前台服务通知一起摘掉，
+     * 表现就是「下拉通知栏挂不住，一点 X 就没了」。系统没有「通知被删除」的可靠回调
+     * （NotificationListenerService 需要额外授权），这里改成每 20 秒查一次本应用活跃通知，
+     * 发现常驻通知不在了就按当前标题正文重新发布，通知栏会在一个巡检周期内自动恢复。
+     */
+    private static final Runnable selfHealWatchdog = () -> {
+        boolean keepWatching = true;
+        try {
+            if (!wantsPersistentNotification()) {
+                // 用户已关闭「状态栏禁删」且没走前台服务：不再补发，也不再排下一次巡检
+                keepWatching = false;
+            } else if (!foregroundMode || !isNotificationAlive()) {
+                // 两种情况都要重新确立：通知被「一键清理」摘掉了；或上一次 startForeground 失败
+                // 退回成了普通通知（realme / ColorOS 会把这种普通通知一起清掉）。
+                Log.i("NotificationUtil", "常驻通知缺失或已降级，重新发布");
+                republish();
+            }
+        } catch (Throwable t) {
+            Log.err("NotificationUtil", "selfHealWatchdog err:", t);
+        }
+        if (keepWatching) {
+            scheduleSelfHealWatchdog();
+        }
+    };
+
+    private static void scheduleSelfHealWatchdog() {
+        try {
+            watchdogHandler.removeCallbacks(selfHealWatchdog);
+            watchdogHandler.postDelayed(selfHealWatchdog, SELF_HEAL_INTERVAL_MS);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void cancelSelfHealWatchdog() {
+        try {
+            watchdogHandler.removeCallbacks(selfHealWatchdog);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 只有「前台服务通知」或用户主动开启「状态栏禁删」时才需要常驻并自愈。 */
+    private static boolean wantsPersistentNotification() {
+        if (context == null) {
+            return false;
+        }
+        return (context instanceof Service) || foregroundMode
+                || io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableOnGoing();
+    }
+
+    /** 查询本应用当前是否还有这条常驻通知；查询失败时按「仍在」处理，避免反复重发。 */
+    private static boolean isNotificationAlive() {
+        NotificationManager manager = mNotifyManager;
+        if (manager == null) {
+            return false;
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return true;
+        }
+        try {
+            android.service.notification.StatusBarNotification[] active = manager.getActiveNotifications();
+            if (active == null) {
+                return true;
+            }
+            for (android.service.notification.StatusBarNotification sbn : active) {
+                if (sbn != null && sbn.getId() == NOTIFICATION_ID) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /** 按当前标题正文重新发布常驻通知（不重置进度文案，区别于 start()）。 */
+    private static void republish() {
+        Context ctx = context;
+        NotificationManager manager = mNotifyManager;
+        if (ctx == null || manager == null || builder == null) {
+            return;
+        }
+        applyText();
+        Notification n = builder.build();
+        if (ctx instanceof Service) {
+            try {
+                ((Service) ctx).startForeground(NOTIFICATION_ID, n);
+                foregroundMode = true;
+                manager.cancel(NOTIFICATION_TAG, NOTIFICATION_ID);
+                return;
+            } catch (Throwable t) {
+                foregroundMode = false;
+                manager.cancel(NOTIFICATION_ID);
+            }
+        }
+        manager.notify(NOTIFICATION_TAG, NOTIFICATION_ID, n);
     }
 
     private static void cancelStartupWatchdog() {
@@ -266,6 +370,7 @@ public class NotificationUtil {
      */
     public static void stop() {
         cancelStartupWatchdog();
+        cancelSelfHealWatchdog();
         cancelDeferredStop();
         watchdogHandler.postDelayed(deferredStop, STOP_DEFER_MS);
     }
@@ -613,6 +718,8 @@ public class NotificationUtil {
                     .setStyle(new Notification.BigTextStyle().bigText(content))
                     .setContentIntent(pi)
                     .setAutoCancel(true)
+                    // 秒杀提醒是瞬时消息：10 分钟后自动消退，不长期占用通知栏位置
+                    .setTimeoutAfter(10 * 60 * 1000L)
                     .setCategory(Notification.CATEGORY_REMINDER)
                     .setWhen(System.currentTimeMillis())
                     .setShowWhen(true)
