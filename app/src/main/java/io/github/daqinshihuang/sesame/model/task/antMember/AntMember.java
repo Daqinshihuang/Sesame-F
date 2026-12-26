@@ -9,6 +9,7 @@ import io.github.daqinshihuang.sesame.data.ModelFields;
 
 import io.github.daqinshihuang.sesame.data.ModelGroup;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.BooleanModelField;
+import io.github.daqinshihuang.sesame.data.modelFieldExt.IntegerModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.StringModelField;
 import io.github.daqinshihuang.sesame.data.task.ModelTask;
@@ -142,6 +143,9 @@ public class AntMember extends BaseAntMember {
     private BooleanModelField memberSecKillSuccessNotify;
     /** 秒杀库存自动刷新区间：前秒,后秒,间隔秒（整点前 N 秒到整点后 M 秒内每 K 秒刷一次库存） */
     private StringModelField memberPointExchangeStockRefresh;
+    // ===== 积分许愿（wishCamp）：每天 7 次、每次扣 30 积分；仅部分账号有该活动 =====
+    private BooleanModelField wishCamp;
+    private IntegerModelField wishCampInterval;
     
     private BooleanModelField collectSesame;
     private BooleanModelField AutoMemberCreditSesameTaskList;
@@ -203,6 +207,10 @@ public class AntMember extends BaseAntMember {
         modelFields.addField(AutoAntMemberAdTaskList = new BooleanModelField("AutoAntMemberAdTaskList", "会员广告任务 | 自动黑名单", true).setDependsOn("AntMemberAdTask"));
         modelFields.addField(AntMemberAdTaskList = new SelectModelField("AntMemberAdTaskList", "会员广告任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntMemberAdTaskList::getList).setDependsOn("AutoAntMemberAdTaskList"));
         modelFields.addField(memberSign = new BooleanModelField("memberSign", "会员签到", false));
+        modelFields.addField(wishCamp = new BooleanModelField("wishCamp", "会员积分 | 积分许愿", false)
+                .setDescription("支付宝会员「积分许愿」：每天 7 次、每次扣 30 积分；仅部分账号有该活动，没活动的账号自动跳过"));
+        modelFields.addField(wishCampInterval = new IntegerModelField("wishCampInterval", "会员积分 | 许愿间隔(毫秒)", 3000, 2000, 8000)
+                .setDependsOn("wishCamp"));
         // 会员积分：父开关统一控制「秒杀兑换」下的商品、时间点与刷新节奏，避免平铺一长串
         modelFields.addField(memberPointExchangeSecKill = new BooleanModelField("memberPointExchangeSecKill", "会员积分 | 秒杀兑换", true));
         modelFields.addField(memberPointExchangeBenefitList = new SelectModelField("memberPointExchangeBenefitList", "会员积分 | 权益列表", new LinkedHashSet<>(), MemberBenefit::getList,
@@ -291,6 +299,9 @@ public class AntMember extends BaseAntMember {
             
             if (memberSign.getValue()) {
                 memberSign();
+            }
+            if (wishCamp != null && Boolean.TRUE.equals(wishCamp.getValue())) {
+                runWishCamp();
             }
             
             if (AntMemberTask.getValue()) {
@@ -3587,5 +3598,100 @@ public class AntMember extends BaseAntMember {
     /** 权益列表：勾选顺序即整点秒杀顺序 */
     public SelectModelField getMemberPointExchangeBenefitList() {
         return memberPointExchangeBenefitList;
+    }
+
+    /**
+     * 支付宝会员 · 积分许愿（wishCamp）。
+     * 抓包链路：batchDecide → playId；wishCampConsult → remainWishCount / wishPointCost / mainOrderId；
+     * 每次 wishCampWishMake 扣 30 积分、remainWishCount -1；每天 7 次（7→0）。
+     *
+     * <p>★ 该活动<b>不是所有账号都有</b>：没活动的账号 batchDecide 返回里没有 playId
+     * （或直接无 resultData）。这种情况按「今日无此活动」记 done 静默跳过，<b>不能</b>当作失败
+     * 反复重试，也不能因此打日志吓人。
+     */
+    private void runWishCamp() {
+        try {
+            if (Status.hasFlagToday("wishCamp::done")) {
+                return;
+            }
+            String playId = null;
+            String decideResp = AntMemberRpcCall.wishCampBatchDecide();
+            if (decideResp == null || decideResp.isEmpty()) {
+                // 无响应/超时属暂时故障，不能记 done，否则当天再不重试
+                Log.i(TAG, "积分许愿：batchDecide 无响应（网络/超时），本轮跳过，下一轮再试");
+                return;
+            }
+            {
+                JSONObject decideJo = new JSONObject(decideResp);
+                JSONObject rd = decideJo.optJSONObject("resultData");
+                playId = rd == null ? "" : rd.optString("playId", "");
+            }
+            if (playId == null || playId.isEmpty()) {
+                // 该账号没有积分许愿活动：记 done，当天不再探
+                Log.i(TAG, "积分许愿：当前账号无此活动（batchDecide 没拿到 playId），跳过");
+                Status.flagToday("wishCamp::done");
+                return;
+            }
+            boolean finished = false;
+            for (int i = 0; i < 8; i++) {
+                String consultResp = AntMemberRpcCall.wishCampConsult(playId);
+                if (consultResp == null || consultResp.isEmpty()) {
+                    Log.i(TAG, "积分许愿：consult 无响应（网络/超时），本轮结束，下一轮再试");
+                    break;
+                }
+                JSONObject consultJo = new JSONObject(consultResp);
+                JSONObject rd = consultJo.optJSONObject("resultData");
+                if (rd == null) {
+                    Log.i(TAG, "积分许愿：consult 无 resultData，结束");
+                    break;
+                }
+                int remain = rd.optInt("remainWishCount", 0);
+                JSONObject benefit = rd.optJSONObject("currentBenefitModel");
+                int costPoint = benefit == null ? 30 : benefit.optInt("wishPointCost", 30);
+                String mainOrderId = rd.optString("mainOrderId", "");
+                String benefitName = benefit == null ? "" : benefit.optString("benefitName", "");
+                if (remain <= 0) {
+                    Log.i(TAG, "积分许愿：今日次数已用完（remainWishCount=0）");
+                    finished = true;
+                    break;
+                }
+                if (mainOrderId.isEmpty()) {
+                    Log.i(TAG, "积分许愿：没有 mainOrderId，跳过");
+                    break;
+                }
+                String makeResp = AntMemberRpcCall.wishCampMake(playId, mainOrderId, costPoint);
+                if (makeResp == null || makeResp.isEmpty()) {
+                    Log.i(TAG, "积分许愿：wishCampWishMake 无响应（网络/超时），本轮结束，下一轮再试");
+                    break;
+                }
+                JSONObject makeJo = new JSONObject(makeResp);
+                JSONObject mrd = makeJo.optJSONObject("resultData");
+                boolean ok = "SUCCESS".equals(makeJo.optString("resultCode"));
+                if (ok && mrd != null) {
+                    int cur = mrd.optInt("currentWishCount", -1);
+                    int rm = mrd.optInt("remainWishCount", -1);
+                    Log.i(TAG, "积分许愿✅第" + (i + 1) + "次（扣" + costPoint + "积分，当前许愿数 " + cur + "，目标 " + benefitName + "）");
+                    if (rm == 0) {
+                        finished = true;
+                    }
+                } else {
+                    String desc = makeJo.optString("resultDesc", "");
+                    Log.i(TAG, "积分许愿❌ " + desc);
+                    break;
+                }
+                int interval = wishCampInterval == null ? 3000 : wishCampInterval.getValue();
+                if (interval < 2000) {
+                    interval = 2000;
+                }
+                TimeUtil.sleep(RandomUtil.nextInt(interval, interval + 1500));
+            }
+            if (finished) {
+                Status.flagToday("wishCamp::done");
+            } else {
+                Log.i(TAG, "积分许愿：本轮未确认做完（可能有失败/超时），下一轮会继续尝试");
+            }
+        } catch (Throwable th) {
+            Log.err(TAG, "runWishCamp err:", th);
+        }
     }
 }
