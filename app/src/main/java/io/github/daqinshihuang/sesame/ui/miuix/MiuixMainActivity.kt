@@ -1979,7 +1979,6 @@ fun ConfigTab(activity: MiuixMainActivity, onAccountDragChange: (Boolean) -> Uni
                 onDismiss = { showTabDialog = false }
             )
         }
-        }
         var gameAutoCapture by remember { mutableStateOf(AppConfig.INSTANCE.gameAutoCapture ?: true) }
         var gameCaptureActive by remember { mutableStateOf(AppConfig.INSTANCE.gameCaptureActive ?: false) }
         BooleanSwitch(

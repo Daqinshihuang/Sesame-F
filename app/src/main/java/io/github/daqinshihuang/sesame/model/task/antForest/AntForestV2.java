@@ -819,11 +819,13 @@ public class AntForestV2 extends ModelTask {
                     return;
                 }
 
-                if (medicalHealth.getValue()) {
+                if (medicalHealth.getValue() && !Status.hasFlagToday("Forest::medicalHealth")) {
                     // 医疗健康 绿色医疗 16g*6能量
                     energy.queryForestEnergy("FEEDS");
                     // 医疗健康 电子小票 4g*10能量
                     energy.queryForestEnergy("BILL");
+                    // 当日只跑一轮，避免每轮重复查询/产收
+                    Status.flagToday("Forest::medicalHealth");
                 }
                 if (checkStopped("绿色医疗")) {
                     return;

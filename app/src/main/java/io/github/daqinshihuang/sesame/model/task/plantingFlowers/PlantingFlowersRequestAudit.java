@@ -13,7 +13,7 @@ import java.util.List;
  *
  * <p>检查 12 项：4 类种花大作战每日预算、独立预算文件与共享预算接口、请求闸门参数、
  * 门控与结果分级语义、暂停语义、HTTP 统一入口收口（requestRaw）、URL→分类/key 映射、
- * 主流程开轮与熔断退出、固定休眠清零、既有业务守卫保留、测试资产与分类数 236 同步。
+ * 主流程开轮与熔断退出、固定休眠清零、既有业务守卫保留、测试资产与分类数 241 同步。
  * 未改基线应 0/12。
  */
 public final class PlantingFlowersRequestAudit {
@@ -195,7 +195,7 @@ public final class PlantingFlowersRequestAudit {
         boolean hasTests = new File(repoRoot, BUDGET_TEST).isFile()
                 && new File(repoRoot, AUDIT_TEST).isFile()
                 && new File(repoRoot, GATE_TEST).isFile();
-        boolean coversCats = budgetTest.contains("assertEquals(236, m.size());");
+        boolean coversCats = budgetTest.contains("assertEquals(241, m.size());");
         for (String c : NEW_CATS) {
             if (!budgetTest.contains("MemberActionBudget." + c)) {
                 coversCats = false;
@@ -204,7 +204,7 @@ public final class PlantingFlowersRequestAudit {
         }
         out.add(new Check("预算测试覆盖 4 类新分类且具备种花大作战审计与闸门测试资产",
                 hasTests && coversCats,
-                "MemberActionBudgetTest 未覆盖新分类/分类数(236)，或缺少 PlantingFlowersRequestAuditTest / PlantingFlowersGateTest"));
+                "MemberActionBudgetTest 未覆盖新分类/分类数(241)，或缺少 PlantingFlowersRequestAuditTest / PlantingFlowersGateTest"));
 
         return out;
     }

@@ -15,7 +15,7 @@ import java.util.List;
  * 门控与结果分级语义（上限/幂等归 ALREADY_DONE 不熔断整轮 + ServerGuard 回放豁免）、
  * 暂停语义、RPC 统一入口（19 处改写仅存 1 处 requestString）、接口→分类映射、
  * 主轮重置与步骤熔断退出、步骤入口与循环守卫、固定休眠清零（3 处 pause）、
- * 拒绝返回空对象的空安全兼容、测试资产与分类数 236 同步。
+ * 拒绝返回空对象的空安全兼容、测试资产与分类数 241 同步。
  * 未改基线应 0/12。
  */
 public final class BookReadRequestAudit {
@@ -213,16 +213,16 @@ public final class BookReadRequestAudit {
         boolean hasTests = new File(repoRoot, BUDGET_TEST).isFile()
                 && new File(repoRoot, AUDIT_TEST).isFile()
                 && new File(repoRoot, GATE_TEST).isFile();
-        boolean coversCats = budgetTest.contains("assertEquals(236, m.size());");
+        boolean coversCats = budgetTest.contains("assertEquals(241, m.size());");
         for (String c : NEW_CATS) {
             if (!budgetTest.contains("MemberActionBudget." + c)) {
                 coversCats = false;
                 break;
             }
         }
-        out.add(new Check("测试资产与分类数同步：MemberActionBudgetTest 覆盖 10 类读书听书分类且分类数 236，具备审计与闸门测试",
+        out.add(new Check("测试资产与分类数同步：MemberActionBudgetTest 覆盖 10 类读书听书分类且分类数 241，具备审计与闸门测试",
                 hasTests && coversCats,
-                "缺少 BookReadRequestAuditTest / BookReadGateTest，或 MemberActionBudgetTest 未覆盖新分类/分类数(236)"));
+                "缺少 BookReadRequestAuditTest / BookReadGateTest，或 MemberActionBudgetTest 未覆盖新分类/分类数(241)"));
 
         return out;
     }

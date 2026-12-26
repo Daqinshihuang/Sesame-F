@@ -13,7 +13,7 @@ import java.util.List;
  *
  * <p>检查 12 项：4 类自动加好友每日预算、独立预算文件与共享预算接口、请求闸门参数、
  * 门控与结果分级语义、暂停语义、RPC 统一入口与分类映射、推荐好友接入、主流程熔断退出、
- * 固定休眠清零、既有业务守卫保留、测试资产与分类数 236 同步。未改基线应 0/12。
+ * 固定休眠清零、既有业务守卫保留、测试资产与分类数 241 同步。未改基线应 0/12。
  */
 public final class FriendAddRequestAudit {
 
@@ -195,7 +195,7 @@ public final class FriendAddRequestAudit {
         boolean hasTests = new File(repoRoot, BUDGET_TEST).isFile()
                 && new File(repoRoot, AUDIT_TEST).isFile()
                 && new File(repoRoot, GATE_TEST).isFile();
-        boolean coversCats = budgetTest.contains("assertEquals(236, m.size());");
+        boolean coversCats = budgetTest.contains("assertEquals(241, m.size());");
         for (String c : NEW_CATS) {
             if (!budgetTest.contains("MemberActionBudget." + c)) {
                 coversCats = false;
@@ -205,7 +205,7 @@ public final class FriendAddRequestAudit {
         out.add(new Check("拒绝返回空串与调用方空安全，预算测试覆盖 4 类新分类且具备自动加好友审计与闸门测试资产",
                 rpcCode.contains("return \"\";")
                         && hasTests && coversCats,
-                "闸门拒绝未返回空串 / 调用方未空安全，或 MemberActionBudgetTest 未覆盖新分类/分类数(236)，或缺少 FriendAddRequestAuditTest / FriendAddGateTest"));
+                "闸门拒绝未返回空串 / 调用方未空安全，或 MemberActionBudgetTest 未覆盖新分类/分类数(241)，或缺少 FriendAddRequestAuditTest / FriendAddGateTest"));
 
         return out;
     }

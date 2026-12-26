@@ -189,7 +189,7 @@ public final class GoldenBeansRequestAudit {
         boolean coversCats = false;
         String budgetTest = read(repoRoot, BUDGET_TEST);
         if (hasTests) {
-            coversCats = budgetTest.contains("assertEquals(236, m.size());");
+            coversCats = budgetTest.contains("assertEquals(241, m.size());");
             for (String c : NEW_CATS) {
                 if (!budgetTest.contains("MemberActionBudget." + c)) {
                     coversCats = false;

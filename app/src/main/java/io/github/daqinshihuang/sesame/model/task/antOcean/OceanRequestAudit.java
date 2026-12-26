@@ -187,7 +187,7 @@ public final class OceanRequestAudit {
 
         boolean hasTests = new File(repoRoot, BUDGET_TEST).isFile()
                 && new File(repoRoot, AUDIT_TEST).isFile();
-        boolean coversCats = budgetTest.contains("assertEquals(236, m.size());");
+        boolean coversCats = budgetTest.contains("assertEquals(241, m.size());");
         for (String c : NEW_CATS) {
             if (!budgetTest.contains("MemberActionBudget." + c)) {
                 coversCats = false;

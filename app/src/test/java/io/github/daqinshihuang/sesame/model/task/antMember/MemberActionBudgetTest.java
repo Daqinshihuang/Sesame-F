@@ -36,7 +36,7 @@ public class MemberActionBudgetTest {
     @Test
     public void defaultLimitsCoverAllCategories() {
         Map<String, Integer> m = MemberActionBudget.defaultLimits();
-        assertEquals(236, m.size());
+        assertEquals(241, m.size());
         String[] added = {
                 MemberActionBudget.CAT_ALCHEMY_SIGN, MemberActionBudget.CAT_ALCHEMY_QUERY,
                 MemberActionBudget.CAT_ALCHEMY_ACTION, MemberActionBudget.CAT_POINT_BOX,
@@ -141,7 +141,9 @@ public class MemberActionBudgetTest {
                 MemberActionBudget.CAT_REWARD_OTHER,
                 MemberActionBudget.CAT_OTHER_HAOJIA_SIGN_QUERY, MemberActionBudget.CAT_OTHER_HAOJIA_SIGN,
                 MemberActionBudget.CAT_OTHER_HAOJIA_TASK_QUERY, MemberActionBudget.CAT_OTHER_HAOJIA_TASK_APPLY,
-                MemberActionBudget.CAT_OTHER_OTHER,
+                MemberActionBudget.CAT_OTHER_JOB_QUERY, MemberActionBudget.CAT_OTHER_JOB_APPLY,
+                MemberActionBudget.CAT_OTHER_JOB_PROCESS, MemberActionBudget.CAT_OTHER_JOB_SIGN,
+                MemberActionBudget.CAT_OTHER_OTHER, MemberActionBudget.CAT_MEMBER_WISH,
                 MemberActionBudget.CAT_FM_DELETE, MemberActionBudget.CAT_FM_REMARK,
                 MemberActionBudget.CAT_FM_OTHER,
                 MemberActionBudget.CAT_VR_WALLET, MemberActionBudget.CAT_VR_RESERVE,

@@ -13,7 +13,7 @@ import java.util.List;
  *
  * <p>检查 12 项：自主 RPC 每日预算分类、独立预算文件与共享预算接口、请求闸门参数、
  * 门控与结果分级语义、暂停语义、RPC 统一入口与 key 约定、主流程自动开轮与熔断退出、
- * 空响应收敛、固定休眠清零、既有业务守卫保留、测试资产与分类数 236 同步。未改基线应 0/12。
+ * 空响应收敛、固定休眠清零、既有业务守卫保留、测试资产与分类数 241 同步。未改基线应 0/12。
  */
 public final class BaseModelRequestAudit {
 
@@ -167,7 +167,7 @@ public final class BaseModelRequestAudit {
         boolean hasTests = new File(repoRoot, BUDGET_TEST).isFile()
                 && new File(repoRoot, AUDIT_TEST).isFile()
                 && new File(repoRoot, GATE_TEST).isFile();
-        boolean coversCats = budgetTest.contains("assertEquals(236, m.size());");
+        boolean coversCats = budgetTest.contains("assertEquals(241, m.size());");
         for (String c : NEW_CATS) {
             if (!budgetTest.contains("MemberActionBudget." + c)) {
                 coversCats = false;
@@ -178,7 +178,7 @@ public final class BaseModelRequestAudit {
                 rpcCode.contains("return \"\";")
                         && mainCode.contains("if (taskRpcResult == null || taskRpcResult.isEmpty())")
                         && hasTests && coversCats,
-                "闸门拒绝未返回空串 / 调用方未空安全，或 MemberActionBudgetTest 未覆盖新分类/分类数(236)，或缺少 BaseModelRequestAuditTest / BaseModelGateTest"));
+                "闸门拒绝未返回空串 / 调用方未空安全，或 MemberActionBudgetTest 未覆盖新分类/分类数(241)，或缺少 BaseModelRequestAuditTest / BaseModelGateTest"));
 
         return out;
     }

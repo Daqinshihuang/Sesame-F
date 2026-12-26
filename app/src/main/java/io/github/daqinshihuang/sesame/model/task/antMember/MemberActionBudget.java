@@ -482,6 +482,8 @@ public final class MemberActionBudget {
     public static final String CAT_OTHER_JOB_SIGN = "other.job.sign";
     /** 其他任务-未归类。 */
     public static final String CAT_OTHER_OTHER = "other.other";
+    /** 会员积分-积分许愿（batchDecide/consult/wishMake 共用一份日预算）。 */
+    public static final String CAT_MEMBER_WISH = "member.wish";
 
     /** 好友管理-删除单向好友。 */
     public static final String CAT_FM_DELETE = "friendmanage.delete";
@@ -755,6 +757,7 @@ public final class MemberActionBudget {
         m.put(CAT_OTHER_JOB_PROCESS, 60);
         m.put(CAT_OTHER_JOB_SIGN, 10);
         m.put(CAT_OTHER_OTHER, 20);
+        m.put(CAT_MEMBER_WISH, 24);
         m.put(CAT_FM_DELETE, 60);
         m.put(CAT_FM_REMARK, 30);
         m.put(CAT_FM_OTHER, 20);
@@ -1422,8 +1425,23 @@ public final class MemberActionBudget {
         if (CAT_OTHER_HAOJIA_TASK_APPLY.equals(cat)) {
             return "好家无忧卡任务提交";
         }
+        if (CAT_OTHER_JOB_QUERY.equals(cat)) {
+            return "赚工分任务查询";
+        }
+        if (CAT_OTHER_JOB_APPLY.equals(cat)) {
+            return "赚工分任务报名";
+        }
+        if (CAT_OTHER_JOB_PROCESS.equals(cat)) {
+            return "赚工分任务完成";
+        }
+        if (CAT_OTHER_JOB_SIGN.equals(cat)) {
+            return "赚工分签到";
+        }
         if (CAT_OTHER_OTHER.equals(cat)) {
             return "其他任务其它";
+        }
+        if (CAT_MEMBER_WISH.equals(cat)) {
+            return "会员积分许愿";
         }
         if (CAT_FM_DELETE.equals(cat)) {
             return "删除好友";

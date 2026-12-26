@@ -215,14 +215,15 @@ public final class ReviewSupplementAudit {
 
         boolean hasTests = new File(repoRoot, GTC_GATE_TEST).isFile()
                 && new File(repoRoot, AUDIT_TEST).isFile();
-        boolean coversCats = budgetTest.contains("assertEquals(236, m.size());")
+        boolean coversCats = budgetTest.contains("assertEquals(241, m.size());")
+                && budgetTest.contains("MemberActionBudget.CAT_MEMBER_WISH")
                 && budgetTest.contains("MemberActionBudget.CAT_GAMECOMPLETE_QUERY")
                 && budgetTest.contains("MemberActionBudget.CAT_GAMECOMPLETE_ACTION")
                 && budgetTest.contains("MemberActionBudget.CAT_GAMECOMPLETE_THIRD")
                 && budgetTest.contains("MemberActionBudget.CAT_POINT_LEDGER");
-        out.add(new Check("复核补漏测试资产与分类数 236 同步（可进 CI）",
+        out.add(new Check("复核补漏测试资产与分类数 241 同步（可进 CI）",
                 hasTests && coversCats,
-                "MemberActionBudgetTest 未覆盖新分类/分类数(236)，或缺少闸门/审计测试"));
+                "MemberActionBudgetTest 未覆盖新分类/分类数(241)，或缺少闸门/审计测试"));
 
         return out;
     }

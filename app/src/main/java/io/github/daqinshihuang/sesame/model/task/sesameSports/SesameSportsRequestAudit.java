@@ -200,7 +200,7 @@ public final class SesameSportsRequestAudit {
         boolean hasTests = new File(repoRoot, BUDGET_TEST).isFile()
                 && new File(repoRoot, AUDIT_TEST).isFile()
                 && new File(repoRoot, GATE_TEST).isFile();
-        boolean coversCats = budgetTest.contains("assertEquals(236, m.size());");
+        boolean coversCats = budgetTest.contains("assertEquals(241, m.size());");
         for (String c : NEW_CATS) {
             if (!budgetTest.contains("MemberActionBudget." + c)) {
                 coversCats = false;
@@ -209,7 +209,7 @@ public final class SesameSportsRequestAudit {
         }
         out.add(new Check("预算测试覆盖 9 类新分类并具备乐游记审计与闸门测试资产（可进 CI）",
                 hasTests && coversCats,
-                "MemberActionBudgetTest 未覆盖新分类/分类数(236)，或缺少 SesameSportsRequestAuditTest / SesameSportsRequestGateTest"));
+                "MemberActionBudgetTest 未覆盖新分类/分类数(241)，或缺少 SesameSportsRequestAuditTest / SesameSportsRequestGateTest"));
 
         return out;
     }

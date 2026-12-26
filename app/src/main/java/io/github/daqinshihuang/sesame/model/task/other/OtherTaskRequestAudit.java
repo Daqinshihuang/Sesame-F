@@ -13,7 +13,7 @@ import java.util.List;
  *
  * <p>检查 12 项：5 类其他任务每日预算、独立预算文件与共享预算接口、请求闸门参数、
  * 门控与结果分级语义、暂停语义、RPC 统一入口与分类映射、主轮重置与熔断退出、固定休眠清零、
- * 循环守卫、既有业务守卫保留、测试资产与分类数 236 同步。未改基线应 0/12。
+ * 循环守卫、既有业务守卫保留、测试资产与分类数 241 同步。未改基线应 0/12。
  */
 public final class OtherTaskRequestAudit {
 
@@ -170,7 +170,7 @@ public final class OtherTaskRequestAudit {
                 "任务循环未在熔断后退出，或签到/提交调用点未前置熔断判断"));
 
         out.add(new Check("既有业务守卫保留：好家开关、签到当日去重、风险关键词、任务状态过滤与浏览停留",
-                mainCode.contains("this.haojiaWuyou.getValue().booleanValue()")
+                mainCode.contains("Boolean.TRUE.equals(this.haojiaWuyou.getValue())")
                         && mainCode.contains("hasSignedToday(jSONArrayOptJSONArray3)")
                         && mainCode.contains("containsRisk(strOptString2)")
                         && mainCode.contains("\"init\".equals(jSONObjectOptJSONObject5.optString(\"taskStatus\"))")
@@ -183,7 +183,7 @@ public final class OtherTaskRequestAudit {
         boolean hasTests = new File(repoRoot, BUDGET_TEST).isFile()
                 && new File(repoRoot, AUDIT_TEST).isFile()
                 && new File(repoRoot, GATE_TEST).isFile();
-        boolean coversCats = budgetTest.contains("assertEquals(236, m.size());");
+        boolean coversCats = budgetTest.contains("assertEquals(241, m.size());");
         for (String c : NEW_CATS) {
             if (!budgetTest.contains("MemberActionBudget." + c)) {
                 coversCats = false;
@@ -194,7 +194,7 @@ public final class OtherTaskRequestAudit {
                 rpcCode.contains("return \"\";")
                         && haojiaCode.contains("OtherTaskRpcCall.call(")
                         && hasTests && coversCats,
-                "闸门拒绝未返回空串 / HaoJiaRpcCall 未空安全，或 MemberActionBudgetTest 未覆盖新分类/分类数(236)，或缺少 OtherTaskRequestAuditTest / OtherTaskGateTest"));
+                "闸门拒绝未返回空串 / HaoJiaRpcCall 未空安全，或 MemberActionBudgetTest 未覆盖新分类/分类数(241)，或缺少 OtherTaskRequestAuditTest / OtherTaskGateTest"));
 
         return out;
     }
