@@ -33,6 +33,7 @@ object ThemePrefs {
     private const val KEY_BUILTIN_MIGRATED = "builtin_themes_migrated"
     private const val KEY_FONT_PREFIX = "font:"
     private const val KEY_UI_PREFIX = "ui:"
+    private const val KEY_DISPLAY_PREFIX = "display:"
     val FONT_SECTIONS = listOf("home", "logs", "config", "settings")
     private const val KEY_SETTING_PREFIX = "setting:"
     private const val KEY_CONFIG_VERSION = "config_version"
@@ -67,9 +68,60 @@ object ThemePrefs {
     var uiPercent by mutableStateOf(THEME_UI_PERCENT_DEFAULT)
         private set
 
+    /** 悬浮底栏是否使用液态玻璃：默认开启，主题声明 floatingNavGlass=false 才关闭 */
+    val floatingNavGlassEnabled: Boolean
+        get() {
+            val pkg = activeTheme
+            val def = pkg.effectiveSettings().firstOrNull { it.binding == BINDING_FLOATING_NAV_GLASS }
+            if (def != null) return (settingValues[def.key] ?: def.defaultValue) == "true"
+            return (pkg.fixedBindings[BINDING_FLOATING_NAV_GLASS] ?: "true") == "true"
+        }
+
     /** 当前主题声明设置项的生效取值：key -> 字符串值 */
     var settingValues by mutableStateOf<Map<String, String>>(emptyMap())
         private set
+
+    /** 每个主题自己的显示模式（system/light/dark），仅对 colorMode=both 的主题生效 */
+    private var allDisplayModes by mutableStateOf<Map<String, String>>(emptyMap())
+
+    /** 读取某个主题自己的显示模式：跟随系统 / 浅色 / 深色 */
+    fun displayModeFor(theme: ThemePackage): String {
+        if (theme.colorMode == THEME_COLOR_MODE_LIGHT) return "light"
+        if (theme.colorMode == THEME_COLOR_MODE_DARK) return "dark"
+        return allDisplayModes[theme.prefId]?.takeIf { it == "system" || it == "light" || it == "dark" } ?: "system"
+    }
+
+    /** 该主题在当前系统深浅下最终是否为深色 */
+    fun isDarkFor(theme: ThemePackage, systemDark: Boolean): Boolean = when (theme.colorMode) {
+        THEME_COLOR_MODE_DARK -> true
+        THEME_COLOR_MODE_LIGHT -> false
+        else -> when (displayModeFor(theme)) {
+            "dark" -> true
+            "light" -> false
+            else -> systemDark
+        }
+    }
+
+    fun isDarkForActive(context: Context, systemDark: Boolean): Boolean =
+        isDarkFor(activeTheme, systemDark)
+
+    /** 修改某个主题自己的显示模式；仅对该主题 colorMode=both 生效 */
+    fun setDisplayModeFor(context: Context, theme: ThemePackage, mode: String) {
+        if (theme.colorMode != THEME_COLOR_MODE_BOTH) return
+        val normalized = when (mode) {
+            "light", "dark", "system" -> mode
+            else -> "system"
+        }
+        val app = context.applicationContext
+        if ((allDisplayModes[theme.prefId] ?: "system") == normalized) {
+            SettingMetrics.onThemeWriteDedup()
+            return
+        }
+        allDisplayModes = allDisplayModes + (theme.prefId to normalized)
+        writeBatch.putString(displayKey(theme.prefId), normalized)
+        scheduleFlush(app)
+        SettingMetrics.onThemeWriteQueued()
+    }
 
     /** 经典布局页面的文字/强调色方案：theme=跟随当前主题，classic=保持内置经典配色 */
     val classicTextStyle: String
@@ -77,8 +129,8 @@ object ThemePrefs {
             val pkg = activeTheme
             if (!pkg.isDeclarative) return "classic"
             val def = pkg.effectiveSettings().firstOrNull { it.binding == BINDING_CLASSIC_TEXT_STYLE }
-                ?: return "classic"
-            return settingValues[def.key] ?: def.defaultValue
+            if (def != null) return settingValues[def.key] ?: def.defaultValue
+            return pkg.fixedBindings[BINDING_CLASSIC_TEXT_STYLE] ?: "classic"
         }
 
     /** 全部主题（内置 + 已导入）的设置项取值缓存，供各自主题设置页读取并触发重组 */
@@ -228,8 +280,9 @@ object ThemePrefs {
         get() {
             val pkg = activeTheme
             if (!pkg.isDeclarative) return false
-            val def = pkg.effectiveSettings().firstOrNull { it.binding == BINDING_REPLACE_HOME_ONLY } ?: return false
-            return (settingValues[def.key] ?: def.defaultValue) == "true"
+            val def = pkg.effectiveSettings().firstOrNull { it.binding == BINDING_REPLACE_HOME_ONLY }
+            if (def != null) return (settingValues[def.key] ?: def.defaultValue) == "true"
+            return pkg.fixedBindings[BINDING_REPLACE_HOME_ONLY] == "true"
         }
 
     /**
@@ -250,8 +303,10 @@ object ThemePrefs {
     fun logCategoryDropdown(defaultValue: Boolean): Boolean {
         val pkg = activeTheme
         if (!pkg.isDeclarative) return defaultValue
-        val def = pkg.effectiveSettings().firstOrNull { it.binding == BINDING_LOG_CATEGORY_STYLE } ?: return defaultValue
-        return (settingValues[def.key] ?: def.defaultValue) != "tabs"
+        val def = pkg.effectiveSettings().firstOrNull { it.binding == BINDING_LOG_CATEGORY_STYLE }
+        val value = if (def != null) (settingValues[def.key] ?: def.defaultValue)
+        else pkg.fixedBindings[BINDING_LOG_CATEGORY_STYLE] ?: return defaultValue
+        return value != "tabs"
     }
 
     fun hostStyle(dark: Boolean): HostThemeStyle? {
@@ -391,6 +446,7 @@ object ThemePrefs {
         editor.remove(fontKey(theme.prefId, null))
         for (section in FONT_SECTIONS) editor.remove(fontKey(theme.prefId, section))
         editor.remove(uiKey(theme.prefId))
+        if (theme.colorMode == THEME_COLOR_MODE_BOTH) editor.remove(displayKey(theme.prefId))
         editor.apply()
         reloadAllThemeValues(app)
         prefsCache.markReloaded(themeSignature())
@@ -514,7 +570,8 @@ object ThemePrefs {
             if (key.startsWith("$KEY_SETTING_PREFIX$prefId|") ||
                 key == fontKey(prefId, null) ||
                 key.startsWith("$KEY_FONT_PREFIX$prefId:") ||
-                key == "$KEY_UI_PREFIX$prefId"
+                key == "$KEY_UI_PREFIX$prefId" ||
+                key == displayKey(prefId)
             ) {
                 editor.remove(key)
             }
@@ -545,6 +602,8 @@ object ThemePrefs {
                 prefId = rest
             } else if (key.startsWith(KEY_UI_PREFIX)) {
                 prefId = key.removePrefix(KEY_UI_PREFIX)
+            } else if (key.startsWith(KEY_DISPLAY_PREFIX)) {
+                prefId = key.removePrefix(KEY_DISPLAY_PREFIX)
             }
             if (prefId == null) continue
             val shouldRemove = if (prefId !in valid) {
@@ -610,6 +669,7 @@ object ThemePrefs {
         val values = HashMap<String, String>()
         val fonts = HashMap<String, Int>()
         val uis = HashMap<String, Int>()
+        val modes = HashMap<String, String>()
         for (theme in BuiltInThemes + installedThemes) {
             for (def in theme.effectiveSettings()) {
                 val stored = sp.getString(settingKey(theme.prefId, def.key), null)
@@ -623,10 +683,13 @@ object ThemePrefs {
             }
             val storedUi = sp.getInt(uiKey(theme.prefId), theme.defaultUiPercent)
             uis[theme.prefId] = storedUi.coerceIn(THEME_UI_PERCENT_MIN, THEME_UI_PERCENT_MAX)
+            val storedMode = sp.getString(displayKey(theme.prefId), "system")
+            modes[theme.prefId] = storedMode?.takeIf { it == "system" || it == "light" || it == "dark" } ?: "system"
         }
         allSettingValues = values
         allFontPercents = fonts
         allUiPercents = uis
+        allDisplayModes = modes
     }
 
     private fun resolve(prefId: String): ThemePackage {
@@ -678,6 +741,8 @@ object ThemePrefs {
         "$prefId|font|${section ?: ""}"
 
     private fun uiKey(prefId: String): String = "$KEY_UI_PREFIX$prefId"
+
+    private fun displayKey(prefId: String): String = "$KEY_DISPLAY_PREFIX$prefId"
 
     /** 内置主题 + 已安装主题的稳定签名：只有主题集合变化才需要重读全部主题设置值。 */
     private fun themeSignature(): String =

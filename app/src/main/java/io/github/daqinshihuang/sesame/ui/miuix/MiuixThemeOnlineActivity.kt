@@ -207,7 +207,7 @@ private fun ThemeOnlineRoot() {
         ToastUtil.show(context, ThemeOnlinePolicy.removeDoneToast())
     }
 
-    val dark = LocalHostThemeStyle.current?.dark ?: (MiuixTheme.colorScheme.surface.luminance() < 0.35f)
+    val dark = LocalHostThemeStyle.current?.dark ?: uiIsDark()
     val allEntries = remember(official, sources) {
         (official + sources.flatMap { it.entries }).distinctBy { it.fileUrl }
     }
@@ -255,7 +255,7 @@ private fun ThemeOnlineRoot() {
                 )
             }
         },
-        containerColor = if (LocalHostThemeStyle.current != null) Color.Transparent else MiuixTheme.colorScheme.surface
+        containerColor = if (LocalHostThemeStyle.current != null) Color.Transparent else pageContainerColor()
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             when (page) {
@@ -345,7 +345,7 @@ private fun OnlineListPage(
                 Text(
                     text = refreshError,
                     fontSize = 12.sp,
-                    color = Color(0xFFD32F2F),
+                    color = MiuixTheme.colorScheme.error,
                     modifier = Modifier.weight(1f)
                 )
                 TextButton(text = "重试", onClick = onRetry)
@@ -374,7 +374,7 @@ private fun OnlineListPage(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .background(MiuixTheme.colorScheme.surfaceContainer)
+                    .background(cardSurfaceColor())
                     .padding(16.dp)
             ) {
                 val text = when {
@@ -414,13 +414,17 @@ private fun OnlineThemeCard(
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(18.dp)
-    val cardBg = LocalHostThemeStyle.current?.palette?.cardTop ?: MiuixTheme.colorScheme.surface
+    val cardBg = LocalHostThemeStyle.current?.palette?.cardTop ?: cardSurfaceColor()
+    val kyantGlass = currentGlassBackend() == GlassRenderBackend.KYANT
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(cardBg)
-            .border(1.dp, MiuixTheme.colorScheme.onSurface.copy(alpha = 0.10f), shape)
+            .then(if (kyantGlass) Modifier.kyantGlassCard(shape) else Modifier.clip(shape).background(cardBg, shape))
+            .border(
+                1.dp,
+                if (kyantGlass) Color.White.copy(alpha = 0.35f) else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+                shape
+            )
             .clickable(role = Role.Button, onClick = onClick)
             .padding(12.dp)
     ) {
@@ -430,7 +434,7 @@ private fun OnlineThemeCard(
                     .width(74.dp)
                     .height(132.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(MiuixTheme.colorScheme.surfaceContainer)
+                    .background(cardSurfaceColor())
             ) {
                 val pkg = remember(entry.themeJson, entry.parseError) {
                     ThemeOnlineRepository.themePackageForEntry(entry)
@@ -478,7 +482,7 @@ private fun OnlineThemeCard(
                     Text(
                         text = entry.parseError,
                         fontSize = 11.sp,
-                        color = Color(0xFFD32F2F),
+                        color = MiuixTheme.colorScheme.error,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -718,7 +722,7 @@ private fun OnlineThemeDetailPage(
                     Text(
                         text = entry.parseError,
                         fontSize = 12.sp,
-                        color = Color(0xFFD32F2F)
+                        color = MiuixTheme.colorScheme.error
                     )
                 }
                 if (installed != null) {
@@ -737,7 +741,7 @@ private fun OnlineThemeDetailPage(
                 Text(
                     text = "该主题暂不可安装：${entry.parseError}",
                     fontSize = 13.sp,
-                    color = Color(0xFFD32F2F),
+                    color = MiuixTheme.colorScheme.error,
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
             }
@@ -796,7 +800,7 @@ private fun OnlineThemeDetailPage(
             Text(
                 text = downloadError ?: "",
                 fontSize = 12.sp,
-                color = Color(0xFFD32F2F),
+                color = MiuixTheme.colorScheme.error,
                 modifier = Modifier.padding(horizontal = 4.dp)
             )
         }
@@ -898,7 +902,7 @@ private fun OnlineSubscriptionsPage(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .background(MiuixTheme.colorScheme.surfaceContainer)
+                    .background(cardSurfaceColor())
                     .padding(16.dp)
             ) {
                 Text(
@@ -913,13 +917,17 @@ private fun OnlineSubscriptionsPage(
                 val source = sources.firstOrNull { it.url == url }
                 val info = remember(url) { ThemeOnlineRepository.describeInput(url) }
                 val cardShape = RoundedCornerShape(18.dp)
-                val cardBg = LocalHostThemeStyle.current?.palette?.cardTop ?: MiuixTheme.colorScheme.surface
+                val cardBg = LocalHostThemeStyle.current?.palette?.cardTop ?: cardSurfaceColor()
+                val kyantGlass = currentGlassBackend() == GlassRenderBackend.KYANT
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .clip(cardShape)
-                        .background(cardBg)
-                        .border(1.dp, MiuixTheme.colorScheme.onSurface.copy(alpha = 0.10f), cardShape)
+                        .then(if (kyantGlass) Modifier.kyantGlassCard(cardShape) else Modifier.clip(cardShape).background(cardBg, cardShape))
+                        .border(
+                            1.dp,
+                            if (kyantGlass) Color.White.copy(alpha = 0.35f) else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+                            cardShape
+                        )
                         .padding(12.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -958,7 +966,7 @@ private fun OnlineSubscriptionsPage(
                     Text(
                         text = statusText,
                         fontSize = 12.sp,
-                        color = if (source != null && !source.ok) Color(0xFFD32F2F) else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        color = if (source != null && !source.ok) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )
                     Spacer(Modifier.height(6.dp))
                     Row(

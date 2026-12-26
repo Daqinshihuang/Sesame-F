@@ -27,6 +27,8 @@ import io.github.daqinshihuang.sesame.ui.theme.BINDING_GLASS_LEVEL
 import io.github.daqinshihuang.sesame.ui.theme.BINDING_GLASS_REFRACTION
 import io.github.daqinshihuang.sesame.ui.theme.BINDING_MONET
 import io.github.daqinshihuang.sesame.ui.theme.BackdropStyle
+import com.kyant.backdrop.backdrops.layerBackdrop as kyantLayerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop as rememberKyantLayerBackdrop
 import io.github.daqinshihuang.sesame.ui.settings.AppearanceBindingPolicy
 import io.github.daqinshihuang.sesame.ui.settings.LiquidGlassPolicy
 import io.github.daqinshihuang.sesame.ui.settings.MainSavePolicy
@@ -681,8 +683,10 @@ fun MainScreen(activity: MiuixMainActivity) {
     val floatingNav = LiquidGlass.floatingNavEnabled
     // 底栏沉浸后内容会延伸到系统导航栏下方，滚动区域末尾补上导航栏高度，避免最后一行被按键永久遮住
     val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val pageBackground = MiuixTheme.colorScheme.surface
+    val pageBackground = pageContainerColor()
     val pageAccent = MiuixTheme.colorScheme.primary
+    val glassBackend = currentGlassBackend()
+    val pageTransparent = pageBackground.alpha == 0f
     // 内置主题选了背景色时，每个 tab 都铺光带，玻璃卡片与底栏在任何页面都有东西可透
     val backdropActive = ThemePrefs.backdropStyle != BackdropStyle.NONE
     // 底栏采样真实滚动内容（官方 layerBackdrop 录制）；底栏是内容层的兄弟节点，不会录进快照。
@@ -690,14 +694,19 @@ fun MainScreen(activity: MiuixMainActivity) {
     // 卡片不能消费自己所在的 LayerBackdrop（自采样会被官方跳过）；
     // 页面本身是纯色底，用独立采样层提供同样的真实模糊/折射采样源。
     val cardBackdrop = rememberLayerBackdrop(backgroundColor = pageBackground)
-    val useGlassBackdrop = floatingNav && LiquidGlass.effectiveLevel != GlassLevel.OFF
-            && LiquidGlass.realGlassSupported
+    val useGlassBackdrop = glassBackend == GlassRenderBackend.LEGACY_MIUIX && floatingNav
+            && LiquidGlass.effectiveLevel != GlassLevel.OFF && LiquidGlass.realGlassSupported
+    // 悬浮底栏统一走 Kyant 液相玻璃（除非主题声明 floatingNavGlass=false）：采样当前内容层
+    val kyantNavBackdrop = if (floatingNav && ThemePrefs.floatingNavGlassEnabled) {
+        rememberKyantLayerBackdrop()
+    } else null
 
+    val navBarColor = if (LocalPageBackdropActive.current) Color.Transparent else navBarSurfaceColor()
     Scaffold(
         bottomBar = {
             // 关闭「悬浮底栏」时回退到库自带的贴底导航栏；声明式主题可指定某些页面隐藏底栏
             if (!floatingNav && !hideBottomNav) {
-                NavigationBar {
+                NavigationBar(color = navBarColor) {
                     val icons = listOf(
                         Icons.Filled.Home to "首页",
                         Icons.Filled.Description to "日志",
@@ -727,52 +736,66 @@ fun MainScreen(activity: MiuixMainActivity) {
     ) { padding ->
         if (customPage != null && declarativeTheme != null) {
             // 声明式 UI 主题页面：由主题包 JSON 描述的组件树渲染，与上游 Miuix 页面/配色解耦
-            Box(Modifier.fillMaxSize()) {
-                ThemeSectionFontScale(tabPageId) {
-                    ThemeDeclarativePageHost(
-                        activity = activity,
-                        theme = declarativeTheme,
-                        page = customPage,
-                        onOpenTab = { tab ->
-                            selectedTab = tab
-                            if (tab == 0) activity.refreshStatistics()
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                if (declarativeTheme != null && (tabPageId == "settings" || hideBottomNav)) {
-                    ThemeManagerEscapeChip(
-                        theme = declarativeTheme,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .statusBarsPadding()
-                            .padding(top = 8.dp, end = 12.dp)
-                    )
-                }
-                // 声明式主题页面上方同样保留悬浮底栏（除非该页面被 nav.hideOn 隐藏）
-                if (floatingNav && !hideBottomNav) {
-                    FloatingGlassNavBar(
-                        backdrop = null,
-                        items = listOf(
-                            GlassNavItem(Icons.Filled.Home, "首页"),
-                            GlassNavItem(Icons.Filled.Description, "日志"),
-                            GlassNavItem(Icons.Filled.Tune, "配置"),
-                            GlassNavItem(Icons.Filled.Settings, "设置")
-                        ),
-                        selectedIndex = selectedTab,
-                        onSelect = { tab ->
-                            selectedTab = tab
-                            if (tab == 0) activity.refreshStatistics()
-                        },
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(horizontal = 16.dp)
-                            .padding(bottom = 12.dp + navBarInset)
-                    )
+            CompositionLocalProvider(LocalKyantNavBackdrop provides kyantNavBackdrop) {
+                Box(Modifier.fillMaxSize()) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .then(
+                                if (kyantNavBackdrop != null) Modifier.kyantLayerBackdrop(kyantNavBackdrop)
+                                else Modifier
+                            )
+                    ) {
+                        ThemeSectionFontScale(tabPageId) {
+                            ThemeDeclarativePageHost(
+                                activity = activity,
+                                theme = declarativeTheme,
+                                page = customPage,
+                                onOpenTab = { tab ->
+                                    selectedTab = tab
+                                    if (tab == 0) activity.refreshStatistics()
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        if (declarativeTheme != null && (tabPageId == "settings" || hideBottomNav)) {
+                            ThemeManagerEscapeChip(
+                                theme = declarativeTheme,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .statusBarsPadding()
+                                    .padding(top = 8.dp, end = 12.dp)
+                            )
+                        }
+                    }
+                    // 声明式主题页面上方同样保留悬浮底栏（除非该页面被 nav.hideOn 隐藏）
+                    if (floatingNav && !hideBottomNav) {
+                        FloatingGlassNavBar(
+                            backdrop = null,
+                            items = listOf(
+                                GlassNavItem(Icons.Filled.Home, "首页"),
+                                GlassNavItem(Icons.Filled.Description, "日志"),
+                                GlassNavItem(Icons.Filled.Tune, "配置"),
+                                GlassNavItem(Icons.Filled.Settings, "设置")
+                            ),
+                            selectedIndex = selectedTab,
+                            onSelect = { tab ->
+                                selectedTab = tab
+                                if (tab == 0) activity.refreshStatistics()
+                            },
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(horizontal = 16.dp)
+                                .padding(bottom = 12.dp + navBarInset)
+                        )
+                    }
                 }
             }
         } else {
-        CompositionLocalProvider(LocalLiquidGlassBackdrop provides cardBackdrop) {
+        CompositionLocalProvider(
+            LocalLiquidGlassBackdrop provides cardBackdrop,
+            LocalKyantNavBackdrop provides kyantNavBackdrop
+        ) {
             Box(Modifier.fillMaxSize().padding(padding)) {
                 if (useGlassBackdrop) {
                     // 卡片不能采样自己所在的图层，之前 cardBackdrop 只带底色，
@@ -795,8 +818,14 @@ fun MainScreen(activity: MiuixMainActivity) {
                     Modifier
                         .fillMaxSize()
                         .then(
-                            if (useGlassBackdrop) Modifier.layerBackdrop(contentBackdrop)
-                            else Modifier.background(pageBackground)
+                            when {
+                                kyantNavBackdrop != null -> Modifier
+                                    .kyantLayerBackdrop(kyantNavBackdrop)
+                                    .then(if (pageTransparent) Modifier else Modifier.background(pageBackground))
+                                useGlassBackdrop -> Modifier.layerBackdrop(contentBackdrop)
+                                pageTransparent -> Modifier
+                                else -> Modifier.background(pageBackground)
+                            }
                         )
                 ) {
                     if (useGlassBackdrop && (backdropActive || selectedTab == 0)) {
@@ -844,26 +873,46 @@ fun MainScreen(activity: MiuixMainActivity) {
                 }
 
                 if (floatingNav && !hideBottomNav) {
-                    FloatingGlassNavBar(
-                        backdrop = if (useGlassBackdrop) contentBackdrop else null,
-                        items = listOf(
-                            GlassNavItem(Icons.Filled.Home, "首页"),
-                            GlassNavItem(Icons.Filled.Description, "日志"),
-                            GlassNavItem(Icons.Filled.Tune, "配置"),
-                            GlassNavItem(Icons.Filled.Settings, "设置")
-                        ),
-                        selectedIndex = selectedTab,
-                        onSelect = { tab ->
-                            selectedTab = tab
-                            // 切回首页时刷新数据统计，避免停留在旧值
-                            if (tab == 0) activity.refreshStatistics()
-                        },
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(horizontal = 16.dp)
-                            // 内容已铺到屏幕底部，这里上移一个系统导航栏高度，避免和悬浮的三键按键重叠
-                            .padding(bottom = 12.dp + navBarInset)
+                    val navItems = listOf(
+                        GlassNavItem(Icons.Filled.Home, "首页"),
+                        GlassNavItem(Icons.Filled.Description, "日志"),
+                        GlassNavItem(Icons.Filled.Tune, "配置"),
+                        GlassNavItem(Icons.Filled.Settings, "设置")
                     )
+                    val onNavSelect: (Int) -> Unit = { tab ->
+                        selectedTab = tab
+                        // 切回首页时刷新数据统计，避免停留在旧值
+                        if (tab == 0) activity.refreshStatistics()
+                    }
+                    if (glassBackend == GlassRenderBackend.KYANT) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .padding(bottom = 12.dp + navBarInset)
+                        ) {
+                            FloatingGlassNavBar(
+                                backdrop = null,
+                                items = navItems,
+                                selectedIndex = selectedTab,
+                                onSelect = onNavSelect,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    } else {
+                        FloatingGlassNavBar(
+                            backdrop = if (useGlassBackdrop) contentBackdrop else null,
+                            items = navItems,
+                            selectedIndex = selectedTab,
+                            onSelect = onNavSelect,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(horizontal = 16.dp)
+                                // 内容已铺到屏幕底部，这里上移一个系统导航栏高度，避免和悬浮的三键按键重叠
+                                .padding(bottom = 12.dp + navBarInset)
+                        )
+                    }
                 }
             }
         }
@@ -912,7 +961,7 @@ fun HomeTab(activity: MiuixMainActivity) {
 
     // 标题与加载状态合并成一张主页横幅；示意图只表达排版，正文仍按统一边线对齐。
     val scheme = MiuixTheme.colorScheme
-    val darkCard = LocalHostThemeStyle.current?.dark ?: (scheme.surface.luminance() < 0.35f)
+    val darkCard = LocalHostThemeStyle.current?.dark ?: uiIsDark()
     val statusText = if (darkCard) Color(0xFFA5D6A7) else Color(0xFF2E7D32)
     val statusIcon = if (darkCard) Color(0xFF81C784) else Color(0xFF2E7D32)
     GlassCardColumn(
@@ -1022,7 +1071,7 @@ fun HomeTab(activity: MiuixMainActivity) {
                 GitHubApkVerifier.State.UNKNOWN -> "未知"
                 null -> "检测中"
             },
-            if (buildState == GitHubApkVerifier.State.MISMATCH) Color(0xFFD32F2F) else null
+            if (buildState == GitHubApkVerifier.State.MISMATCH) MiuixTheme.colorScheme.error else null
         )
     }
     Spacer(Modifier.height(16.dp))
@@ -1401,7 +1450,7 @@ class MiuixLogSettingsActivity : MiuixBaseActivity() {
         setAppContent {
             Scaffold(
                 topBar = { LogTopBar(title = "日志开关", onBack = { finish() }) },
-                containerColor = MiuixTheme.colorScheme.surface
+                containerColor = pageContainerColor()
             ) { padding ->
                 Column(
                     Modifier
@@ -2137,20 +2186,6 @@ fun SettingsTab(activity: MiuixMainActivity) {
                 onDismiss = { pendingIconHidden = null }
             )
         }
-        var followSystem by remember { mutableStateOf(readUiFollowSystem(context)) }
-        var darkMode by remember { mutableStateOf(readUiDarkMode(context)) }
-        BooleanSwitch("深色模式", darkMode) {
-            // 手动切换深色模式时退出「跟随系统」，否则开关看起来没有效果
-            val saved = saveUiMode(context, darkMode = it, followSystem = false)
-            if (!saved) ToastUtil.show(context, SystemSettingsPolicy.uiModeSaveFailedText())
-            darkMode = it
-            followSystem = false
-            if (SettingsFunctionPolicy.isActivityAlive(activity.isFinishing, activity.isDestroyed)) {
-                activity.window.decorView.post {
-                    runCatching { activity.recreate() }
-                }
-            }
-        }
         var logViewByRun by remember { mutableStateOf(AppConfig.INSTANCE.logViewByRun ?: false) }
         BooleanSwitch("日志查看切换", logViewByRun) {
             AppConfig.INSTANCE.logViewByRun = it
@@ -2161,17 +2196,7 @@ fun SettingsTab(activity: MiuixMainActivity) {
                 AppConfig.INSTANCE.logViewByRun = !it
             }
         }
-        BooleanSwitch("跟随系统设置", followSystem) {
-            val saved = saveUiMode(context, followSystem = it)
-            if (!saved) ToastUtil.show(context, SystemSettingsPolicy.uiModeSaveFailedText())
-            followSystem = it
-            if (SettingsFunctionPolicy.isActivityAlive(activity.isFinishing, activity.isDestroyed)) {
-                activity.window.decorView.post {
-                    runCatching { activity.recreate() }
-                }
-            }
-        }
-        var keepWifiOnWake by remember { mutableStateOf(AppConfig.INSTANCE.keepWifiOnWake ?: true) }
+                var keepWifiOnWake by remember { mutableStateOf(AppConfig.INSTANCE.keepWifiOnWake ?: true) }
         BooleanSwitch("定时唤醒时保持 WiFi 连接", keepWifiOnWake) {
             AppConfig.INSTANCE.keepWifiOnWake = it
             if (saveAppConfigOrToast(context)) {
@@ -2233,73 +2258,7 @@ fun SettingsTab(activity: MiuixMainActivity) {
     Spacer(Modifier.height(16.dp))
 
     SmallTitle(text = "外观")
-    LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
-    val monetEnabled = LiquidGlass.monetEnabled
-    val floatingNavEnabled = LiquidGlass.floatingNavEnabled
-    val glassLevel = LiquidGlass.level
-    val effectiveGlassLevel = LiquidGlass.effectiveLevel
-    var showGlassLevelDialog by remember { mutableStateOf(false) }
-    val monetLocked = ThemePrefs.isGlobalBindingLocked(BINDING_MONET)
-    val floatingNavLocked = ThemePrefs.isGlobalBindingLocked(BINDING_FLOATING_NAV)
-    val glassLevelLocked = ThemePrefs.isGlobalBindingLocked(BINDING_GLASS_LEVEL)
-    val glassRefractionLocked = ThemePrefs.isGlobalBindingLocked(BINDING_GLASS_REFRACTION)
-    val glassFixedLabel = AppearanceBindingPolicy.glassLevelLabel(
-        ThemePrefs.globalBindingFixedValue(BINDING_GLASS_LEVEL) ?: "off"
-    )
     CardColumn {
-        // 动态取色、悬浮底栏与液态玻璃同时存在于主题自身设置里；
-        // 主题声明了绑定就写回主题设置，未声明才直接改全局状态，避免被 applyActive 覆盖
-        SwitchPreference(
-            checked = monetEnabled,
-            onCheckedChange = { checked ->
-                if (monetLocked) {
-                    ToastUtil.show(context, AppearanceBindingPolicy.lockedHint("动态取色"))
-                } else if (!ThemePrefs.applyGlobalBinding(context, BINDING_MONET, AppearanceBindingPolicy.booleanValue(checked))) {
-                    LiquidGlass.setMonetEnabled(context, checked)
-                }
-            },
-            title = "动态取色",
-            summary = when {
-                monetLocked -> AppearanceBindingPolicy.lockedHint("动态取色")
-                !LiquidGlass.monetSupported -> "当前系统低于 Android 12，不支持动态取色"
-                ThemePrefs.isGlobalBindingThemeManaged(BINDING_MONET) ->
-                    "跟随系统壁纸颜色 (Android 12+) · " + AppearanceBindingPolicy.managedHint(ThemePrefs.activeTheme.name)
-                else -> "跟随系统壁纸颜色 (Android 12+)"
-            }
-        )
-        SwitchPreference(
-            checked = floatingNavEnabled,
-            onCheckedChange = { checked ->
-                if (floatingNavLocked) {
-                    ToastUtil.show(context, AppearanceBindingPolicy.lockedHint("悬浮底栏"))
-                } else if (!ThemePrefs.applyGlobalBinding(context, BINDING_FLOATING_NAV, AppearanceBindingPolicy.booleanValue(checked))) {
-                    LiquidGlass.setFloatingNavEnabled(context, checked)
-                }
-            },
-            title = "悬浮底栏",
-            summary = when {
-                floatingNavLocked -> AppearanceBindingPolicy.lockedHint("悬浮底栏")
-                ThemePrefs.isGlobalBindingThemeManaged(BINDING_FLOATING_NAV) ->
-                    "在主界面使用悬浮底栏；Android 13 以下效果不完整 · " + AppearanceBindingPolicy.managedHint(ThemePrefs.activeTheme.name)
-                else -> "在主界面使用悬浮底栏；Android 13 以下效果不完整"
-            }
-        )
-        ArrowPreference(
-            title = "液态玻璃",
-            summary = when {
-                glassLevelLocked -> AppearanceBindingPolicy.lockedHint(glassFixedLabel)
-                glassLevel == GlassLevel.ENHANCED && effectiveGlassLevel != glassLevel ->
-                    LiquidGlassPolicy.fallbackHint(LiquidGlass.supported, LiquidGlass.backdropSampling)
-                else -> "${glassLevel.label}：${glassLevel.summary}"
-            },
-            onClick = {
-                if (glassLevelLocked) {
-                    ToastUtil.show(context, AppearanceBindingPolicy.lockedHint(glassFixedLabel))
-                } else {
-                    showGlassLevelDialog = true
-                }
-            }
-        )
         ArrowPreference(
             title = "主题",
             summary = "${ThemePrefs.activeTheme.name} · 字体 ${ThemePrefs.fontPercent}% · UI 比例 ${ThemePrefs.uiPercentFor(ThemePrefs.activeTheme)}%",
@@ -2312,76 +2271,6 @@ fun SettingsTab(activity: MiuixMainActivity) {
         )
     }
     Spacer(Modifier.height(16.dp))
-
-    if (showGlassLevelDialog) {
-        Dialog(onDismissRequest = { showGlassLevelDialog = false }) {
-            GlassDialogCard(contentPadding = PaddingValues(vertical = 10.dp)) {
-                Text(
-                    text = "液态玻璃",
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    color = MiuixTheme.colorScheme.onBackground
-                )
-                GlassLevel.entries.forEach { lv ->
-                    val lvHint = LiquidGlassPolicy.optionHint(
-                        AppearanceBindingPolicy.glassLevelValue(lv.name),
-                        LiquidGlass.supported,
-                        LiquidGlass.backdropSampling
-                    )
-                    RadioButtonPreference(
-                        title = lv.label,
-                        summary = if (lvHint.isEmpty()) lv.summary else lv.summary + "；" + lvHint,
-                        selected = glassLevel == lv,
-                        onClick = {
-                            if (!ThemePrefs.applyGlobalBinding(context, BINDING_GLASS_LEVEL, AppearanceBindingPolicy.glassLevelValue(lv.name))) {
-                                LiquidGlass.setLevel(context, lv)
-                            }
-                            if (LiquidGlass.level != lv) {
-                                ToastUtil.show(context, LiquidGlassPolicy.saveFailedText())
-                            } else {
-                                ToastUtil.show(
-                                    context,
-                                    LiquidGlassPolicy.levelSwitchText(lv.name, LiquidGlass.supported, LiquidGlass.backdropSampling)
-                                )
-                            }
-                            // 选增强档时保留弹窗，便于接着调下方的玻璃强度；其他档关闭
-                            if (lv != GlassLevel.ENHANCED) showGlassLevelDialog = false
-                        }
-                    )
-                }
-                // 玻璃强度：仅真玻璃（增强档）出现；低版本提示原因并置灰不可选
-                if (glassLevel == GlassLevel.ENHANCED) {
-                    Text(
-                        text = "玻璃强度",
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        color = MiuixTheme.colorScheme.onBackground
-                    )
-                    GlassRefraction.entries.forEach { r ->
-                        RadioButtonPreference(
-                            title = "${r.label}（${r.dp}dp）",
-                            summary = if (LiquidGlass.supported) "边缘折射强度，越大边缘弯曲越明显" else "当前设备不支持背景模糊，需 Android 13 及以上",
-                            selected = LiquidGlass.refraction == r,
-                            onClick = {
-                                if (glassRefractionLocked) {
-                                    ToastUtil.show(context, AppearanceBindingPolicy.lockedHint("固定强度"))
-                                } else if (!LiquidGlass.supported) {
-                                    ToastUtil.show(context, LiquidGlassPolicy.refractionUnsupportedText())
-                                } else {
-                                    if (!ThemePrefs.applyGlobalBinding(context, BINDING_GLASS_REFRACTION, AppearanceBindingPolicy.refractionValue(r.name))) {
-                                        LiquidGlass.setRefraction(context, r)
-                                    }
-                                    if (LiquidGlass.refraction != r) {
-                                        ToastUtil.show(context, LiquidGlassPolicy.saveFailedText())
-                                    } else {
-                                        ToastUtil.show(context, LiquidGlassPolicy.refractionSwitchText(r.label))
-                                    }
-                                }
-                            }
-                        )
-                    }
-                }
-            }
-        }
-    }
 
     SmallTitle(text = "关于")
     CardColumn {

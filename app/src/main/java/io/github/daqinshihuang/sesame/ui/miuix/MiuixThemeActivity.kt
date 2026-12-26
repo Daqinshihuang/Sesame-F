@@ -67,6 +67,7 @@ import io.github.daqinshihuang.sesame.ui.theme.THEME_UI_PERCENT_MAX
 import io.github.daqinshihuang.sesame.ui.theme.THEME_UI_PERCENT_MIN
 import io.github.daqinshihuang.sesame.ui.theme.ThemeBackgroundImage
 import io.github.daqinshihuang.sesame.ui.theme.ThemePackage
+import io.github.daqinshihuang.sesame.ui.theme.THEME_COLOR_MODE_BOTH
 import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
 import io.github.daqinshihuang.sesame.ui.theme.THEME_ID_CLASSIC
 import io.github.daqinshihuang.sesame.ui.theme.THEME_ID_LIQUID_GLASS
@@ -122,7 +123,7 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
 
     val activeId = ThemePrefs.themeId
     val installedThemes = ThemePrefs.installedThemes
-    val dark = LocalHostThemeStyle.current?.dark ?: (MiuixTheme.colorScheme.surface.luminance() < 0.35f)
+    val dark = LocalHostThemeStyle.current?.dark ?: uiIsDark()
 
     var settingsThemeId by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -271,7 +272,7 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
 
     Scaffold(
         topBar = { LogTopBar(title = "主题", onBack = { activity.finish() }) },
-        containerColor = if (LocalHostThemeStyle.current != null) Color.Transparent else MiuixTheme.colorScheme.surface
+        containerColor = if (LocalHostThemeStyle.current != null) Color.Transparent else pageContainerColor()
     ) { padding ->
         Column(
             Modifier
@@ -340,7 +341,7 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(MiuixTheme.colorScheme.surfaceContainer)
+                        .background(cardSurfaceColor())
                         .padding(16.dp)
                 ) {
                     Text(
@@ -453,7 +454,7 @@ private fun ThemePreviewDialog(theme: ThemePackage, dark: Boolean, onDismiss: ()
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(20.dp))
-                .background(LocalHostThemeStyle.current?.palette?.surface ?: MiuixTheme.colorScheme.surface)
+                .background(LocalHostThemeStyle.current?.palette?.surface ?: pageContainerColor())
                 .clickable(onClick = onDismiss)
                 .padding(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -484,7 +485,7 @@ private fun ThemeSettingsScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val dark = LocalHostThemeStyle.current?.dark ?: (MiuixTheme.colorScheme.surface.luminance() < 0.35f)
+    val dark = LocalHostThemeStyle.current?.dark ?: uiIsDark()
     val isActive = ThemePrefs.activeTheme.prefId == theme.prefId
     val currentFontPercent = ThemePrefs.fontPercentFor(theme)
     val currentUiPercent = ThemePrefs.uiPercentFor(theme)
@@ -500,6 +501,7 @@ private fun ThemeSettingsScreen(
     var uiSlider by remember { mutableFloatStateOf(currentUiPercent.toFloat()) }
     var uiText by remember { mutableStateOf(currentUiPercent.toString()) }
     var choiceDialog by remember { mutableStateOf<ThemeSettingDefinition?>(null) }
+    var showColorModeDialog by remember { mutableStateOf(false) }
 
     fun openFontDialog(section: String? = null) {
         val current = ThemePrefs.fontPercentFor(theme, section)
@@ -511,7 +513,7 @@ private fun ThemeSettingsScreen(
 
     Scaffold(
         topBar = { LogTopBar(title = "${theme.name} · 设置", onBack = onBack) },
-        containerColor = if (LocalHostThemeStyle.current != null) Color.Transparent else MiuixTheme.colorScheme.surface
+        containerColor = if (LocalHostThemeStyle.current != null) Color.Transparent else pageContainerColor()
     ) { padding ->
         Column(
             Modifier
@@ -567,27 +569,23 @@ private fun ThemeSettingsScreen(
             Spacer(Modifier.height(12.dp))
             SmallTitle(text = "主题设置")
             CardColumn {
-                if (theme.fontSettingsStyle == FONT_SETTINGS_STYLE_COMBINED) {
+                if (theme.colorMode == THEME_COLOR_MODE_BOTH) {
+                    val displayMode = ThemePrefs.displayModeFor(theme)
                     ArrowPreference(
-                        title = "字体设置",
-                        summary = "全局 ${currentFontPercent}% · 首页 ${ThemePrefs.fontPercentFor(theme, "home")}% · 日志 ${ThemePrefs.fontPercentFor(theme, "logs")}% · 配置 ${ThemePrefs.fontPercentFor(theme, "config")}% · 设置 ${ThemePrefs.fontPercentFor(theme, "settings")}%（点入按列表分别调整）",
-                        onClick = { showFontPickerDialog = true }
+                        title = "深色模式",
+                        summary = when (displayMode) {
+                            "light" -> "当前：浅色"
+                            "dark" -> "当前：深色"
+                            else -> "当前：跟随系统设置"
+                        },
+                        onClick = { showColorModeDialog = true }
                     )
-                } else {
-                    ArrowPreference(
-                        title = "全局字体大小",
-                        summary = "${currentFontPercent}%（缩放全部界面文字的基础比例，仅属于「${theme.name}」）",
-                        onClick = { openFontDialog(null) }
-                    )
-                    listOf("home" to "首页字体", "logs" to "日志字体", "config" to "配置字体", "settings" to "设置字体").forEach { (sec, label) ->
-                        val pct = ThemePrefs.fontPercentFor(theme, sec)
-                        ArrowPreference(
-                            title = label,
-                            summary = "${pct}%（在全局字体基础上单独调整${label.removeSuffix("字体")}界面文字比例）",
-                            onClick = { openFontDialog(sec) }
-                        )
-                    }
                 }
+                ArrowPreference(
+                    title = "字体设置",
+                    summary = "全局 ${currentFontPercent}% · 首页 ${ThemePrefs.fontPercentFor(theme, "home")}% · 日志 ${ThemePrefs.fontPercentFor(theme, "logs")}% · 配置 ${ThemePrefs.fontPercentFor(theme, "config")}% · 设置 ${ThemePrefs.fontPercentFor(theme, "settings")}%（点入按列表分别调整）",
+                    onClick = { showFontPickerDialog = true }
+                )
                 ArrowPreference(
                     title = "UI 比例",
                     summary = "${currentUiPercent}%（整体缩放卡片、图标、间距与文字，仅属于「${theme.name}」）",
@@ -645,8 +643,8 @@ private fun ThemeSettingsScreen(
                 ArrowPreference(
                     title = "恢复默认设置",
                     titleColor = BasicComponentColors(
-                        color = Color(0xFFD32F2F),
-                        disabledColor = Color(0xFFD32F2F).copy(alpha = 0.38f)
+                        color = MiuixTheme.colorScheme.error,
+                        disabledColor = MiuixTheme.colorScheme.error.copy(alpha = 0.38f)
                     ),
                     summary = "将「${theme.name}」的 UI 比例、字体大小与设置项恢复为主题默认值",
                     onClick = { pendingReset = true }
@@ -690,6 +688,31 @@ private fun ThemeSettingsScreen(
         }
     }
 
+    if (showColorModeDialog) {
+        val displayMode = ThemePrefs.displayModeFor(theme)
+        DialogBox(onDismiss = { showColorModeDialog = false }) {
+            Text(
+                text = "深色模式",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                color = MiuixTheme.colorScheme.onBackground
+            )
+            listOf(
+                "system" to "跟随系统设置",
+                "light" to "浅色",
+                "dark" to "深色"
+            ).forEach { (value, label) ->
+                ArrowPreference(
+                    title = label,
+                    summary = if (displayMode == value) "当前" else "",
+                    onClick = {
+                        ThemePrefs.setDisplayModeFor(context, theme, value)
+                        showColorModeDialog = false
+                    }
+                )
+            }
+        }
+    }
+
     if (showUiDialog) {
         DialogBox(onDismiss = { showUiDialog = false }) {
             Text(
@@ -727,12 +750,13 @@ private fun ThemeSettingsScreen(
                     },
                     label = "手动输入百分比（${THEME_UI_PERCENT_MIN}–${THEME_UI_PERCENT_MAX}）",
                     singleLine = true,
+                    colors = liquidTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 PercentInputPolicy.hint(uiText, THEME_UI_PERCENT_MIN, THEME_UI_PERCENT_MAX)?.let { hint ->
                     Text(
                         text = hint,
-                        color = Color(0xFFD32F2F),
+                        color = MiuixTheme.colorScheme.error,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(start = 4.dp, top = 4.dp)
                     )
@@ -815,12 +839,13 @@ private fun ThemeSettingsScreen(
                     },
                     label = "手动输入百分比（${THEME_FONT_PERCENT_MIN}–${THEME_FONT_PERCENT_MAX}）",
                     singleLine = true,
+                    colors = liquidTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 PercentInputPolicy.hint(fontText, THEME_FONT_PERCENT_MIN, THEME_FONT_PERCENT_MAX)?.let { hint ->
                     Text(
                         text = hint,
-                        color = Color(0xFFD32F2F),
+                        color = MiuixTheme.colorScheme.error,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(start = 4.dp, top = 4.dp)
                     )
@@ -934,8 +959,17 @@ private fun ThemeSettingsScreen(
 @Composable
 private fun DialogBox(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        if (currentGlassBackend() == GlassRenderBackend.KYANT) {
+            GlassDialogCard(
+                shape = RoundedCornerShape(16.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp)
+            ) {
+                Column(Modifier.fillMaxWidth()) { content() }
+            }
+            return@Dialog
+        }
         val dialogShape = RoundedCornerShape(16.dp)
-        val dialogBg = LocalHostThemeStyle.current?.palette?.surface ?: MiuixTheme.colorScheme.surface
+        val dialogBg = LocalHostThemeStyle.current?.palette?.surface ?: MiuixTheme.colorScheme.surfaceContainer
         Box(
             Modifier
                 .fillMaxWidth()
@@ -961,13 +995,20 @@ private fun ThemeOptionCard(
 ) {
     val shape = RoundedCornerShape(18.dp)
     val borderColor = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.10f)
-    val cardBg = LocalHostThemeStyle.current?.palette?.cardTop ?: MiuixTheme.colorScheme.surface
+    val cardBg = LocalHostThemeStyle.current?.palette?.cardTop ?: cardSurfaceColor()
+    val kyantGlass = currentGlassBackend() == GlassRenderBackend.KYANT
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(cardBg, shape)
-            .border(if (selected) 2.dp else 1.dp, borderColor, shape)
+            .then(
+                if (kyantGlass) Modifier.kyantGlassCard(shape)
+                else Modifier.clip(shape).background(cardBg, shape)
+            )
+            .border(
+                if (selected) 2.dp else 1.dp,
+                if (kyantGlass) (if (selected) MiuixTheme.colorScheme.primary else Color.White.copy(alpha = 0.35f)) else borderColor,
+                shape
+            )
             .clickable(role = Role.RadioButton, onClick = onClick)
             .padding(12.dp)
     ) {

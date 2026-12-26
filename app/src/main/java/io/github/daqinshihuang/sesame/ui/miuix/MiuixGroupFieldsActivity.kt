@@ -454,7 +454,7 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                 )
             }
         },
-        containerColor = MiuixTheme.colorScheme.surface
+        containerColor = pageContainerColor()
     ) { padding ->
         // 按分区（Header）归组：一个分组 = 一张 CardColumn（四角 16dp 圆角、行无缝），
         // 与一级页「一张卡里排多行」完全一致；行作为 Card 的子项，背景/裁剪/按压观感都由它负责。

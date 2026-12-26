@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.daqinshihuang.sesame.ui.glass.DropletBarState
 import io.github.daqinshihuang.sesame.ui.theme.LocalHostThemeStyle
+import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
 import io.github.daqinshihuang.sesame.ui.glass.GlassSpringSpec
 import io.github.daqinshihuang.sesame.ui.settings.LiquidGlassPolicy
 import io.github.daqinshihuang.sesame.util.Log
@@ -381,6 +382,17 @@ fun GlassCardColumn(
     specular: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    when (currentGlassBackend()) {
+        GlassRenderBackend.NATIVE -> {
+            NativeCardColumn(modifier = modifier, showShadow = showShadow, content = content)
+            return
+        }
+        GlassRenderBackend.KYANT -> {
+            KyantGlassCardColumn(modifier = modifier, showShadow = showShadow, specular = specular, content = content)
+            return
+        }
+        GlassRenderBackend.LEGACY_MIUIX -> Unit
+    }
     val context = LocalContext.current
     LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
 
@@ -393,7 +405,7 @@ fun GlassCardColumn(
 
     val spec = LiquidGlass.cardSpec(level)
     val scheme = MiuixTheme.colorScheme
-    val dark = hostStyle?.dark ?: (scheme.surface.luminance() < 0.35f)
+    val dark = hostStyle?.dark ?: uiIsDark()
     val activeRefraction = previewGlass?.refraction ?: LiquidGlass.refraction
     val glassStyle = remember(dark, activeRefraction) { liquidGlassStyle(dark, activeRefraction) }
     val shape = remember { GlassCardShape }
@@ -617,13 +629,24 @@ fun GlassSurface(
     shape: Shape = RoundedCornerShape(0.dp),
     content: @Composable BoxScope.() -> Unit
 ) {
+    when (currentGlassBackend()) {
+        GlassRenderBackend.NATIVE -> {
+            NativeGlassSurface(modifier = modifier, shape = shape, content = content)
+            return
+        }
+        GlassRenderBackend.KYANT -> {
+            KyantGlassSurface(modifier = modifier, shape = shape, content = content)
+            return
+        }
+        GlassRenderBackend.LEGACY_MIUIX -> Unit
+    }
     val context = LocalContext.current
     LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
     val scheme = MiuixTheme.colorScheme
     val level = LiquidGlass.effectiveLevel
     val glass = level != GlassLevel.OFF && backdrop != null
     val hostStyle = LocalHostThemeStyle.current
-    val darkGlass = hostStyle?.dark ?: (scheme.surface.luminance() < 0.35f)
+    val darkGlass = hostStyle?.dark ?: uiIsDark()
     val glassBase = LiquidGlass.glassSurface(darkGlass)
     val blur = remember(level, darkGlass) {
         if (glass && LiquidGlass.realGlassSupported) LiquidGlass.blurEffect(if (darkGlass) 42f else 55f) else null
@@ -697,6 +720,24 @@ fun FloatingGlassNavBar(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val kyantBackdropReady = LocalKyantNavBackdrop.current != null
+    val backend = currentGlassBackend()
+    // 悬浮底栏默认统一走液相玻璃（Kyant），只有主题显式声明 floatingNavGlass=false 才退回旧样式
+    if ((backend == GlassRenderBackend.KYANT || ThemePrefs.floatingNavGlassEnabled) && kyantBackdropReady) {
+        KyantFloatingNavBar(items = items, selectedIndex = selectedIndex, onSelect = onSelect, modifier = modifier)
+        return
+    }
+    when (backend) {
+        GlassRenderBackend.NATIVE -> {
+            NativeFloatingNavBar(items = items, selectedIndex = selectedIndex, onSelect = onSelect, modifier = modifier)
+            return
+        }
+        GlassRenderBackend.KYANT -> {
+            KyantFloatingNavBar(items = items, selectedIndex = selectedIndex, onSelect = onSelect, modifier = modifier)
+            return
+        }
+        GlassRenderBackend.LEGACY_MIUIX -> Unit
+    }
     val context = LocalContext.current
     LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
 
@@ -704,7 +745,7 @@ fun FloatingGlassNavBar(
     val level = LiquidGlass.effectiveLevel
     val glass = level != GlassLevel.OFF
     val realGlass = glass && backdrop != null && LiquidGlass.realGlassSupported
-    val darkGlass = LocalHostThemeStyle.current?.dark ?: (scheme.surface.luminance() < 0.35f)
+    val darkGlass = LocalHostThemeStyle.current?.dark ?: uiIsDark()
 
     val glassBase = LiquidGlass.glassSurface(darkGlass)
     val shape = remember { RoundedCornerShape(percent = 50) }
@@ -1222,13 +1263,24 @@ fun GlassCapsule(
     contentPadding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
     content: @Composable RowScope.() -> Unit
 ) {
+    when (currentGlassBackend()) {
+        GlassRenderBackend.NATIVE -> {
+            NativeGlassCapsule(modifier = modifier, contentPadding = contentPadding, content = content)
+            return
+        }
+        GlassRenderBackend.KYANT -> {
+            KyantGlassCapsule(modifier = modifier, contentPadding = contentPadding, content = content)
+            return
+        }
+        GlassRenderBackend.LEGACY_MIUIX -> Unit
+    }
     val context = LocalContext.current
     LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
     val level = LiquidGlass.effectiveLevel
     val backdrop = LocalLiquidGlassBackdrop.current
     val scheme = MiuixTheme.colorScheme
     val hostStyle = LocalHostThemeStyle.current
-    val dark = hostStyle?.dark ?: (scheme.surface.luminance() < 0.35f)
+    val dark = hostStyle?.dark ?: uiIsDark()
     val realGlass = level != GlassLevel.OFF && backdrop != null && LiquidGlass.realGlassSupported
 
     val canRefract = level == GlassLevel.ENHANCED
@@ -1288,12 +1340,24 @@ fun liquidGlassCardBrush(): Brush {
     val glass = level != GlassLevel.OFF
     val spec = LiquidGlass.cardSpec(level)
     val scheme = MiuixTheme.colorScheme
+    when (currentGlassBackend()) {
+        GlassRenderBackend.NATIVE -> return Brush.verticalGradient(listOf(scheme.surfaceContainer, scheme.surfaceContainer))
+        GlassRenderBackend.KYANT -> {
+            val dark = uiIsDark()
+            return Brush.verticalGradient(
+                if (dark) listOf(Color(0x8C222A33), Color(0x66141A21))
+                else listOf(Color(0x99FFFFFF), Color(0x66F7FAFD))
+            )
+        }
+        GlassRenderBackend.LEGACY_MIUIX -> Unit
+    }
     val hostStyle = LocalHostThemeStyle.current
-    return remember(level, scheme, hostStyle) {
+    val uiDark = uiIsDark()
+    return remember(level, scheme, hostStyle, uiDark) {
         if (hostStyle != null) {
             Brush.verticalGradient(listOf(hostStyle.palette.cardTop, hostStyle.palette.cardBottom))
         } else {
-            val dark = hostStyle?.dark ?: (scheme.surface.luminance() < 0.35f)
+            val dark = hostStyle?.dark ?: uiDark
             val glassBase = LiquidGlass.glassSurface(dark)
             if (glass) {
                 Brush.verticalGradient(
@@ -1316,10 +1380,22 @@ fun liquidGlassCardBrush(): Brush {
 @Composable
 internal fun liquidTextFieldColors(): TextFieldColors {
     val scheme = MiuixTheme.colorScheme
-    val dark = LocalHostThemeStyle.current?.dark ?: (scheme.surface.luminance() < 0.35f)
-    val fill = scheme.onSurface
-        .copy(alpha = if (dark) 0.06f else 0.015f)
-        .compositeOver(scheme.surface)
+    val dark = LocalHostThemeStyle.current?.dark ?: uiIsDark()
+    val backend = currentGlassBackend()
+    val fill = when {
+        backend == GlassRenderBackend.NATIVE -> {
+            // 经典：与卡片共用页面背景，只叠薄幕 + 边框，不再是一块独立色底
+            val overlay = if (LocalPageBackdropActive.current) ThemePrefs.backdropStyle.cardOverlay(dark) else Color.Unspecified
+            if (overlay != Color.Unspecified) overlay.copy(alpha = if (dark) 0.40f else 0.50f) else scheme.surfaceContainerHigh
+        }
+        backend == GlassRenderBackend.KYANT -> {
+            // 液态玻璃：半透明中性玻璃底，页面背景直接透出
+            if (dark) Color.Black.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.34f)
+        }
+        else -> scheme.onSurface
+            .copy(alpha = if (dark) 0.06f else 0.015f)
+            .compositeOver(scheme.surface)
+    }
     // 边框也用中性灰：默认的 primary 会在展开输入时出现一圈蓝色，和玻璃风格冲突
     return TextFieldDefaults.textFieldColors(
         backgroundColor = fill,
@@ -1343,12 +1419,22 @@ fun LiquidGlassSearchField(
     trailingIcon: @Composable (() -> Unit)? = null,
 ) {
     val scheme = MiuixTheme.colorScheme
-    val dark = LocalHostThemeStyle.current?.dark ?: (scheme.surface.luminance() < 0.35f)
+    val dark = LocalHostThemeStyle.current?.dark ?: uiIsDark()
+    val backend = currentGlassBackend()
+    val nativeSurface = backend == GlassRenderBackend.NATIVE
+    val kyantSurface = backend == GlassRenderBackend.KYANT
     val shape = remember { RoundedCornerShape(16.dp) }
-    // 与配置页搜索框完全一致：使用不透明玻璃基底，避免叠在玻璃头上时透出内层色块。
-    val fill = scheme.onSurface
-        .copy(alpha = if (dark) 0.06f else 0.015f)
-        .compositeOver(scheme.surface)
+    // 与卡片一致：输入框底色共用页面背景色，只叠中性半透明玻璃薄幕，不再是不透明独立色块。
+    val fill = when {
+        nativeSurface -> {
+            val overlay = if (LocalPageBackdropActive.current) ThemePrefs.backdropStyle.cardOverlay(dark) else Color.Unspecified
+            if (overlay != Color.Unspecified) overlay.copy(alpha = if (dark) 0.44f else 0.52f) else scheme.surfaceContainer
+        }
+        kyantSurface -> if (dark) Color.Black.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.34f)
+        else -> scheme.onSurface
+            .copy(alpha = if (dark) 0.06f else 0.015f)
+            .compositeOver(scheme.surface)
+    }
     Box(
         modifier = modifier
             .shadow(
@@ -1360,31 +1446,35 @@ fun LiquidGlassSearchField(
             )
             .clip(shape)
             .background(fill, shape)
-            .drawBehind {
-                drawRect(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(alpha = if (dark) 0.10f else 0.24f),
-                            Color.Transparent
-                        ),
-                        startY = 0f,
-                        endY = size.height * 0.55f
-                    )
-                )
-            }
-            .border(
-                width = 1.dp,
-                brush = Brush.verticalGradient(
-                    if (dark) {
-                        listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.16f))
-                    } else {
-                        listOf(
-                            scheme.onSurface.copy(alpha = 0.12f),
-                            scheme.onSurface.copy(alpha = 0.06f)
+            .then(
+                if (nativeSurface) Modifier.border(1.dp, scheme.outline.copy(alpha = 0.35f), shape)
+                else Modifier
+                    .drawBehind {
+                        drawRect(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = if (dark) 0.10f else 0.24f),
+                                    Color.Transparent
+                                ),
+                                startY = 0f,
+                                endY = size.height * 0.55f
+                            )
                         )
                     }
-                ),
-                shape = shape
+                    .border(
+                        width = 1.dp,
+                        brush = Brush.verticalGradient(
+                            if (dark) {
+                                listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.16f))
+                            } else {
+                                listOf(
+                                    scheme.onSurface.copy(alpha = 0.12f),
+                                    scheme.onSurface.copy(alpha = 0.06f)
+                                )
+                            }
+                        ),
+                        shape = shape
+                    )
             )
     ) {
         Row(

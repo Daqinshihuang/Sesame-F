@@ -40,6 +40,9 @@ import io.github.daqinshihuang.sesame.ui.theme.IllustratedLogCategory
 import io.github.daqinshihuang.sesame.ui.theme.IllustratedStatPage
 import io.github.daqinshihuang.sesame.ui.theme.IllustratedStatus
 import io.github.daqinshihuang.sesame.ui.theme.THEME_ID_LIQUID_GLASS
+import io.github.daqinshihuang.sesame.ui.theme.BackdropStyle
+import com.kyant.backdrop.backdrops.layerBackdrop as kyantLayerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop as rememberKyantLayerBackdrop
 import io.github.daqinshihuang.sesame.ui.theme.ThemeDeclarativePage
 import io.github.daqinshihuang.sesame.ui.theme.ThemeNode
 import io.github.daqinshihuang.sesame.ui.theme.ThemePackage
@@ -77,14 +80,17 @@ internal fun ThemeLivePreview(
         BuiltInThemePreview(theme, dark, compact, modifier)
         return
     }
-    val homePage = theme.pages["home"]
-    val native = resolveNativeLayout(theme)
-    if (native != null) {
-        NativeHomePreview(theme, native, dark, modifier, compact)
-        return
-    }
-    if (homePage != null) {
-        DeclarativeThemePreview(theme, homePage, dark, modifier)
+    CompositionLocalProvider(
+        LocalUiDarkMode provides dark,
+        LocalGlassRenderBackend provides GlassRenderBackend.LEGACY_MIUIX
+    ) {
+        val homePage = theme.pages["home"]
+        val native = resolveNativeLayout(theme)
+        if (native != null) {
+            NativeHomePreview(theme, native, dark, modifier, compact)
+        } else if (homePage != null) {
+            DeclarativeThemePreview(theme, homePage, dark, modifier)
+        }
     }
 }
 
@@ -154,138 +160,130 @@ private fun BuiltInThemePreview(
 ) {
     val sample = remember { previewSampleIllustratedPage() }
     val scheme = MiuixTheme.colorScheme
-    val isDark = dark || scheme.surface.luminance() < 0.35f
-    // 主题设置页改「液态玻璃效果 / 玻璃强度」后必须立刻反映到预览：
-    // 读取放在 remember 外并作为 key，否则快照状态变化不会触发重算。
-    val glassLevelValue = ThemePrefs.settingValueFor(theme, "glassLevel")
-    val glassRefractionValue = ThemePrefs.settingValueFor(theme, "glassRefraction")
-    val previewGlass = remember(
-        theme,
-        glassLevelValue,
-        glassRefractionValue,
-        LiquidGlass.supported,
-        LiquidGlass.backdropSampling
-    ) {
+    val isDark = dark || uiIsDark()
+    val backend = backendForThemeId(theme.id)
+    val previewGlass = remember(theme) {
         if (theme.id == THEME_ID_LIQUID_GLASS) {
-            val rawLevel = when (glassLevelValue) {
-                "standard" -> GlassLevel.STANDARD
-                "off" -> GlassLevel.OFF
-                else -> GlassLevel.ENHANCED
-            }
-            val level = GlassLevel.fromCode(
-                LiquidGlassPolicy.effectiveLevelCode(
-                    rawLevel.code,
-                    LiquidGlass.supported,
-                    LiquidGlass.backdropSampling
-                )
-            )
-            val refraction = when (glassRefractionValue) {
-                "weak" -> GlassRefraction.WEAK
-                "strong" -> GlassRefraction.STRONG
-                else -> GlassRefraction.MEDIUM
-            }
-            PreviewGlassVisual(level, refraction)
+            PreviewGlassVisual(GlassLevel.ENHANCED, GlassRefraction.MEDIUM)
         } else {
             PreviewGlassVisual(GlassLevel.OFF, GlassRefraction.MEDIUM)
         }
     }
     val glassLevel = previewGlass.level
-    val pageBackground = scheme.surface
     val accent = scheme.primary
+    val backdropKey = if (theme.id == THEME_ID_LIQUID_GLASS) "backdrop" else "backdrop"
+    val previewBackdropStyle = remember(theme, isDark, ThemePrefs.settingValueFor(theme, backdropKey)) {
+        BackdropStyle.fromValue(ThemePrefs.settingValueFor(theme, backdropKey))
+    }
+    val backdropSpec = previewBackdropStyle.spec(isDark)
+    val pageBackground = backdropSpec?.base ?: scheme.surface
     val backdrop = rememberLayerBackdrop(backgroundColor = pageBackground)
-    val useBackdrop = !compact && glassLevel != GlassLevel.OFF && LiquidGlass.realGlassSupported
+    val useBackdrop = backend == GlassRenderBackend.LEGACY_MIUIX &&
+        glassLevel != GlassLevel.OFF && LiquidGlass.realGlassSupported
+    val kyantBackdrop = if (backend == GlassRenderBackend.KYANT) {
+        rememberKyantLayerBackdrop()
+    } else null
 
     CompositionLocalProvider(
-        LocalPreviewGlassVisual provides previewGlass
+        LocalPreviewGlassVisual provides previewGlass,
+        LocalGlassRenderBackend provides backend,
+        LocalUiDarkMode provides isDark,
+        LocalCardSurfaceOverride provides previewBackdropStyle.cardOverlay(isDark)
+            .takeIf { it != Color.Unspecified },
+        LocalKyantCardBackdrop provides kyantBackdrop,
+        LocalLiquidGlassBackdrop provides if (useBackdrop) backdrop else null
     ) {
         Box(modifier.fillMaxSize().background(pageBackground)) {
-            if (glassLevel != GlassLevel.OFF) {
-                Box(
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .then(
+                        when {
+                            kyantBackdrop != null -> Modifier.kyantLayerBackdrop(kyantBackdrop)
+                            useBackdrop -> Modifier.layerBackdrop(backdrop)
+                            else -> Modifier
+                        }
+                    )
+                    .drawBehind {
+                        if (backdropSpec != null) {
+                            backdropSpec.draw(this)
+                        } else if (glassLevel != GlassLevel.OFF && backend == GlassRenderBackend.LEGACY_MIUIX) {
+                            drawPreviewGlassBands(isDark, accent)
+                        }
+                    }
+            )
+            Box(Modifier.fillMaxSize()) {
+                Column(
                     Modifier
                         .fillMaxSize()
-                        .then(if (useBackdrop) Modifier.layerBackdrop(backdrop) else Modifier)
-                        .drawBehind { drawPreviewGlassBands(isDark, accent) }
-                )
-            }
-            CompositionLocalProvider(
-                LocalLiquidGlassBackdrop provides if (useBackdrop) backdrop else null
-            ) {
-                Box(Modifier.fillMaxSize()) {
-                    if (glassLevel != GlassLevel.OFF) {
-                        Box(Modifier.fillMaxSize().drawBehind { drawPreviewGlassBands(isDark, accent) })
-                    }
-                    Column(
-                        Modifier
-                            .fillMaxSize()
-                            .then(if (compact) Modifier else Modifier.statusBarsPadding())
-                            .verticalScroll(rememberScrollState())
-                            .padding(16.dp)
+                        .then(if (compact) Modifier else Modifier.statusBarsPadding())
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp)
+                ) {
+                    val statusColor = if (isDark) Color(0xFFA5D6A7) else Color(0xFF2E7D32)
+                    val statusIcon = if (isDark) Color(0xFF81C784) else Color(0xFF2E7D32)
+                    GlassCardColumn(
+                        modifier = Modifier.fillMaxWidth(),
+                        specular = true
                     ) {
-                        val statusColor = if (isDark) Color(0xFFA5D6A7) else Color(0xFF2E7D32)
-                        val statusIcon = if (isDark) Color(0xFF81C784) else Color(0xFF2E7D32)
-                        GlassCardColumn(
-                            modifier = Modifier.fillMaxWidth(),
-                            specular = true
-                        ) {
-                            Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                                Box(Modifier.fillMaxWidth()) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                            Box(Modifier.fillMaxWidth()) {
+                                Text(
+                                    text = "芝麻粒-F",
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = statusColor,
+                                    modifier = Modifier.align(Alignment.CenterStart)
+                                )
+                                Text(
+                                    text = "已激活",
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = statusColor,
+                                    modifier = Modifier.align(Alignment.CenterEnd)
+                                )
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
                                     Text(
-                                        text = "芝麻粒-F",
-                                        fontSize = 24.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = statusColor,
-                                        modifier = Modifier.align(Alignment.CenterStart)
+                                        text = "3.6.0",
+                                        style = MiuixTheme.textStyles.body2,
+                                        color = statusColor
                                     )
                                     Text(
-                                        text = "已激活",
-                                        fontSize = 24.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = statusColor,
-                                        modifier = Modifier.align(Alignment.CenterEnd)
+                                        text = "API 102",
+                                        style = MiuixTheme.textStyles.body2,
+                                        color = statusColor
                                     )
                                 }
-                                Spacer(Modifier.height(12.dp))
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column {
-                                        Text(
-                                            text = "3.6.0",
-                                            style = MiuixTheme.textStyles.body2,
-                                            color = statusColor
-                                        )
-                                        Text(
-                                            text = "API 102",
-                                            style = MiuixTheme.textStyles.body2,
-                                            color = statusColor
-                                        )
-                                    }
-                                    Icon(
-                                        imageVector = Icons.Filled.CheckCircle,
-                                        contentDescription = null,
-                                        tint = statusIcon,
-                                        modifier = Modifier.padding(0.dp)
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = null,
+                                    tint = statusIcon,
+                                    modifier = Modifier.padding(0.dp)
+                                )
                             }
                         }
-                        Spacer(Modifier.height(16.dp))
-                        SmallTitle(text = "运行环境")
-                        GlassCardColumn(modifier = Modifier.fillMaxWidth(), specular = true) {
-                            PreviewStatusRow("SDK API", "35")
-                            PreviewStatusRow("设备", "示例预览")
-                            PreviewStatusRow("系统架构", "示例设备")
-                            PreviewStatusRow("GitHub 构建校验", "通过")
-                        }
-                        Spacer(Modifier.height(16.dp))
-                        SmallTitle(text = "数据统计")
-                        GlassCardColumn(modifier = Modifier.fillMaxWidth(), specular = true) {
-                            PreviewStatisticsTable(sample)
-                        }
-                        Spacer(Modifier.height(16.dp))
                     }
+                    Spacer(Modifier.height(16.dp))
+                    SmallTitle(text = "运行环境")
+                    GlassCardColumn(modifier = Modifier.fillMaxWidth(), specular = true) {
+                        PreviewStatusRow("SDK API", "35")
+                        PreviewStatusRow("设备", "示例预览")
+                        PreviewStatusRow("系统架构", "示例设备")
+                        PreviewStatusRow("GitHub 构建校验", "通过")
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    SmallTitle(text = "数据统计")
+                    GlassCardColumn(modifier = Modifier.fillMaxWidth(), specular = true) {
+                        PreviewStatisticsTable(sample)
+                    }
+                    Spacer(Modifier.height(16.dp))
                 }
             }
         }

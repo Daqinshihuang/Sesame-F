@@ -27,6 +27,11 @@ const val THEME_UI_PERCENT_MIN = 50
 const val THEME_UI_PERCENT_MAX = 200
 const val THEME_UI_PERCENT_DEFAULT = 100
 
+/** 主题自带几套明暗设计：both=浅/深两套可切换；light=只有浅色；dark=只有深色（如深海极光） */
+const val THEME_COLOR_MODE_BOTH = "both"
+const val THEME_COLOR_MODE_LIGHT = "light"
+const val THEME_COLOR_MODE_DARK = "dark"
+
 /** 主题设置页字体项的呈现方式：expanded=全局+4个分界面逐项展开；combined=合并为一个「字体设置」入口，点入后按列表切换 */
 const val FONT_SETTINGS_STYLE_EXPANDED = "expanded"
 const val FONT_SETTINGS_STYLE_COMBINED = "combined"
@@ -88,6 +93,8 @@ const val BINDING_GLASS_REFRACTION = "glassRefraction"
 const val BINDING_CLASSIC_TEXT_STYLE = "classicTextStyle"
 const val BINDING_REPLACE_HOME_ONLY = "replaceHomeOnly"
 const val BINDING_LOG_CATEGORY_STYLE = "logCategoryStyle"
+/** 悬浮底栏是否使用液态玻璃（默认 true；主题可声明/fixedBindings 置 false 关闭） */
+const val BINDING_FLOATING_NAV_GLASS = "floatingNavGlass"
 /** 内置主题专属的页面背景色绑定：只由宿主读取渲染，不开放给主题包声明 */
 const val BINDING_BACKDROP_STYLE = "backdropStyle"
 
@@ -98,7 +105,8 @@ val SUPPORTED_SETTING_BINDINGS = listOf(
     BINDING_GLASS_REFRACTION,
     BINDING_CLASSIC_TEXT_STYLE,
     BINDING_REPLACE_HOME_ONLY,
-    BINDING_LOG_CATEGORY_STYLE
+    BINDING_LOG_CATEGORY_STYLE,
+    BINDING_FLOATING_NAV_GLASS
 )
 
 enum class ThemeSettingType(val jsonName: String) {
@@ -210,8 +218,10 @@ data class ThemePackage(
     val defaultFontPercent: Int = THEME_FONT_PERCENT_DEFAULT,
     /** 主题默认整体 UI 缩放百分比（每个主题自己的设置，50–200） */
     val defaultUiPercent: Int = THEME_UI_PERCENT_DEFAULT,
-    /** 主题设置页字体项呈现方式：expanded（默认）或 combined */
-    val fontSettingsStyle: String = FONT_SETTINGS_STYLE_EXPANDED,
+    /** 主题设置页字体项呈现方式：历史字段，当前统一按 combined 嵌套入口展示 */
+    val fontSettingsStyle: String = FONT_SETTINGS_STYLE_COMBINED,
+    /** 主题自带的明暗设计套数：both=浅深两套（设置页显示深色模式）；light/dark=只有一套（不显示切换） */
+    val colorMode: String = THEME_COLOR_MODE_BOTH,
     /** 渲染引擎白名单 id：默认 declarative；六套兼容布局为 compat-home */
     val renderEngine: String = ThemeRenderEngines.DECLARATIVE,
     val builtIn: Boolean = false,
@@ -265,31 +275,15 @@ private val backdropSetting: ThemeSettingDefinition = ThemeSettingDefinition(
     defaultValue = BackdropStyle.NONE.value
 )
 
-/** 内置经典主题自己的设置项：底栏（默认关闭悬浮）、动态取色与背景色（液态玻璃强制关闭） */
+/** 内置经典主题自己的设置项：背景色（动态取色与背景色冲突已移除；悬浮底栏与液态玻璃固定关闭） */
 val classicThemeSettings: List<ThemeSettingDefinition> = listOf(
-    floatingNavSetting.copy(defaultValue = "false"),
-    monetSetting,
     backdropSetting
 )
 
-/** 内置液态玻璃主题自己的设置项：底栏/动态取色 + 背景色 + 液态玻璃档位与玻璃强度 */
+/** 内置液态玻璃主题自己的设置项：悬浮底栏与背景色（玻璃效果使用 Kyant 固定预设，不占菜单） */
 val liquidGlassThemeSettings: List<ThemeSettingDefinition> = listOf(
     floatingNavSetting,
-    monetSetting,
-    backdropSetting.copy(defaultValue = BackdropStyle.MIST.value),
-    ThemeSettingDefinition(
-        key = "glassLevel",
-        binding = BINDING_GLASS_LEVEL,
-        type = ThemeSettingType.CHOICE,
-        title = "液态玻璃效果",
-        summary = "真实背景磨砂或增强折射光照",
-        options = listOf(
-            ThemeSettingOption("standard", "标准", "真实背景磨砂（Android 13+），低版本半透明渐变"),
-            ThemeSettingOption("enhanced", "增强", "标准效果 + 边缘折射与光照（Android 13+）")
-        ),
-        defaultValue = "enhanced"
-    ),
-    defaultThemeSettings.first { it.binding == BINDING_GLASS_REFRACTION }
+    backdropSetting.copy(defaultValue = BackdropStyle.MIST.value)
 )
 
 /** 内置经典主题：默认经典界面（液态玻璃关闭） */
@@ -297,10 +291,12 @@ val BuiltInClassicTheme = ThemePackage(
     id = THEME_ID_CLASSIC,
     name = "经典",
     author = "Sesame-F",
-    version = "1.0",
+    version = "1.1",
     description = "经典界面，关闭液态玻璃",
     settings = classicThemeSettings,
     fixedBindings = mapOf(
+        BINDING_FLOATING_NAV to "false",
+        BINDING_MONET to "false",
         BINDING_GLASS_LEVEL to "off",
         BINDING_GLASS_REFRACTION to "medium"
     ),
@@ -312,9 +308,14 @@ val BuiltInLiquidGlassTheme = ThemePackage(
     id = THEME_ID_LIQUID_GLASS,
     name = "液态玻璃",
     author = "Sesame-F",
-    version = "1.0",
+    version = "1.1",
     description = "液态玻璃界面",
     settings = liquidGlassThemeSettings,
+    fixedBindings = mapOf(
+        BINDING_MONET to "false",
+        BINDING_GLASS_LEVEL to "enhanced",
+        BINDING_GLASS_REFRACTION to "medium"
+    ),
     builtIn = true
 )
 
