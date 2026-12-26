@@ -86,7 +86,13 @@ public class OtherTask extends ModelTask {
             if (OtherTaskRequestGate.isStopped()) {
                 return;
             }
-            JSONObject jSONObject = new JSONObject(HaoJiaRpcCall.querySignIn());
+            // 闸门拒绝/接口空响应时 call() 返回空串：直接收工，不再 new JSONObject("") 抛异常
+            String signResp = HaoJiaRpcCall.querySignIn();
+            if (signResp == null || signResp.isEmpty()) {
+                Log.i(TAG, "好家无忧卡签到查询无响应，本轮跳过");
+                return;
+            }
+            JSONObject jSONObject = new JSONObject(signResp);
             JSONArray jSONArrayOptJSONArray = null;
             if (ok(jSONObject)) {
                 JSONObject jSONObjectComponent = component(jSONObject, "independent_component_sign_in_00966139_independent_component_sign_in_recall");
@@ -105,7 +111,12 @@ public class OtherTask extends ModelTask {
             if (OtherTaskRequestGate.isStopped()) {
                 return;
             }
-            JSONObject jSONObjectComponent2 = component(new JSONObject(HaoJiaRpcCall.queryTaskList()), "independent_component_task_reward_00793835_independent_component_task_reward_query");
+            String taskResp = HaoJiaRpcCall.queryTaskList();
+            if (taskResp == null || taskResp.isEmpty()) {
+                Log.i(TAG, "好家无忧卡任务列表无响应，本轮跳过");
+                return;
+            }
+            JSONObject jSONObjectComponent2 = component(new JSONObject(taskResp), "independent_component_task_reward_00793835_independent_component_task_reward_query");
             JSONObject jSONObjectOptJSONObject4 = jSONObjectComponent2 == null ? null : jSONObjectComponent2.optJSONObject("content");
             if (jSONObjectOptJSONObject4 != null) {
                 jSONArrayOptJSONArray = jSONObjectOptJSONObject4.optJSONArray("playTaskOrderInfoList");

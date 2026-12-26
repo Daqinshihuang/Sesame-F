@@ -454,8 +454,26 @@ public class AntForestV2 extends ModelTask {
             try {
                 // 封禁期间收能量已被拦截，不必再拉好友榜，省下一次无效请求
                 if (!TaskCommon.isForestRestricted()) {
-                    JSONObject friendsObject = new JSONObject(AntForestRpcCall.queryEnergyRanking());
-                    if (MessageUtil.checkResultCode(TAG, friendsObject)) {
+                    JSONObject friendsObject = null;
+                    String rankRaw = AntForestRpcCall.queryEnergyRanking();
+                    if (rankRaw != null && !rankRaw.trim().isEmpty()) {
+                        try {
+                            friendsObject = new JSONObject(rankRaw);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    // 好友榜偶发空响应：补查一次再判失败，避免整轮好友能量因一次空包全部落空
+                    if (friendsObject == null && !ForestRequestGate.isStopped()) {
+                        ForestRequestGate.pause(1200L);
+                        rankRaw = AntForestRpcCall.queryEnergyRanking();
+                        if (rankRaw != null && !rankRaw.trim().isEmpty()) {
+                            try {
+                                friendsObject = new JSONObject(rankRaw);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                    if (friendsObject != null && MessageUtil.checkResultCode(TAG, friendsObject)) {
                         // 能量榜带每个好友的 energySummation（好友总能量）。好友清理的「总能量」规则只读这里，
                         // 不写就等于该规则永远没有数据、只可能筛出保护罩——与上游逐轮写入的行为对齐。
                         FriendWatch.updateEnergySummation(friendsObject);
@@ -480,7 +498,8 @@ public class AntForestV2 extends ModelTask {
                         }
                     } else {
                         // 好友榜没拿到就等于本轮好友能量没做：写明原因，便于区分风控、闸门还是账号异常
-                        String why = "好友榜查询失败[" + TaskAlternative.describe(friendsObject) + "]";
+                        String why = "好友榜查询失败["
+                                + (friendsObject == null ? "无响应" : TaskAlternative.describe(friendsObject)) + "]";
                         Log.record("好友能量⚠️" + why + "#本轮好友能量未收取");
                         AntForestEnergy.noteSkipReason(why);
                     }

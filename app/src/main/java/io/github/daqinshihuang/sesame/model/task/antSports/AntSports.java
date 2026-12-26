@@ -1090,11 +1090,16 @@ public class AntSports extends ModelTask {
                     }
                 }
             }
+            // 路线查询/下线都可能拿不到 id：没有可用路线就直接收尾，避免 queryPath(null) 每轮抛 NPE
+            if (goingPathId == null || goingPathId.isEmpty()) {
+                return;
+            }
         } while (walkGo(queryPath(goingPathId), syncStepCount));
     }
 
     private Boolean isNeedJoinNewPath(String goingPathId) {
-        if (goingPathId.isEmpty()) {
+        // queryGoingPathId 查不到路线时返回 null，原实现直接 isEmpty() 会抛 NPE（错误日志高频项）
+        if (goingPathId == null || goingPathId.isEmpty()) {
             return true;
         }
         try {

@@ -2166,7 +2166,8 @@ public final class GameTask {
         int maxReports = Math.max(1, eggCount * this.requestsPerEgg);
         String act = actions.isEmpty() || actions.get(0).isEmpty() ? action : actions.get(0);
         if (act == null || act.isEmpty()) {
-            Log.error("游戏进度⚠️[" + gameType + "][" + title + "]缺少动作码，跳过");
+            // 缺动作码属配置缺口而非运行错误，进运行日志即可，避免每轮刷 error 日志
+            Log.i("游戏进度⚠️[" + gameType + "][" + title + "]缺少动作码，跳过");
             return 0;
         }
         String useChannel = channelOverride != null && !channelOverride.isEmpty() ? channelOverride : channel;
