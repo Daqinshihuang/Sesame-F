@@ -780,26 +780,22 @@ fun MainScreen(activity: MiuixMainActivity) {
         CompositionLocalProvider(LocalLiquidGlassBackdrop provides cardBackdrop) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val dockSize = DockSize(maxWidth, maxHeight, floatingNav, LocalDensity.current.fontScale)
-                if (useGlassBackdrop) {
-                    // 卡片采样层与可见页面使用同一张壁纸，不能只给采样层铺底色。
-                    if (backdropActive || selectedTab == 0) {
-                        GlassAmbientBackground(
-                            dark = glassContentDark(pageBackground.luminance() < 0.35f),
-                            accent = pageAccent,
-                            modifier = Modifier.fillMaxSize().layerBackdrop(cardBackdrop)
-                        )
-                    } else {
-                        Box(Modifier.fillMaxSize().layerBackdrop(cardBackdrop).background(pageBackground))
-                    }
-                }
-                // 可见壁纸按整屏铺，和子页面保持同一裁剪：放在内容区里会被系统栏内边距裁小，
-                // 换页时壁纸的位置/缩放就会跟着跳一下。
-                if (backdropActive || ((useGlassBackdrop || dockGlassActive) && selectedTab == 0)) {
+                // 只画一层壁纸：它同时是卡片采样源与可见背景。
+                // 画两层会把白纱叠两遍，且整屏尺寸才能和子页面（Base 统一铺满）裁剪一致，
+                // 否则从配置页点进森林页时，壁纸会明显位移一下。
+                val ambientVisible = backdropActive || ((useGlassBackdrop || dockGlassActive) && selectedTab == 0)
+                if (ambientVisible) {
                     GlassAmbientBackground(
                         dark = glassContentDark(pageBackground.luminance() < 0.35f),
                         accent = pageAccent,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = if (useGlassBackdrop) {
+                            Modifier.fillMaxSize().layerBackdrop(cardBackdrop)
+                        } else {
+                            Modifier.fillMaxSize()
+                        }
                     )
+                } else if (useGlassBackdrop) {
+                    Box(Modifier.fillMaxSize().layerBackdrop(cardBackdrop).background(pageBackground))
                 }
                 Box(
                     Modifier
