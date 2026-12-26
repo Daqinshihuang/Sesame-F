@@ -77,7 +77,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -779,29 +778,23 @@ fun MainScreen(activity: MiuixMainActivity) {
             }
         } else {
         CompositionLocalProvider(LocalLiquidGlassBackdrop provides cardBackdrop) {
-            BoxWithConstraints(Modifier.fillMaxSize()) {
+            BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
                 val dockSize = DockSize(maxWidth, maxHeight, floatingNav, LocalDensity.current.fontScale)
-                // 只画一层壁纸：它同时是卡片采样源与可见背景。
-                // 画两层会把白纱叠两遍，且整屏尺寸才能和子页面（Base 统一铺满）裁剪一致，
-                // 否则从配置页点进森林页时，壁纸会明显位移一下。
-                val ambientVisible = backdropActive || ((useGlassBackdrop || dockGlassActive) && selectedTab == 0)
-                if (ambientVisible) {
-                    GlassAmbientBackground(
-                        dark = glassContentDark(pageBackground.luminance() < 0.35f),
-                        accent = pageAccent,
-                        modifier = if (useGlassBackdrop) {
-                            Modifier.fillMaxSize().layerBackdrop(cardBackdrop)
-                        } else {
-                            Modifier.fillMaxSize()
-                        }
-                    )
-                } else if (useGlassBackdrop) {
-                    Box(Modifier.fillMaxSize().layerBackdrop(cardBackdrop).background(pageBackground))
+                if (useGlassBackdrop) {
+                    // 卡片采样层与可见页面使用同一张壁纸，不能只给采样层铺底色。
+                    if (backdropActive || selectedTab == 0) {
+                        GlassAmbientBackground(
+                            dark = glassContentDark(pageBackground.luminance() < 0.35f),
+                            accent = pageAccent,
+                            modifier = Modifier.fillMaxSize().layerBackdrop(cardBackdrop)
+                        )
+                    } else {
+                        Box(Modifier.fillMaxSize().layerBackdrop(cardBackdrop).background(pageBackground))
+                    }
                 }
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .padding(padding)
                         .then(
                             if (dockGlassActive) {
                                 Modifier.dockLayerBackdrop(dockContentBackdrop)
@@ -812,45 +805,37 @@ fun MainScreen(activity: MiuixMainActivity) {
                             }
                         )
                 ) {
-                    // 切标签时先空出一帧再显示内容：卡面/底栏是简单色块，文字要等字体排版，
-                    // 不拦一下就会看到「卡片先落、文字后落」。
-                    var contentShown by remember { mutableStateOf(false) }
-                    LaunchedEffect(selectedTab) {
-                        contentShown = false
-                        withFrameNanos { }
-                        withFrameNanos { }
-                        contentShown = true
+                    if (backdropActive || ((useGlassBackdrop || dockGlassActive) && selectedTab == 0)) {
+                        GlassAmbientBackground(
+                            dark = glassContentDark(pageBackground.luminance() < 0.35f),
+                            accent = pageAccent,
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = if (contentShown) 1f else 0f }
-                    ) {
-                        if (selectedTab == 1) {
-                            // 日志 tab：直接全屏嵌入日志查看页（横向分类条 + 日志列表），
-                            // 自管理滚动，不套外层 verticalScroll；embedded 模式不再重复预留状态栏
-                            ThemeSectionFontScale("logs") {
-                                LogScreen(
-                                    activity, LogType.RUNTIME, embedded = true,
-                                    bottomInset = (if (floatingNav) 88.dp else 12.dp) + navBarInset
-                                )
-                            }
-                        } else {
-                            Column(
-                                Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(rememberScrollState(), enabled = !configDragging)
-                                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                                    // 悬浮底栏时留出高度，最后一项不会被永久遮住；
-                                    // 滚动过程中内容从底栏下方穿过，形成玻璃透视区
-                                    .padding(bottom = (if (floatingNav) 88.dp else 12.dp) + navBarInset)
-                            ) {
-                                ThemeSectionFontScale(when (selectedTab) { 0 -> "home"; 2 -> "config"; else -> "settings" }) {
-                                    when (selectedTab) {
-                                        0 -> HomeTab(activity)
-                                        2 -> ConfigTab(activity) { configDragging = it }
-                                        3 -> SettingsTab(activity)
-                                    }
+                    if (selectedTab == 1) {
+                        // 日志 tab：直接全屏嵌入日志查看页（横向分类条 + 日志列表），
+                        // 自管理滚动，不套外层 verticalScroll；embedded 模式不再重复预留状态栏
+                        ThemeSectionFontScale("logs") {
+                            LogScreen(
+                                activity, LogType.RUNTIME, embedded = true,
+                                bottomInset = (if (floatingNav) 88.dp else 12.dp) + navBarInset
+                            )
+                        }
+                    } else {
+                        Column(
+                            Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState(), enabled = !configDragging)
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                                // 悬浮底栏时留出高度，最后一项不会被永久遮住；
+                                // 滚动过程中内容从底栏下方穿过，形成玻璃透视区
+                                .padding(bottom = (if (floatingNav) 88.dp else 12.dp) + navBarInset)
+                        ) {
+                            ThemeSectionFontScale(when (selectedTab) { 0 -> "home"; 2 -> "config"; else -> "settings" }) {
+                                when (selectedTab) {
+                                    0 -> HomeTab(activity)
+                                    2 -> ConfigTab(activity) { configDragging = it }
+                                    3 -> SettingsTab(activity)
                                 }
                             }
                         }

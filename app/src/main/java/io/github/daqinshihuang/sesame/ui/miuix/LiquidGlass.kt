@@ -436,10 +436,16 @@ fun GlassCardColumn(
             shadow = null
         )
     } else if (thin) {
-        // 壁纸场景：与选择列表页完全同款的卡面——一层薄白，
-        // 不叠官方材质的 SoftLight/HardLight 白层，也不加投影：
-        // 投影会让卡片多出一层独立渲染图层，页面首次合成时容易出现「卡片先出、文字后出」。
+        // 壁纸场景：与选择列表页完全同款的卡面——一层薄白 + 极轻投影，
+        // 不再叠官方材质的 SoftLight/HardLight 白层，所以不会发白，壁纸几乎原样透出。
         Modifier
+            .shadow(
+                elevation = 10.dp,
+                shape = shape,
+                clip = false,
+                ambientColor = Color(0x12000000),
+                spotColor = if (dark) Color(0x2A000000) else Color(0x1E000000)
+            )
             .clip(shape)
             .background(liquidGlassCardBrush(), shape)
     } else {
