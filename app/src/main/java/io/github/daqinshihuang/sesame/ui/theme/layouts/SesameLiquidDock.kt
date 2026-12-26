@@ -49,7 +49,8 @@ internal fun SesameLiquidDock(
     size: DockSize,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    edgeHighlightAlpha: Float = 1f
 ) {
     val dark = CrystalTheme.colorScheme.surface.luminance() < .35f
     val level = packLevel
@@ -67,7 +68,8 @@ internal fun SesameLiquidDock(
         isLightTheme = !dark,
         accentColor = CrystalTheme.colorScheme.primary,
         glass = glass,
-        refraction = strength
+        refraction = strength,
+        edgeHighlightAlpha = edgeHighlightAlpha
     ) {
         destinations.forEachIndexed { index, item ->
             val active = selectedIndex == index

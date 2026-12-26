@@ -870,6 +870,8 @@ fun MainScreen(activity: MiuixMainActivity) {
                                 // 切回首页时刷新数据统计，避免停留在旧值
                                 if (tab == 0) activity.refreshStatistics()
                             },
+                            // 内置页背景与卡片边线对比更强，外缘高光比第三方默认稍柔，避免上下两条硬白线。
+                            edgeHighlightAlpha = 0.45f,
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .padding(horizontal = dockSize.margin)
