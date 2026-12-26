@@ -778,29 +778,23 @@ fun MainScreen(activity: MiuixMainActivity) {
             }
         } else {
         CompositionLocalProvider(LocalLiquidGlassBackdrop provides cardBackdrop) {
-            BoxWithConstraints(Modifier.fillMaxSize()) {
+            BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
                 val dockSize = DockSize(maxWidth, maxHeight, floatingNav, LocalDensity.current.fontScale)
-                // 只画一层壁纸：它同时是卡片采样源与可见背景。
-                // 画两层会把白纱叠两遍，且整屏尺寸才能和子页面（Base 统一铺满）裁剪一致，
-                // 否则从配置页点进森林页时，壁纸会明显位移一下。
-                val ambientVisible = backdropActive || ((useGlassBackdrop || dockGlassActive) && selectedTab == 0)
-                if (ambientVisible) {
-                    GlassAmbientBackground(
-                        dark = glassContentDark(pageBackground.luminance() < 0.35f),
-                        accent = pageAccent,
-                        modifier = if (useGlassBackdrop) {
-                            Modifier.fillMaxSize().layerBackdrop(cardBackdrop)
-                        } else {
-                            Modifier.fillMaxSize()
-                        }
-                    )
-                } else if (useGlassBackdrop) {
-                    Box(Modifier.fillMaxSize().layerBackdrop(cardBackdrop).background(pageBackground))
+                if (useGlassBackdrop) {
+                    // 卡片采样层与可见页面使用同一张壁纸，不能只给采样层铺底色。
+                    if (backdropActive || selectedTab == 0) {
+                        GlassAmbientBackground(
+                            dark = glassContentDark(pageBackground.luminance() < 0.35f),
+                            accent = pageAccent,
+                            modifier = Modifier.fillMaxSize().layerBackdrop(cardBackdrop)
+                        )
+                    } else {
+                        Box(Modifier.fillMaxSize().layerBackdrop(cardBackdrop).background(pageBackground))
+                    }
                 }
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .padding(padding)
                         .then(
                             if (dockGlassActive) {
                                 Modifier.dockLayerBackdrop(dockContentBackdrop)
@@ -811,6 +805,13 @@ fun MainScreen(activity: MiuixMainActivity) {
                             }
                         )
                 ) {
+                    if (backdropActive || ((useGlassBackdrop || dockGlassActive) && selectedTab == 0)) {
+                        GlassAmbientBackground(
+                            dark = glassContentDark(pageBackground.luminance() < 0.35f),
+                            accent = pageAccent,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                     if (selectedTab == 1) {
                         // 日志 tab：直接全屏嵌入日志查看页（横向分类条 + 日志列表），
                         // 自管理滚动，不套外层 verticalScroll；embedded 模式不再重复预留状态栏

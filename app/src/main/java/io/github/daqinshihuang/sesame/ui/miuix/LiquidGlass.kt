@@ -407,14 +407,14 @@ fun GlassCardColumn(
     val glass = level != GlassLevel.OFF
     val backdrop = LocalLiquidGlassBackdrop.current
     val hostStyle = LocalHostThemeStyle.current
-    // 壁纸场景下不用官方材质，改走「选择列表」页同款的薄卡面：壁纸几乎原样透出
-    val thin = glassAmbientActive()
-    val realGlass = glass && !thin && backdrop != null && LiquidGlass.realGlassSupported
+    val realGlass = glass && backdrop != null && LiquidGlass.realGlassSupported
 
     val spec = LiquidGlass.cardSpec(level)
     val scheme = MiuixTheme.colorScheme
     // 有壁纸时卡面明暗跟随壁纸，不跟随系统夜间模式，否则深壁纸会得到一张白卡
     val dark = hostStyle?.dark ?: glassContentDark(scheme.surface.luminance() < 0.35f)
+    // 壁纸场景下把玻璃体调薄，让背景透出来
+    val thin = glassAmbientActive()
     val ambientCardTint = glassAmbientCardTint(dark)
     val activeRefraction = previewGlass?.refraction ?: LiquidGlass.refraction
     val glassStyle = remember(dark, activeRefraction) { liquidGlassStyle(dark, activeRefraction) }
@@ -435,19 +435,6 @@ fun GlassCardColumn(
             // 分层感改由顶部高光与描边承担（导入主题那套也是 shadow = null）。
             shadow = null
         )
-    } else if (thin) {
-        // 壁纸场景：与选择列表页完全同款的卡面——一层薄白 + 极轻投影，
-        // 不再叠官方材质的 SoftLight/HardLight 白层，所以不会发白，壁纸几乎原样透出。
-        Modifier
-            .shadow(
-                elevation = 10.dp,
-                shape = shape,
-                clip = false,
-                ambientColor = Color(0x12000000),
-                spotColor = if (dark) Color(0x2A000000) else Color(0x1E000000)
-            )
-            .clip(shape)
-            .background(liquidGlassCardBrush(), shape)
     } else {
         // Android 12 以下、独立页面或关闭玻璃时保留原模拟样式。
         Modifier
@@ -553,7 +540,7 @@ fun GlassCardColumn(
     }
 
     Box(modifier = modifier.fillMaxWidth().then(glassModifier)) {
-        if (glass && !realGlass && ambientCardTint != null && !thin) {
+        if (glass && !realGlass && ambientCardTint != null) {
             // 只有降级方案补染色；真玻璃直接折射壁纸，不再额外盖一层颜色。
             Box(
                 Modifier.matchParentSize().drawBehind {
@@ -606,14 +593,14 @@ fun GlassCardColumn(
             )
         }
         Column(modifier = Modifier.fillMaxWidth(), content = content)
-        if (realGlass || thin) {
+        if (realGlass) {
             // 折射层之外再画一条锐利的圆角细边，避免官方边缘光把卡片四周糊成灰雾。
             Box(
                 Modifier.matchParentSize().drawBehind {
                     val strokeW = with(density) { 1.dp.toPx() }
                     val radius = with(density) { 24.dp.toPx() }
                     drawRoundRect(
-                        brush = if (specular && !thin) {
+                        brush = if (specular) {
                             Brush.verticalGradient(
                                 listOf(
                                     Color.White.copy(alpha = if (dark) 0.42f else 0.58f),
@@ -1369,14 +1356,15 @@ fun liquidGlassCardBrush(): Brush {
 internal fun liquidTextFieldColors(): TextFieldColors {
     val scheme = MiuixTheme.colorScheme
     val dark = LocalHostThemeStyle.current?.dark ?: glassContentDark(scheme.surface.luminance() < 0.35f)
-    val ambient = glassAmbientActive()
-    // 壁纸场景下输入框不再铺一层不透明底：半透明的一层文字色压在卡片上，
-    // 才是「卡片里的一格玻璃」，不会变成一块刺眼的小白块。
-    val fill = if (ambient) {
-        scheme.onSurface.copy(alpha = if (dark) 0.12f else 0.06f)
+    // 壁纸场景下 surface 保持主题底色（浅色），深色文字需要一块对应的深底才不会糊掉
+    val baseSurface = if (glassAmbientActive()) {
+        if (dark) Color(0xFF181C1A) else Color.White
     } else {
-        scheme.onSurface.copy(alpha = if (dark) 0.06f else 0.015f).compositeOver(scheme.surface)
+        scheme.surface
     }
+    val fill = scheme.onSurface
+        .copy(alpha = if (dark) 0.06f else 0.015f)
+        .compositeOver(baseSurface)
     // 边框也用中性灰：默认的 primary 会在展开输入时出现一圈蓝色，和玻璃风格冲突
     return TextFieldDefaults.textFieldColors(
         backgroundColor = fill,
@@ -1402,12 +1390,16 @@ fun LiquidGlassSearchField(
     val scheme = MiuixTheme.colorScheme
     val dark = LocalHostThemeStyle.current?.dark ?: glassContentDark(scheme.surface.luminance() < 0.35f)
     val shape = remember { RoundedCornerShape(16.dp) }
-    // 与配置页输入框一致：壁纸场景下用半透明的一层文字色，避免白块盖在壁纸上
-    val fill = if (glassAmbientActive()) {
-        scheme.onSurface.copy(alpha = if (dark) 0.12f else 0.06f)
-    } else {
-        scheme.onSurface.copy(alpha = if (dark) 0.06f else 0.015f).compositeOver(scheme.surface)
-    }
+    // 与配置页搜索框完全一致：使用不透明玻璃基底，避免叠在玻璃头上时透出内层色块。
+    val fill = scheme.onSurface
+        .copy(alpha = if (dark) 0.06f else 0.015f)
+        .compositeOver(
+            if (glassAmbientActive()) {
+                if (dark) Color(0xFF181C1A) else Color.White
+            } else {
+                scheme.surface
+            }
+        )
     Box(
         modifier = modifier
             .shadow(

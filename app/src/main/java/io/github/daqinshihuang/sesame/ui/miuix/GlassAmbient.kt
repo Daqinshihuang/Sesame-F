@@ -82,11 +82,6 @@ internal fun glassInverseColors(base: Colors, contentDark: Boolean, ambient: Col
             onPrimaryContainer = onStrong,
             secondaryContainer = accent.copy(alpha = 0.18f),
             onSecondaryContainer = onStrong,
-            // 官方 TextButton 默认用 secondaryVariant 当底色：不覆盖就会露出主题的浅色，
-            // 在壁纸上是一块突兀的小白块，这里改成壁纸色的淡淡一层。
-            secondaryVariant = Color.White.copy(alpha = 0.14f),
-            onSecondaryVariant = onStrong,
-            surfaceVariant = card,
             tertiaryContainer = accent.copy(alpha = 0.18f),
             onTertiaryContainer = onStrong,
             sliderKeyPoint = accent,
@@ -124,11 +119,6 @@ internal fun glassInverseColors(base: Colors, contentDark: Boolean, ambient: Col
         onPrimaryContainer = onStrong,
         secondaryContainer = accent.copy(alpha = 0.14f),
         onSecondaryContainer = onStrong,
-        // 官方 TextButton 默认用 secondaryVariant 当底色：覆盖成半透明白，
-        // 让它像卡片上的玻璃胶囊，而不是一块死白的小方块。
-        secondaryVariant = Color.White.copy(alpha = 0.52f),
-        onSecondaryVariant = onStrong,
-        surfaceVariant = card,
         tertiaryContainer = accent.copy(alpha = 0.14f),
         onTertiaryContainer = onStrong,
         sliderKeyPoint = accent,
