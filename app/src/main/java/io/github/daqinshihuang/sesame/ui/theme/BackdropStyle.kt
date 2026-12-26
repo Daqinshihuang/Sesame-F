@@ -4,7 +4,7 @@ import androidx.annotation.DrawableRes
 import androidx.compose.ui.graphics.Color
 import io.github.daqinshihuang.sesame.R
 
-/** 内置主题的六套压缩壁纸；value 保持原键值，已有选择在升级后继续生效。 */
+/** 内置主题的八套压缩壁纸（浅色四套、暗色四套）；value 保持原键值，已有选择在升级后继续生效。 */
 enum class BackdropStyle(
     val value: String,
     val label: String,
@@ -81,6 +81,24 @@ enum class BackdropStyle(
         darkImage = false,
         lightColor = Color(0xFFE4DED0),
         darkColor = Color(0xFF28251F)
+    ),
+    INK(
+        value = "ink",
+        label = "墨海",
+        summary = "深蓝夜色，冷光沉在暗处",
+        imageRes = R.drawable.backdrop_ink_sea,
+        darkImage = true,
+        lightColor = Color(0xFF0D1826),
+        darkColor = Color(0xFF060C14)
+    ),
+    DUSK(
+        value = "dusk",
+        label = "暮紫",
+        summary = "紫夜渐深，靛蓝透出微光",
+        imageRes = R.drawable.backdrop_dusk_violet,
+        darkImage = true,
+        lightColor = Color(0xFF181127),
+        darkColor = Color(0xFF0E0B16)
     );
 
     /** 当前明暗模式下实际生效的底色；「无」返回 null，表示不改页面底色 */

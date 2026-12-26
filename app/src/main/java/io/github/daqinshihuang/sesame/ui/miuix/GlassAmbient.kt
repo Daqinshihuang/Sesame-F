@@ -163,6 +163,8 @@ internal fun glassAmbientPalette(style: BackdropStyle, dark: Boolean): GlassAmbi
         BackdropStyle.MORNING -> GlassAmbientPalette(Color(0xFF9DB8A3), Color(0xFFE7E3D4), Color(0xFF536D62))
         BackdropStyle.OCEAN -> GlassAmbientPalette(Color(0xFF22566C), Color(0xFFE06B63), Color(0xFF0D2635))
         BackdropStyle.RAIN -> GlassAmbientPalette(Color(0xFFC5AE78), Color(0xFFA1A7B0), Color(0xFF4B4A52))
+        BackdropStyle.INK -> GlassAmbientPalette(Color(0xFF4C86D9), Color(0xFF7F6BD8), Color(0xFF060C14))
+        BackdropStyle.DUSK -> GlassAmbientPalette(Color(0xFF8A6BE0), Color(0xFFC0669E), Color(0xFF0E0B16))
         BackdropStyle.NONE -> GlassAmbientPalette(Color(0xFF63D6A4), Color(0xFFA8DC78), Color(0xFF286B58))
     }
     return if (dark) {
