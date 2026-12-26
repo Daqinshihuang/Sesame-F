@@ -407,14 +407,14 @@ fun GlassCardColumn(
     val glass = level != GlassLevel.OFF
     val backdrop = LocalLiquidGlassBackdrop.current
     val hostStyle = LocalHostThemeStyle.current
-    val realGlass = glass && backdrop != null && LiquidGlass.realGlassSupported
+    // 壁纸场景下不用官方材质，改走「选择列表」页同款的薄卡面：壁纸几乎原样透出
+    val thin = glassAmbientActive()
+    val realGlass = glass && !thin && backdrop != null && LiquidGlass.realGlassSupported
 
     val spec = LiquidGlass.cardSpec(level)
     val scheme = MiuixTheme.colorScheme
     // 有壁纸时卡面明暗跟随壁纸，不跟随系统夜间模式，否则深壁纸会得到一张白卡
     val dark = hostStyle?.dark ?: glassContentDark(scheme.surface.luminance() < 0.35f)
-    // 壁纸场景下把玻璃体调薄，让背景透出来
-    val thin = glassAmbientActive()
     val ambientCardTint = glassAmbientCardTint(dark)
     val activeRefraction = previewGlass?.refraction ?: LiquidGlass.refraction
     val glassStyle = remember(dark, activeRefraction) { liquidGlassStyle(dark, activeRefraction) }
@@ -435,6 +435,19 @@ fun GlassCardColumn(
             // 分层感改由顶部高光与描边承担（导入主题那套也是 shadow = null）。
             shadow = null
         )
+    } else if (thin) {
+        // 壁纸场景：与选择列表页完全同款的卡面——一层薄白 + 极轻投影，
+        // 不再叠官方材质的 SoftLight/HardLight 白层，所以不会发白，壁纸几乎原样透出。
+        Modifier
+            .shadow(
+                elevation = 10.dp,
+                shape = shape,
+                clip = false,
+                ambientColor = Color(0x12000000),
+                spotColor = if (dark) Color(0x2A000000) else Color(0x1E000000)
+            )
+            .clip(shape)
+            .background(liquidGlassCardBrush(), shape)
     } else {
         // Android 12 以下、独立页面或关闭玻璃时保留原模拟样式。
         Modifier
@@ -540,7 +553,7 @@ fun GlassCardColumn(
     }
 
     Box(modifier = modifier.fillMaxWidth().then(glassModifier)) {
-        if (glass && !realGlass && ambientCardTint != null) {
+        if (glass && !realGlass && ambientCardTint != null && !thin) {
             // 只有降级方案补染色；真玻璃直接折射壁纸，不再额外盖一层颜色。
             Box(
                 Modifier.matchParentSize().drawBehind {
@@ -593,14 +606,14 @@ fun GlassCardColumn(
             )
         }
         Column(modifier = Modifier.fillMaxWidth(), content = content)
-        if (realGlass) {
+        if (realGlass || thin) {
             // 折射层之外再画一条锐利的圆角细边，避免官方边缘光把卡片四周糊成灰雾。
             Box(
                 Modifier.matchParentSize().drawBehind {
                     val strokeW = with(density) { 1.dp.toPx() }
                     val radius = with(density) { 24.dp.toPx() }
                     drawRoundRect(
-                        brush = if (specular) {
+                        brush = if (specular && !thin) {
                             Brush.verticalGradient(
                                 listOf(
                                     Color.White.copy(alpha = if (dark) 0.42f else 0.58f),

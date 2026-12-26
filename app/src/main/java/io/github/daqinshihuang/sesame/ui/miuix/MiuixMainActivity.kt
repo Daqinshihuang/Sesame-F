@@ -778,7 +778,7 @@ fun MainScreen(activity: MiuixMainActivity) {
             }
         } else {
         CompositionLocalProvider(LocalLiquidGlassBackdrop provides cardBackdrop) {
-            BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
                 val dockSize = DockSize(maxWidth, maxHeight, floatingNav, LocalDensity.current.fontScale)
                 if (useGlassBackdrop) {
                     // 卡片采样层与可见页面使用同一张壁纸，不能只给采样层铺底色。
@@ -792,9 +792,19 @@ fun MainScreen(activity: MiuixMainActivity) {
                         Box(Modifier.fillMaxSize().layerBackdrop(cardBackdrop).background(pageBackground))
                     }
                 }
+                // 可见壁纸按整屏铺，和子页面保持同一裁剪：放在内容区里会被系统栏内边距裁小，
+                // 换页时壁纸的位置/缩放就会跟着跳一下。
+                if (backdropActive || ((useGlassBackdrop || dockGlassActive) && selectedTab == 0)) {
+                    GlassAmbientBackground(
+                        dark = glassContentDark(pageBackground.luminance() < 0.35f),
+                        accent = pageAccent,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
                 Box(
                     Modifier
                         .fillMaxSize()
+                        .padding(padding)
                         .then(
                             if (dockGlassActive) {
                                 Modifier.dockLayerBackdrop(dockContentBackdrop)
@@ -805,13 +815,6 @@ fun MainScreen(activity: MiuixMainActivity) {
                             }
                         )
                 ) {
-                    if (backdropActive || ((useGlassBackdrop || dockGlassActive) && selectedTab == 0)) {
-                        GlassAmbientBackground(
-                            dark = glassContentDark(pageBackground.luminance() < 0.35f),
-                            accent = pageAccent,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
                     if (selectedTab == 1) {
                         // 日志 tab：直接全屏嵌入日志查看页（横向分类条 + 日志列表），
                         // 自管理滚动，不套外层 verticalScroll；embedded 模式不再重复预留状态栏
