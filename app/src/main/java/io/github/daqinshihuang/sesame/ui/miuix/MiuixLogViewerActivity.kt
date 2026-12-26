@@ -613,14 +613,16 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
         // 首次读取:整份日志与轮次锚点都在 IO 线程解析,读完才置 loaded,
         // 中间的空列表显示「加载中」而不是「(空)」
         var lastParts: List<List<LogEntry>> = emptyList()
-        val (firstParts, anchors) = withContext(Dispatchers.IO) {
+        // 先只读本页日志（增量、很轻），立刻放行首屏；
+        // 轮次要扫运行日志全文，放到首屏之后再算，否则切到日志页要干等「加载中」。
+        val firstParts = withContext(Dispatchers.IO) {
             syncHostLogs()
-            currentTab.types.map { readers.getValue(it).poll(it.forAccount(account)) } to readRuntimeAnchors(account)
+            currentTab.types.map { readers.getValue(it).poll(it.forAccount(account)) }
         }
         lastParts = firstParts
         entries = mergeLogParts(firstParts)
-        runtimeAnchors = anchors
         loaded = true
+        runtimeAnchors = withContext(Dispatchers.IO) { readRuntimeAnchors(account) }
         while (true) {
             delay(LOG_REFRESH_INTERVAL_MS)
             if (!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
