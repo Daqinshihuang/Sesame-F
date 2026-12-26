@@ -263,7 +263,7 @@ private val backdropSetting: ThemeSettingDefinition = ThemeSettingDefinition(
     type = ThemeSettingType.CHOICE,
     title = "浅色背景",
     summary = "浅色模式使用的壁纸，衬托卡片与底栏的液态玻璃",
-    options = BackdropStyle.settingOptions(),
+    options = BackdropStyle.lightSettingOptions(),
     defaultValue = BackdropStyle.NONE.value
 )
 

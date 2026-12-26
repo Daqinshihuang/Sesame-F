@@ -237,12 +237,14 @@ object ThemePrefs {
      * 只有内置主题声明了这项设置；导入主题一律「无」，保持主题包自带的背景与配色。
      * 「仅替换首页」时取内置经典主题的值，与底栏/取色等绑定的来源保持一致。
      */
+    /** 浅色模式壁纸：只接受偏亮的几张，暗色壁纸留给「深色背景」 */
     val backdropStyle: BackdropStyle
-        get() = backdropStyleOf(BINDING_BACKDROP_STYLE)
+        get() = backdropStyleOf(BINDING_BACKDROP_STYLE).takeIf { !it.darkImage } ?: BackdropStyle.NONE
 
     /** 深色模式专用壁纸；未选（无）时深色模式沿用 [backdropStyle] */
     val backdropStyleDark: BackdropStyle
-        get() = backdropStyleOf(BINDING_BACKDROP_STYLE_DARK)
+        get() = backdropStyleOf(BINDING_BACKDROP_STYLE_DARK).takeIf { it == BackdropStyle.NONE || it.darkImage }
+            ?: BackdropStyle.NONE
 
     /**
      * 当前深浅模式下实际生效的壁纸。

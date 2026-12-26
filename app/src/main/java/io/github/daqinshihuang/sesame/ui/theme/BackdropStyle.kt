@@ -94,15 +94,16 @@ enum class BackdropStyle(
             else -> entries.firstOrNull { it.value.equals(value?.trim(), ignoreCase = true) } ?: NONE
         }
 
-        /** 主题设置页的可选项，顺序与枚举声明一致 */
-        fun settingOptions(): List<ThemeSettingOption> =
-            entries.map { ThemeSettingOption(it.value, it.label, it.summary) }
-
         /**
-         * 「深色背景」设置的可选项：只列偏暗的几张。
-         * <p>浅色模式下用「浅色背景」那张、深色模式下自动切到这张，界面明暗与壁纸明暗始终一致，
+         * 「浅色背景」设置的可选项：只列偏亮的几张。
+         * <p>浅色模式配浅壁纸、深色模式配暗壁纸，界面明暗与壁纸明暗始终一致，
          * 不会出现暗色模式配浅壁纸、浅色文字压在白底上这类反差问题。
          */
+        fun lightSettingOptions(): List<ThemeSettingOption> =
+            listOf(ThemeSettingOption(NONE.value, "无", "浅色模式不铺壁纸")) +
+                entries.filter { !it.darkImage }.map { ThemeSettingOption(it.value, it.label, it.summary) }
+
+        /** 「深色背景」设置的可选项：只列偏暗的几张。 */
         fun darkSettingOptions(): List<ThemeSettingOption> =
             listOf(ThemeSettingOption(NONE.value, "无", "深色模式沿用浅色背景")) +
                 entries.filter { it.darkImage }.map { ThemeSettingOption(it.value, it.label, it.summary) }

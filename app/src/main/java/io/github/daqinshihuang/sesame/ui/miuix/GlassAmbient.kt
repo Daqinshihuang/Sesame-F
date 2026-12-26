@@ -41,28 +41,34 @@ internal fun glassContentDark(fallbackDark: Boolean): Boolean =
 /**
  * 把主题色板翻到与壁纸相反的一侧，只改前景、卡片面与强调色。
  *
- * <p>不整体替换成官方浅/深色板，是为了保留主题（含 Monet 动态取色）的色相；
+ * <p>[ambient] 是当前壁纸的强调色（与底栏选中色同源）：按钮、选中态、小节标题都用它，
+ * 这样每一套壁纸在浅色/深色下的文字与按钮颜色都能像底栏一样各自成立，
+ * 而不是所有壁纸共用 Monet 取到的那一个色。
+ *
+ * <p>不整体替换成官方浅/深色板，是为了保留主题其余色相；
  * background / surface 不动，页面底色仍由调用方决定，避免弹窗误变透明。
  */
-internal fun glassInverseColors(base: Colors, contentDark: Boolean): Colors {
+internal fun glassInverseColors(base: Colors, contentDark: Boolean, ambient: Color): Colors {
     if (contentDark) {
-        val onStrong = Color(0xFFF5F8F6)
-        val onSecond = Color(0xFFC6CEC9)
+        // 深壁纸：正文接近白、按钮用提亮的壁纸色、小节标题取壁纸色的亮调
+        val accent = lerp(ambient, Color.White, 0.30f)
+        val onStrong = lerp(Color(0xFFF5F8F6), ambient, 0.08f)
+        val onSecond = lerp(Color(0xFFC6CEC9), ambient, 0.10f)
+        val section = lerp(ambient, Color.White, 0.45f)
         val card = Color(0x61101614)
-        val accent = lerp(base.primary, Color.White, 0.45f)
         return base.copy(
             primary = accent,
-            onPrimary = Color(0xFF10201A),
+            onPrimary = lerp(ambient, Color.Black, 0.78f),
             primaryVariant = accent,
-            onPrimaryVariant = Color(0xFF10201A),
+            onPrimaryVariant = lerp(ambient, Color.Black, 0.78f),
             onBackground = onStrong,
-            // 官方 SmallTitle（小节标题）默认取 onBackgroundVariant：壁纸场景下它与卡片内容同层，
-            // 太淡就会糊在壁纸上，这里直接给到接近正文的对比度。
-            onBackgroundVariant = onStrong,
+            // 官方 SmallTitle（小节标题）默认取 onBackgroundVariant：与底栏选中色同色相，
+            // 深壁纸下用它的亮调，既跟随底栏又压得住背景。
+            onBackgroundVariant = section,
             onSurface = onStrong,
             onSurfaceSecondary = onSecond,
             onSurfaceVariantSummary = onSecond,
-            onSurfaceVariantActions = onStrong.copy(alpha = 0.88f),
+            onSurfaceVariantActions = accent,
             surfaceContainer = card,
             onSurfaceContainer = onStrong,
             onSurfaceContainerVariant = onSecond,
@@ -82,22 +88,24 @@ internal fun glassInverseColors(base: Colors, contentDark: Boolean): Colors {
             sliderBackground = Color.White.copy(alpha = 0.24f)
         )
     }
-    val onStrong = Color(0xFF16201C)
-    val onSecond = Color(0xFF48544E)
+    // 浅壁纸：正文接近黑、按钮用压深的壁纸色、小节标题取壁纸色的深调
+    val accent = lerp(ambient, Color.Black, 0.42f)
+    val onStrong = lerp(Color(0xFF16201C), ambient, 0.10f)
+    val onSecond = lerp(Color(0xFF48544E), ambient, 0.12f)
+    val section = lerp(ambient, Color.Black, 0.58f)
     val card = Color(0x80FFFFFF)
-    val accent = lerp(base.primary, Color.Black, 0.30f)
     return base.copy(
         primary = accent,
         onPrimary = Color.White,
         primaryVariant = accent,
         onPrimaryVariant = Color.White,
         onBackground = onStrong,
-        // 小节标题（SmallTitle）取 onBackgroundVariant，浅壁纸上也要压得住背景
-        onBackgroundVariant = onStrong,
+        // 小节标题（SmallTitle）取 onBackgroundVariant：跟随底栏色相并压深，浅壁纸上依然清晰
+        onBackgroundVariant = section,
         onSurface = onStrong,
         onSurfaceSecondary = onSecond,
         onSurfaceVariantSummary = onSecond,
-        onSurfaceVariantActions = onStrong.copy(alpha = 0.90f),
+        onSurfaceVariantActions = accent,
         surfaceContainer = card,
         onSurfaceContainer = onStrong,
         onSurfaceContainerVariant = onSecond,

@@ -173,7 +173,13 @@ open class MiuixBaseActivity : AppCompatActivity() {
                 // 这同时把标题用的 primary 推向高对比一侧，暗背景下的小节标题不再发灰。
                 val backdropActive = backdropColor != null && hostStyle == null
                 val contentDark = if (backdropActive) activeBackdrop.darkImage else darkTheme
-                val glassColors = if (backdropActive) glassInverseColors(themedColors, contentDark) else themedColors
+                // 与底栏选中色同源：按钮、选中态、小节标题都跟着当前壁纸走
+                val backdropAccent = if (backdropActive) glassAmbientPalette(activeBackdrop, false).main else colors.primary
+                val glassColors = if (backdropActive) {
+                    glassInverseColors(themedColors, contentDark, backdropAccent)
+                } else {
+                    themedColors
+                }
                 // 外层保留 controller 提供的 ColorSchemeMode，避免 Monet 等组件失去主题模式。
                 MiuixTheme(glassColors) {
                     val systemBarColor = (hostStyle?.palette?.background ?: MiuixTheme.colorScheme.surface).toArgb()
