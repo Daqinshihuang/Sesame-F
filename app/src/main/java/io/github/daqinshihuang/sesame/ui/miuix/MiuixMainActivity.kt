@@ -686,8 +686,8 @@ fun MainScreen(activity: MiuixMainActivity) {
     val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val pageBackground = MiuixTheme.colorScheme.surface
     val pageAccent = MiuixTheme.colorScheme.primary
-    // 内置主题选了背景色时，每个 tab 都铺光带，玻璃卡片与底栏在任何页面都有东西可透
-    val backdropActive = ThemePrefs.backdropStyle != BackdropStyle.NONE
+    // 内置主题选了壁纸时，每个 tab 都铺光带，玻璃卡片与底栏在任何页面都有东西可透
+    val backdropActive = LocalActiveBackdrop.current != BackdropStyle.NONE
     // 第三方 LiquidBottomTabs 使用 Kyant 采样真实滚动内容；底栏是内容层的兄弟节点，不会录进快照。
     val dockContentBackdrop = rememberDockLayerBackdrop()
     // 卡片不能消费自己所在的 LayerBackdrop（自采样会被官方跳过）；

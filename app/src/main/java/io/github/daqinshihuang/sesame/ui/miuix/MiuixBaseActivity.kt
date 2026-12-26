@@ -97,8 +97,16 @@ open class MiuixBaseActivity : AppCompatActivity() {
                 val darkTheme = isDarkTheme()
             val colors = controller.currentColors()
                 val threeButtonNav = isThreeButtonNavigation()
-                // 内置主题选的背景色：三键导航下同样生效，否则大多数手机换什么色都是纯白。
-                val backdropColor = ThemePrefs.backdropStyle.color(darkTheme)
+                // 声明式主题若选择「主题风格」，把主题配色、卡片与背景图映射到经典布局页面
+                val hostStyle = if (!classicOnly && classicTextStyle == "theme") ThemePrefs.hostStyle(darkTheme) else null
+                // 内置主题选的背景：浅色模式用「浅色背景」，深色模式自动切到「深色背景」，
+                // 壁纸明暗与界面明暗始终同侧，卡片与文字才互相衬托得住。
+                val activeBackdrop = if (hostStyle == null) {
+                    ThemePrefs.backdropStyleFor(darkTheme)
+                } else {
+                    io.github.daqinshihuang.sesame.ui.theme.BackdropStyle.NONE
+                }
+                val backdropColor = activeBackdrop.color(darkTheme)
                 val adaptedColors = if (threeButtonNav && backdropColor == null) {
                     // 三键导航且没选背景色：部分 ROM 会为系统导航栏强制加一层不透明底色/遮罩，
                     // 页面与其之间就会出现一条明显的分界线，悬浮感被破坏。
@@ -112,7 +120,6 @@ open class MiuixBaseActivity : AppCompatActivity() {
                     colors
                 }
                 // 声明式主题若选择「主题风格」，把主题配色、卡片与背景图映射到经典布局页面
-                val hostStyle = if (!classicOnly && classicTextStyle == "theme") ThemePrefs.hostStyle(darkTheme) else null
                 val finalColors = if (hostStyle != null) {
                     val p = hostStyle.palette
                     val onAccent = if (hostStyle.dark) p.background else ComposeColor.White
@@ -165,7 +172,7 @@ open class MiuixBaseActivity : AppCompatActivity() {
                 // 壁纸模式下前景反色：深壁纸配浅色文字与深色卡片面，浅壁纸反之。
                 // 这同时把标题用的 primary 推向高对比一侧，暗背景下的小节标题不再发灰。
                 val backdropActive = backdropColor != null && hostStyle == null
-                val contentDark = if (backdropActive) ThemePrefs.backdropStyle.darkImage else darkTheme
+                val contentDark = if (backdropActive) activeBackdrop.darkImage else darkTheme
                 val glassColors = if (backdropActive) glassInverseColors(themedColors, contentDark) else themedColors
                 // 外层保留 controller 提供的 ColorSchemeMode，避免 Monet 等组件失去主题模式。
                 MiuixTheme(glassColors) {
@@ -205,7 +212,8 @@ open class MiuixBaseActivity : AppCompatActivity() {
                         LocalDensity provides scaledDensity,
                         LocalLiquidGlassBackdrop provides cardBackdrop,
                         LocalIndication provides NoIndication,
-                        LocalHostThemeStyle provides hostStyle
+                        LocalHostThemeStyle provides hostStyle,
+                        LocalActiveBackdrop provides activeBackdrop
                     ) {
                         Box(Modifier.fillMaxSize()) {
                             if (hostStyle != null) {

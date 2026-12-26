@@ -1727,7 +1727,12 @@ fun LogTopBar(
     Column(
         Modifier
             .fillMaxWidth()
-            .then(if (transparentBackground) Modifier else Modifier.background(MiuixTheme.colorScheme.surface))
+            // 选了内置壁纸时顶栏改为透明：继续用 surface 会在页面上方留下一条与壁纸不连通的色带，
+            // 顶栏文字已随壁纸反色，透出壁纸反而更整体。
+            .then(
+                if (transparentBackground || glassAmbientActive()) Modifier
+                else Modifier.background(MiuixTheme.colorScheme.surface)
+            )
             .then(if (statusBars) Modifier.statusBarsPadding() else Modifier)
     ) {
         Row(

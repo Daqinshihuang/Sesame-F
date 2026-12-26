@@ -238,14 +238,28 @@ object ThemePrefs {
      * 「仅替换首页」时取内置经典主题的值，与底栏/取色等绑定的来源保持一致。
      */
     val backdropStyle: BackdropStyle
-        get() {
-            val source = if (replaceHomeOnly) BuiltInClassicTheme else activeTheme
-            if (source.isDeclarative) return BackdropStyle.NONE
-            val def = source.effectiveSettings().firstOrNull { it.binding == BINDING_BACKDROP_STYLE }
-                ?: return BackdropStyle.NONE
-            val current = if (source.prefId == activeTheme.prefId) settingValues[def.key] else null
-            return BackdropStyle.fromValue(current ?: settingValueFor(source, def.key))
-        }
+        get() = backdropStyleOf(BINDING_BACKDROP_STYLE)
+
+    /** 深色模式专用壁纸；未选（无）时深色模式沿用 [backdropStyle] */
+    val backdropStyleDark: BackdropStyle
+        get() = backdropStyleOf(BINDING_BACKDROP_STYLE_DARK)
+
+    /**
+     * 当前深浅模式下实际生效的壁纸。
+     * <p>浅色模式用「浅色背景」，深色模式用「深色背景」，两者自动切换；
+     * 深色背景留空（无）时继续沿用浅色那张，避免切到夜间后壁纸凭空消失。
+     */
+    fun backdropStyleFor(dark: Boolean): BackdropStyle =
+        if (dark) backdropStyleDark.takeIf { it != BackdropStyle.NONE } ?: backdropStyle else backdropStyle
+
+    private fun backdropStyleOf(binding: String): BackdropStyle {
+        val source = if (replaceHomeOnly) BuiltInClassicTheme else activeTheme
+        if (source.isDeclarative) return BackdropStyle.NONE
+        val def = source.effectiveSettings().firstOrNull { it.binding == binding }
+            ?: return BackdropStyle.NONE
+        val current = if (source.prefId == activeTheme.prefId) settingValues[def.key] else null
+        return BackdropStyle.fromValue(current ?: settingValueFor(source, def.key))
+    }
 
     fun logCategoryDropdown(defaultValue: Boolean): Boolean {
         val pkg = activeTheme

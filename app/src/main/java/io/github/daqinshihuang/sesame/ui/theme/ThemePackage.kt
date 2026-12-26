@@ -90,6 +90,8 @@ const val BINDING_REPLACE_HOME_ONLY = "replaceHomeOnly"
 const val BINDING_LOG_CATEGORY_STYLE = "logCategoryStyle"
 /** 内置主题专属的页面背景色绑定：只由宿主读取渲染，不开放给主题包声明 */
 const val BINDING_BACKDROP_STYLE = "backdropStyle"
+/** 深色模式专用壁纸：与 [BINDING_BACKDROP_STYLE] 组成一对，随深浅模式自动切换 */
+const val BINDING_BACKDROP_STYLE_DARK = "backdropStyleDark"
 
 val SUPPORTED_SETTING_BINDINGS = listOf(
     BINDING_FLOATING_NAV,
@@ -259,9 +261,20 @@ private val backdropSetting: ThemeSettingDefinition = ThemeSettingDefinition(
     key = "backdrop",
     binding = BINDING_BACKDROP_STYLE,
     type = ThemeSettingType.CHOICE,
-    title = "背景",
-    summary = "选择内置壁纸，衬托卡片与底栏的液态玻璃",
+    title = "浅色背景",
+    summary = "浅色模式使用的壁纸，衬托卡片与底栏的液态玻璃",
     options = BackdropStyle.settingOptions(),
+    defaultValue = BackdropStyle.NONE.value
+)
+
+/** 深色模式下自动接替「浅色背景」的暗色壁纸；未选则深色模式沿用浅色那张。 */
+private val backdropDarkSetting: ThemeSettingDefinition = ThemeSettingDefinition(
+    key = "backdropDark",
+    binding = BINDING_BACKDROP_STYLE_DARK,
+    type = ThemeSettingType.CHOICE,
+    title = "深色背景",
+    summary = "深色模式自动切换使用；只列偏暗的壁纸，文字与卡片才衬托得住",
+    options = BackdropStyle.darkSettingOptions(),
     defaultValue = BackdropStyle.NONE.value
 )
 
@@ -269,7 +282,8 @@ private val backdropSetting: ThemeSettingDefinition = ThemeSettingDefinition(
 val classicThemeSettings: List<ThemeSettingDefinition> = listOf(
     floatingNavSetting.copy(defaultValue = "false"),
     monetSetting,
-    backdropSetting
+    backdropSetting,
+    backdropDarkSetting
 )
 
 /** 内置液态玻璃主题自己的设置项：底栏/动态取色 + 背景色 + 液态玻璃档位与玻璃强度 */
@@ -277,6 +291,7 @@ val liquidGlassThemeSettings: List<ThemeSettingDefinition> = listOf(
     floatingNavSetting,
     monetSetting,
     backdropSetting.copy(defaultValue = BackdropStyle.MIST.value),
+    backdropDarkSetting.copy(defaultValue = BackdropStyle.DAWN.value),
     ThemeSettingDefinition(
         key = "glassLevel",
         binding = BINDING_GLASS_LEVEL,

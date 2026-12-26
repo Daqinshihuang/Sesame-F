@@ -4,6 +4,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -15,14 +16,19 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import io.github.daqinshihuang.sesame.ui.theme.BackdropStyle
 import io.github.daqinshihuang.sesame.ui.theme.LocalHostThemeStyle
-import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
 import top.yukonga.miuix.kmp.theme.Colors
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-/** 内置主题选过背景时，页面才需要自己铺一层壁纸 */
+/**
+ * 当前生效的壁纸（已按深浅模式选好：浅色模式用「浅色背景」，深色模式用「深色背景」）。
+ * 由 [MiuixBaseActivity] 统一计算并提供，页面内各处只读这一份，避免同一屏出现两张壁纸。
+ */
+internal val LocalActiveBackdrop = staticCompositionLocalOf { BackdropStyle.NONE }
+
+/** 内置主题选过壁纸时，页面才需要自己铺一层壁纸 */
 @Composable
 internal fun glassAmbientActive(): Boolean =
-    LocalHostThemeStyle.current == null && ThemePrefs.backdropStyle != BackdropStyle.NONE
+    LocalHostThemeStyle.current == null && LocalActiveBackdrop.current != BackdropStyle.NONE
 
 /**
  * 有壁纸时界面明暗由壁纸本身决定，而不是只跟随系统夜间模式：
@@ -30,7 +36,7 @@ internal fun glassAmbientActive(): Boolean =
  */
 @Composable
 internal fun glassContentDark(fallbackDark: Boolean): Boolean =
-    if (glassAmbientActive()) ThemePrefs.backdropStyle.darkImage else fallbackDark
+    if (glassAmbientActive()) LocalActiveBackdrop.current.darkImage else fallbackDark
 
 /**
  * 把主题色板翻到与壁纸相反的一侧，只改前景、卡片面与强调色。
@@ -155,13 +161,13 @@ internal fun glassAmbientPalette(style: BackdropStyle, dark: Boolean): GlassAmbi
 /** 底栏选中色与当前背景同源，六套配色不再共用一个绿色强调色。 */
 @Composable
 internal fun glassAmbientAccent(fallback: Color): Color =
-    if (glassAmbientActive()) glassAmbientPalette(ThemePrefs.backdropStyle, false).main else fallback
+    if (glassAmbientActive()) glassAmbientPalette(LocalActiveBackdrop.current, false).main else fallback
 
 /** 即使设备退回模拟玻璃，也给卡片一点当前配色的染色，避免仍然是一张纯白卡。 */
 @Composable
 internal fun glassAmbientCardTint(dark: Boolean): Color? =
     if (!glassAmbientActive()) null
-    else glassAmbientPalette(ThemePrefs.backdropStyle, dark).main.copy(alpha = if (dark) 0.12f else 0.10f)
+    else glassAmbientPalette(LocalActiveBackdrop.current, dark).main.copy(alpha = if (dark) 0.12f else 0.10f)
 
 /**
  * 同一张壁纸同时作为可见背景与玻璃采样源。浅色模式只加可读性纱层，
@@ -169,7 +175,8 @@ internal fun glassAmbientCardTint(dark: Boolean): Color? =
  */
 @Composable
 internal fun GlassAmbientBackground(dark: Boolean, accent: Color, modifier: Modifier = Modifier) {
-    val imageRes = ThemePrefs.backdropStyle.imageRes
+    val style = LocalActiveBackdrop.current
+    val imageRes = style.imageRes
     Box(modifier) {
         if (imageRes != null) {
             Image(
@@ -203,18 +210,18 @@ internal fun GlassAmbientBackground(dark: Boolean, accent: Color, modifier: Modi
                 }
             )
         } else {
-            Box(Modifier.fillMaxSize().drawBehind { drawGlassAmbient(dark, accent) })
+            Box(Modifier.fillMaxSize().drawBehind { drawGlassAmbient(dark, accent, style) })
         }
     }
 }
 
-internal fun DrawScope.drawGlassAmbient(dark: Boolean, accent: Color) {
+internal fun DrawScope.drawGlassAmbient(dark: Boolean, accent: Color, style: BackdropStyle) {
     val w = size.width
     val h = size.height
     if (w <= 0f || h <= 0f) {
         return
     }
-    val palette = glassAmbientPalette(ThemePrefs.backdropStyle, dark)
+    val palette = glassAmbientPalette(style, dark)
     val main = palette.main
     val aux = palette.aux
     val deep = palette.deep
