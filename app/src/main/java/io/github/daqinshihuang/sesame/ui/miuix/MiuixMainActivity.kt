@@ -812,16 +812,27 @@ fun MainScreen(activity: MiuixMainActivity) {
                             modifier = Modifier.fillMaxSize()
                         )
                     }
-                    if (selectedTab == 1) {
-                        // 日志 tab：直接全屏嵌入日志查看页（横向分类条 + 日志列表），
-                        // 自管理滚动，不套外层 verticalScroll；embedded 模式不再重复预留状态栏
-                        ThemeSectionFontScale("logs") {
-                            LogScreen(
-                                activity, LogType.RUNTIME, embedded = true,
-                                bottomInset = (if (floatingNav) 88.dp else 12.dp) + navBarInset
-                            )
+                    // 日志页进过一次就常驻：切回来直接是上次的列表，不会再出现「加载中」空窗；
+                    // 隐藏时靠 active=false 停掉每秒的增量读取，不占后台开销。
+                    var logEverOpened by remember { mutableStateOf(selectedTab == 1) }
+                    LaunchedEffect(selectedTab) { if (selectedTab == 1) logEverOpened = true }
+                    if (logEverOpened) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = if (selectedTab == 1) 1f else 0f }
+                        ) {
+                            // 日志 tab 全屏嵌入日志查看页（横向分类条 + 日志列表），
+                            // 自管理滚动，不套外层 verticalScroll；embedded 模式不再重复预留状态栏
+                            ThemeSectionFontScale("logs") {
+                                LogScreen(
+                                    activity, LogType.RUNTIME, embedded = true, active = selectedTab == 1,
+                                    bottomInset = (if (floatingNav) 88.dp else 12.dp) + navBarInset
+                                )
+                            }
                         }
-                    } else {
+                    }
+                    if (selectedTab != 1) {
                         Column(
                             Modifier
                                 .fillMaxSize()

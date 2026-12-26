@@ -60,6 +60,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -468,8 +469,10 @@ class MiuixLogViewerActivity : MiuixBaseActivity() {
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() -> Unit)? = null, embedded: Boolean = false, bottomInset: Dp = 0.dp, categoryDropdown: Boolean = false) {
+fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() -> Unit)? = null, embedded: Boolean = false, bottomInset: Dp = 0.dp, categoryDropdown: Boolean = false, active: Boolean = true) {
     val context = LocalContext.current
+    // 是否正被显示：日志页在主界面里常驻（保留已读列表），隐藏时停止刷新，避免后台白读盘
+    val screenActive by rememberUpdatedState(active)
     // 页内分类标签：初始选 initialLogType 对应的 tab，若被设置页禁用则取第一个启用的
     val initialTab = remember {
         val target = LogTab.fromLogType(initialLogType)
@@ -625,6 +628,9 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
         runtimeAnchors = withContext(Dispatchers.IO) { readRuntimeAnchors(account) }
         while (true) {
             delay(LOG_REFRESH_INTERVAL_MS)
+            if (!screenActive) {
+                continue
+            }
             if (!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                 continue
             }
