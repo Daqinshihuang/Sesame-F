@@ -12,6 +12,15 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:windowDrawsSystemBarBackgrounds">true</item>
         <item name="windowNoTitle">true</item>
+        <!-- 页面切换不做窗口动画：卡片背景先绘制、文字后合成，动画期间会看到「卡片先落、文字后落」的错位 -->
+        <item name="android:windowAnimationStyle">@style/SesameWindowAnimation</item>
+    </style>
+
+    <style name="SesameWindowAnimation" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@null</item>
+        <item name="android:activityOpenExitAnimation">@null</item>
+        <item name="android:activityCloseEnterAnimation">@null</item>
+        <item name="android:activityCloseExitAnimation">@null</item>
     </style>
 
     <style name="MenuTheme">
