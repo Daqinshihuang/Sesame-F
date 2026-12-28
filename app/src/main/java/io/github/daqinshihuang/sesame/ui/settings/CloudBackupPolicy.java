@@ -117,6 +117,24 @@ public final class CloudBackupPolicy {
         return "已保存";
     }
 
+    /** 返回云端备份页时发现未保存修改的确认框标题。 */
+    public static String unsavedTitle() {
+        return "保存修改？";
+    }
+
+    /** 未保存确认框正文：说明哪些输入会被丢弃。 */
+    public static String unsavedText() {
+        return "WebDAV 设置与定时时间有未保存的修改，返回前是否保存？";
+    }
+
+    public static String unsavedSave() {
+        return "保存并返回";
+    }
+
+    public static String unsavedDiscard() {
+        return "不保存";
+    }
+
     public static String fullBackupToast(String zipName) {
         return zipName == null || zipName.isEmpty()
                 ? "备份失败，请检查文件权限"

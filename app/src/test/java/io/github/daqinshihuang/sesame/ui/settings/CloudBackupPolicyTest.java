@@ -76,6 +76,14 @@ public class CloudBackupPolicyTest {
     }
 
     @Test
+    public void unsavedDialogWording() {
+        assertEquals("保存修改？", CloudBackupPolicy.unsavedTitle());
+        assertEquals("WebDAV 设置与定时时间有未保存的修改，返回前是否保存？", CloudBackupPolicy.unsavedText());
+        assertEquals("保存并返回", CloudBackupPolicy.unsavedSave());
+        assertEquals("不保存", CloudBackupPolicy.unsavedDiscard());
+    }
+
+    @Test
     public void remoteDirMustBeRelative() {
         assertNull(CloudBackupPolicy.remoteDirError(""));
         assertNull(CloudBackupPolicy.remoteDirError(null));

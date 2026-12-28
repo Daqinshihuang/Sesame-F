@@ -2,7 +2,11 @@ package io.github.daqinshihuang.sesame.ui.miuix
 
 import io.github.daqinshihuang.sesame.util.Log
 import io.github.daqinshihuang.sesame.ui.settings.SettingsFunctionPolicy
+import android.content.Context
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -130,6 +134,19 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
         }
     }
 
+    fun currentDraft() = CloudBackupDraft(
+        url = url.trim(),
+        username = username.trim(),
+        password = password,
+        remoteDir = remoteDir.trim(),
+        dailyTime = dailyTime.trim(),
+        deviceName = deviceName.trim(),
+        keepCount = keepCountText.trim()
+    )
+    // 最近一次成功写入 AppConfig 的输入值；返回时与当前输入比较判断是否有未保存修改
+    var savedDraft by remember { mutableStateOf(currentDraft()) }
+    var showUnsavedDialog by remember { mutableStateOf(false) }
+
     /** 把界面上的值写回 appConfig.json 并重排定时，不做输入校验 */
     fun writeConfig(): Boolean {
         val config = AppConfig.INSTANCE
@@ -160,6 +177,7 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
         CloudBackupScheduler.reschedule(context)
         // 宿主也要拿到新开关，任务结束时才会触发备份
         HostBridge.send(context, "reloadConfig", null, null, false)
+        savedDraft = currentDraft()
         return saved
     }
 
@@ -251,8 +269,40 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
         }
     }
 
+    /** 返回时若有未保存的输入修改先确认是否保存 */
+    fun requestExit() {
+        if (showUnsavedDialog) return
+        if (currentDraft() != savedDraft) {
+            showUnsavedDialog = true
+        } else {
+            activity.finish()
+        }
+    }
+
+    BackHandler(enabled = !showUnsavedDialog) { requestExit() }
+
+    if (showUnsavedDialog) {
+        ConfirmDialog(
+            title = CloudBackupPolicy.unsavedTitle(),
+            text = CloudBackupPolicy.unsavedText(),
+            onConfirm = {
+                showUnsavedDialog = false
+                if (persist()) {
+                    activity.finish()
+                }
+            },
+            onDismiss = { showUnsavedDialog = false },
+            confirmText = CloudBackupPolicy.unsavedSave(),
+            secondaryText = CloudBackupPolicy.unsavedDiscard(),
+            onSecondary = {
+                showUnsavedDialog = false
+                activity.finish()
+            }
+        )
+    }
+
     Scaffold(
-        topBar = { LogTopBar(title = "云端备份", onBack = { activity.finish() }) },
+        topBar = { LogTopBar(title = "云端备份", onBack = { requestExit() }) },
         containerColor = glassPageContainerColor()
     ) { padding ->
         Column(
@@ -575,14 +625,6 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
     var mappingPickerSource by remember { mutableStateOf<String?>(null) }
     var deleteTarget by remember { mutableStateOf<CloudBackupManager.RemoteBackup?>(null) }
     var localAccounts by remember { mutableStateOf<List<CloudBackupManager.AccountInfo>>(emptyList()) }
-    LaunchedEffect(Unit) {
-        try {
-            localAccounts = withContext(Dispatchers.IO) { CloudBackupManager.listLocalAccounts() }
-        } catch (t: Throwable) {
-            Log.printStackTrace(t)
-            ToastUtil.show(context.applicationContext, SettingsFunctionPolicy.accountsLoadFailedText())
-        }
-    }
 
     LaunchedEffect(reloadKey) {
         loading = true
@@ -610,18 +652,44 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
         previewError = null
         preview = null
         try {
-            val p = withContext(Dispatchers.IO) { CloudBackupManager.inspectRemoteBackup(context, name) }
+            val (p, locals) = withContext(Dispatchers.IO) {
+                CloudBackupManager.inspectRemoteBackup(context, name) to CloudBackupManager.listLocalAccounts()
+            }
+            localAccounts = locals
             preview = p
-            selGlobal = p.categories.contains(CloudBackupManager.CAT_GLOBAL)
-            selAccount = p.categories.contains(CloudBackupManager.CAT_ACCOUNT)
-            selBlacklist = p.categories.contains(CloudBackupManager.CAT_BLACKLIST)
-            // WebDAV 设置包含密码，还原默认不勾选，避免误覆盖本机连接
-            selWebdav = false
-            selStatistics = p.categories.contains(CloudBackupManager.CAT_STATISTICS)
-            selTrend = p.categories.contains(CloudBackupManager.CAT_TREND)
+            val prefs = context.getSharedPreferences(RESTORE_PREFS, Context.MODE_PRIVATE)
+            val hasSaved = prefs.getBoolean(KEY_RESTORE_HAS_SAVED, false)
+            fun catChecked(category: String, defaultChecked: Boolean): Boolean {
+                if (!p.categories.contains(category)) return false
+                return if (hasSaved) prefs.getBoolean(KEY_CAT_PREFIX + category, defaultChecked) else defaultChecked
+            }
+            selGlobal = catChecked(CloudBackupManager.CAT_GLOBAL, true)
+            selAccount = catChecked(CloudBackupManager.CAT_ACCOUNT, true)
+            selBlacklist = catChecked(CloudBackupManager.CAT_BLACKLIST, true)
+            // WebDAV 设置包含密码，没有保存记录时默认不勾选，避免误覆盖本机连接
+            selWebdav = catChecked(CloudBackupManager.CAT_WEBDAV, false)
+            selStatistics = catChecked(CloudBackupManager.CAT_STATISTICS, true)
+            selTrend = catChecked(CloudBackupManager.CAT_TREND, true)
             val accountUids = orderedAccountUids(p)
-            accountSelections = accountUids.associateWith { true }
-            accountMappings = accountUids.associateWith { it }
+            accountSelections = accountUids.associateWith { uid ->
+                if (hasSaved && prefs.contains(KEY_ACC_SELECTED_PREFIX + uid)) {
+                    prefs.getBoolean(KEY_ACC_SELECTED_PREFIX + uid, true)
+                } else {
+                    true
+                }
+            }
+            // 云端仅 1 个账号且本机也只有 1 个账号时，默认用远端覆盖本机账号，省去每次手动选号
+            val singleLocalUid = if (accountUids.size == 1 && locals.size == 1) locals[0].uid else null
+            accountMappings = accountUids.associateWith { uid ->
+                val savedTarget = if (hasSaved) prefs.getString(KEY_ACC_TARGET_PREFIX + uid, null) else null
+                val savedValid = savedTarget != null
+                        && (savedTarget == uid || locals.any { it.uid == savedTarget })
+                when {
+                    savedValid -> savedTarget!!
+                    singleLocalUid != null && singleLocalUid != uid -> singleLocalUid
+                    else -> uid
+                }
+            }
         } catch (t: Throwable) {
             previewError = t.message ?: t.javaClass.simpleName
         } finally {
@@ -909,14 +977,34 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
             onConfirm = {
                 showConfirm = false
                 val name = selectedName
+                val p = preview
                 val opts = buildOptions()
-                if (name == null || opts == null) {
+                if (name == null || p == null || opts == null) {
                     return@ConfirmDialog
                 }
+                // 还原成功后记住本次实际生效的分类勾选、账号勾选与「还原到」映射
+                val restoreCategories = p.categories.toSet()
+                val catSelections = mapOf(
+                    CloudBackupManager.CAT_GLOBAL to selGlobal,
+                    CloudBackupManager.CAT_ACCOUNT to selAccount,
+                    CloudBackupManager.CAT_BLACKLIST to selBlacklist,
+                    CloudBackupManager.CAT_WEBDAV to selWebdav,
+                    CloudBackupManager.CAT_STATISTICS to selStatistics,
+                    CloudBackupManager.CAT_TREND to selTrend
+                )
+                val restoreUids = orderedAccountUids(p)
+                val selectionState = restoreUids.associateWith { accountSelections[it] != false }
+                val mappingState = restoreUids.associateWith { accountMappings[it] ?: it }
                 busy = true
                 scope.launch {
                     val result = withContext(Dispatchers.IO) {
-                        CloudBackupManager.restoreRemote(context, name, opts)
+                        val restored = CloudBackupManager.restoreRemote(context, name, opts)
+                        if (restored.success) {
+                            saveRestorePrefs(
+                                context, restoreCategories, catSelections, selectionState, mappingState
+                            )
+                        }
+                        restored
                     }
                     // 通知宿主重载放后台线程：宿主未运行时 awaitPair 可能等 10 秒，不能卡住还原按钮
                     if (result.success) {
@@ -927,9 +1015,11 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
                             } catch (_: Throwable) {
                                 false
                             }
-                            // 用 applicationContext 提示，页面返回后也能反馈推送失败
+                            // 用 applicationContext 提示，页面返回后也能反馈推送失败；后台线程不能直接弹 Toast
                             if (!pushed) {
-                                ToastUtil.show(appContext, FullBackupPolicy.remoteRestorePushFailedText())
+                                Handler(Looper.getMainLooper()).post {
+                                    ToastUtil.show(appContext, FullBackupPolicy.remoteRestorePushFailedText())
+                                }
                             }
                         }, "Sesame-CloudRestorePush").start()
                     }
@@ -1113,6 +1203,49 @@ private fun formatBackupSize(bytes: Long): String {
         return String.format(Locale.ROOT, "%.1f KB", bytes / 1024.0)
     }
     return String.format(Locale.ROOT, "%.1f MB", bytes / 1024.0 / 1024.0)
+}
+
+/** 云端备份页文本输入快照：用于判断是否有未保存修改 */
+private data class CloudBackupDraft(
+    val url: String,
+    val username: String,
+    val password: String,
+    val remoteDir: String,
+    val dailyTime: String,
+    val deviceName: String,
+    val keepCount: String
+)
+
+/** 云端还原页本机界面偏好（仅本机保存，不进 AppConfig 与备份包） */
+private const val RESTORE_PREFS = "sesame_cloud_restore_state"
+private const val KEY_RESTORE_HAS_SAVED = "has_saved"
+private const val KEY_CAT_PREFIX = "cat:"
+private const val KEY_ACC_SELECTED_PREFIX = "account_selected:"
+private const val KEY_ACC_TARGET_PREFIX = "account_target:"
+
+/** 还原成功后保存本次实际生效的分类勾选、账号勾选与「还原到」映射 */
+private fun saveRestorePrefs(
+    context: Context,
+    categories: Set<String>,
+    catSelections: Map<String, Boolean>,
+    accountSelections: Map<String, Boolean>,
+    accountMappings: Map<String, String>
+) {
+    val editor = context.getSharedPreferences(RESTORE_PREFS, Context.MODE_PRIVATE).edit()
+    editor.putBoolean(KEY_RESTORE_HAS_SAVED, true)
+    for ((category, checked) in catSelections) {
+        if (categories.contains(category)) {
+            editor.putBoolean(KEY_CAT_PREFIX + category, checked)
+        }
+    }
+    for ((uid, selected) in accountSelections) {
+        editor.putBoolean(KEY_ACC_SELECTED_PREFIX + uid, selected)
+        val target = accountMappings[uid]
+        if (target != null) {
+            editor.putString(KEY_ACC_TARGET_PREFIX + uid, target)
+        }
+    }
+    editor.apply()
 }
 
 /** 最近一次备份结果：时间 + 成功/失败 + 描述；没有记录时给出提示文案 */
