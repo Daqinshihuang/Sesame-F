@@ -7,6 +7,7 @@ import java.util.zip.ZipFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ImportedLayoutsTest {
@@ -26,6 +27,26 @@ class ImportedLayoutsTest {
                 assertEquals(HomeStyle.valueOf(id.uppercase()), resolveNativeLayout(restored))
                 assertEquals("column", restored.pages.getValue("home").type)
                 assertEquals("logsPage", restored.pages.getValue("logs").type)
+            }
+        }
+    }
+
+    @Test
+    fun v11SamplesParseWithFixedBindings() {
+        val samples = File("../docs/samples")
+        val names = listOf("sakura-pink", "sesame-tree", "sf43-blue", "sf43-date", "sf43-lilac", "sf43-mint", "sf43-sea", "sf43-sun")
+        for (name in names) {
+            ZipFile(File(samples, "$name.sftheme")).use { zip ->
+                val json = zip.getInputStream(zip.getEntry("theme.json")).bufferedReader().use { it.readText() }
+                val theme = ThemeParser.parse(json)
+                assertEquals(name, theme.id)
+                assertEquals("1.1", theme.version)
+                assertEquals(FONT_SETTINGS_STYLE_COMBINED, theme.fontSettingsStyle)
+                assertTrue(theme.fixedBindings.isNotEmpty())
+                val bindings = theme.effectiveSettings().orEmpty().map { it.binding }
+                assertTrue(bindings.none { it == BINDING_MONET || it == BINDING_GLASS_LEVEL || it == BINDING_GLASS_REFRACTION })
+                val restored = ThemeParser.parse(ThemeParser.toJson(theme))
+                assertEquals(theme.fixedBindings, restored.fixedBindings)
             }
         }
     }

@@ -77,8 +77,8 @@ object ThemePrefs {
             val pkg = activeTheme
             if (!pkg.isDeclarative) return "classic"
             val def = pkg.effectiveSettings().firstOrNull { it.binding == BINDING_CLASSIC_TEXT_STYLE }
-                ?: return "classic"
-            return settingValues[def.key] ?: def.defaultValue
+            if (def != null) return settingValues[def.key] ?: def.defaultValue
+            return pkg.fixedBindings[BINDING_CLASSIC_TEXT_STYLE] ?: "classic"
         }
 
     /** 全部主题（内置 + 已导入）的设置项取值缓存，供各自主题设置页读取并触发重组 */
@@ -228,8 +228,9 @@ object ThemePrefs {
         get() {
             val pkg = activeTheme
             if (!pkg.isDeclarative) return false
-            val def = pkg.effectiveSettings().firstOrNull { it.binding == BINDING_REPLACE_HOME_ONLY } ?: return false
-            return (settingValues[def.key] ?: def.defaultValue) == "true"
+            val def = pkg.effectiveSettings().firstOrNull { it.binding == BINDING_REPLACE_HOME_ONLY }
+            if (def != null) return (settingValues[def.key] ?: def.defaultValue) == "true"
+            return pkg.fixedBindings[BINDING_REPLACE_HOME_ONLY] == "true"
         }
 
     /**
@@ -266,8 +267,10 @@ object ThemePrefs {
     fun logCategoryDropdown(defaultValue: Boolean): Boolean {
         val pkg = activeTheme
         if (!pkg.isDeclarative) return defaultValue
-        val def = pkg.effectiveSettings().firstOrNull { it.binding == BINDING_LOG_CATEGORY_STYLE } ?: return defaultValue
-        return (settingValues[def.key] ?: def.defaultValue) != "tabs"
+        val def = pkg.effectiveSettings().firstOrNull { it.binding == BINDING_LOG_CATEGORY_STYLE }
+        val value = if (def != null) (settingValues[def.key] ?: def.defaultValue)
+        else pkg.fixedBindings[BINDING_LOG_CATEGORY_STYLE] ?: return defaultValue
+        return value != "tabs"
     }
 
     fun hostStyle(dark: Boolean): HostThemeStyle? {

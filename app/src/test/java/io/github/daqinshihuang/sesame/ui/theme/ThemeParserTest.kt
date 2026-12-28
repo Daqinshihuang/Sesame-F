@@ -407,6 +407,37 @@ class ThemeParserTest {
         assertNotEquals(BackdropStyle.MIST.color(false), BackdropStyle.MIST.color(true))
     }
 
+    @Test
+    fun fixedBindingsParseSerializeAndValidate() {
+        val pkg = ThemeParser.parse("""
+            {"schema":2,"id":"a","name":"A","fontSettingsStyle":"combined",
+             "settings":[{"key":"floatingNav","binding":"floatingNav","type":"boolean","title":"悬浮底栏","default":false}],
+             "fixedBindings":{"monet":false,"glassLevel":"enhanced","glassRefraction":"weak","classicTextStyle":"theme","logCategoryStyle":"tabs"},
+             "pages":{"home":{"type":"text","text":"x"}}}
+        """.trimIndent(), "3.9.1")
+        assertEquals("false", pkg.fixedBindings["monet"])
+        assertEquals("enhanced", pkg.fixedBindings["glassLevel"])
+        assertEquals("weak", pkg.fixedBindings["glassRefraction"])
+        assertEquals("theme", pkg.fixedBindings["classicTextStyle"])
+        assertEquals("tabs", pkg.fixedBindings["logCategoryStyle"])
+        val restored = ThemeParser.parse(ThemeParser.toJson(pkg), "3.9.1")
+        assertEquals(pkg.fixedBindings, restored.fixedBindings)
+        assertEquals(FONT_SETTINGS_STYLE_COMBINED, restored.fontSettingsStyle)
+
+        expectFail("不支持") {
+            ThemeParser.parse("""{"schema":2,"id":"a","name":"A","fixedBindings":{"unknown":"x"},"pages":{"home":{"type":"text","text":"x"}}}""")
+        }
+        expectFail("不能重复") {
+            ThemeParser.parse("""{"schema":2,"id":"a","name":"A","settings":[{"key":"floatingNav","binding":"floatingNav","type":"boolean","title":"底栏"}],"fixedBindings":{"floatingNav":true},"pages":{"home":{"type":"text","text":"x"}}}""")
+        }
+        expectFail("取值不合法") {
+            ThemeParser.parse("""{"schema":2,"id":"a","name":"A","fixedBindings":{"glassLevel":"ultra"},"pages":{"home":{"type":"text","text":"x"}}}""")
+        }
+        expectFail("true / false") {
+            ThemeParser.parse("""{"schema":2,"id":"a","name":"A","fixedBindings":{"monet":"yes"},"pages":{"home":{"type":"text","text":"x"}}}""")
+        }
+    }
+
     private fun expectFail(expectedPart: String, block: () -> Unit) {
         try {
             block()

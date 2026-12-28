@@ -166,6 +166,7 @@ object ThemeParser {
 
         val tokens = parseTokens(root.get("tokens"))
         val settings = parseSettings(root.get("settings"))
+        val fixedBindings = parseFixedBindings(root.get("fixedBindings"), settings)
         val pagesNode = root.get("pages") ?: throw ThemeImportException("theme.json 缺少 pages（声明式 UI 页面）")
         if (!pagesNode.isObject || pagesNode.size() == 0) {
             throw ThemeImportException("pages 必须是非空对象（至少定义一个页面，如 home）")
@@ -225,6 +226,7 @@ object ThemeParser {
             defaultUiPercent = uiPercent,
             fontSettingsStyle = fontSettingsStyle,
             renderEngine = renderEngine,
+            fixedBindings = fixedBindings,
             builtIn = false
         )
     }
@@ -366,6 +368,42 @@ object ThemeParser {
         }
     }
 
+    private fun parseFixedBindings(node: JsonNode?, settings: List<ThemeSettingDefinition>?): Map<String, String> {
+        if (node == null || node.isNull) return emptyMap()
+        if (!node.isObject) throw ThemeImportException("fixedBindings 必须是对象")
+        val declaredBindings = settings.orEmpty().map { it.binding }.toSet()
+        val result = LinkedHashMap<String, String>()
+        val fields = node.fields()
+        while (fields.hasNext()) {
+            val (binding, valueNode) = fields.next()
+            val expectedType = BINDING_TYPES[binding]
+                ?: throw ThemeImportException("fixedBindings 不支持：$binding")
+            if (binding in declaredBindings) {
+                throw ThemeImportException("fixedBindings 的 $binding 已在 settings 中声明，不能重复")
+            }
+            if (valueNode == null || valueNode.isNull) throw ThemeImportException("fixedBindings.$binding 不能为空")
+            val value = when (expectedType) {
+                ThemeSettingType.BOOLEAN -> when {
+                    valueNode.isBoolean -> valueNode.asBoolean().toString()
+                    valueNode.isTextual && valueNode.asText().trim().lowercase(Locale.ROOT) in setOf("true", "false") ->
+                        valueNode.asText().trim().lowercase(Locale.ROOT)
+                    else -> throw ThemeImportException("fixedBindings.$binding 必须是 true / false")
+                }
+                ThemeSettingType.CHOICE -> {
+                    if (!valueNode.isTextual) throw ThemeImportException("fixedBindings.$binding 必须是字符串")
+                    val v = valueNode.asText().trim()
+                    val allowed = BINDING_VALUES[binding]
+                    if (allowed != null && v !in allowed) {
+                        throw ThemeImportException("fixedBindings.$binding 取值不合法（允许：${allowed.joinToString(", ")}）")
+                    }
+                    v
+                }
+            }
+            result[binding] = value
+        }
+        return result
+    }
+
     private fun parseSettings(node: JsonNode?): List<ThemeSettingDefinition>? {
         if (node == null || node.isNull) return null
         if (!node.isArray) throw ThemeImportException("settings 必须是数组")
@@ -503,6 +541,15 @@ object ThemeParser {
                     }
                 }
                 node.put("default", def.defaultValue)
+            }
+        }
+        if (pkg.fixedBindings.isNotEmpty()) {
+            val fixed = root.putObject("fixedBindings")
+            for (binding in pkg.fixedBindings.keys.sorted()) {
+                val type = BINDING_TYPES[binding] ?: continue
+                val value = pkg.fixedBindings[binding] ?: continue
+                if (type == ThemeSettingType.BOOLEAN) fixed.put(binding, value == "true")
+                else fixed.put(binding, value)
             }
         }
         return mapper.writerWithDefaultPrettyPrinter().writeValueAsString(root)
