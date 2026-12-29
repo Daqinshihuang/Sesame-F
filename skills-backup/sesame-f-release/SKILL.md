@@ -8,6 +8,17 @@ description: Builds, signs, tags and releases the Sesame-F Android APK via GitHu
 End-to-end recipe for cutting a signed Sesame-F release and verifying the produced APK.
 Project root: `/workspace/Sesame-F`. Package: `io.github.daqinshihuang.sesame`. App label: `芝麻粒-F`.
 
+## 0. Read the local records first
+
+Every new session starts by reading these two local files instead of trusting memory:
+
+- `/workspace/.local-guard/发版台账.md` — what was released, hashes, site/backup results;
+- `/workspace/.local-guard/对话记录/<latest date>.md` — last Q&A and the user's decisions.
+
+After a successful release, append one row to the ledger. After each Q&A round, append to that day's transcript.
+Both files stay local and never enter the repo.
+
+
 ## 1. Sandbox build environment (persisted paths)
 
 The sandbox periodically resets `/opt` and `/root`, so keep caches under `/workspace`:
@@ -217,8 +228,8 @@ PY
   `gh release view vX.Y.Z --json isDraft,isPrerelease` → 两者都为 `false`。
 - **发版必须四件事一起做完，缺一件不算发完**（用户长期规则，不许漏、不许等提醒）：
   1. GitHub 正式版 Release（`vX.Y.Z`，非 prerelease）；
-  2. 更新源码快照站（`Sesame-F-source-main-<短提交>.zip`）；
-  3. 更新资料与签名 APK 站；
+  2. 更新源码快照站 `37rn0dh5jmpikppd6fm`（`Sesame-F-source-main-<短提交>.zip`）；
+  3. 更新源码/资料/签名 APK 站 `37rjmojsmme5aq9fy57`；
   4. 备份技能、脚本等关键资产：先把 `/workspace/.trae/skills/*/SKILL.md` 覆盖到仓库
      `skills-backup/<技能名>/SKILL.md`，再跑 `scripts/backup-sesame.sh` 生成整仓灾备。
      只发 Release 不更新站点、不备份技能，等于发布没做完。
