@@ -159,12 +159,12 @@ internal fun glassAmbientPalette(style: BackdropStyle, dark: Boolean): GlassAmbi
     val palette = when (style) {
         BackdropStyle.MIST -> GlassAmbientPalette(Color(0xFF5DA788), Color(0xFFB8D9B0), Color(0xFF1F5B4A))
         BackdropStyle.DAWN -> GlassAmbientPalette(Color(0xFFE6854E), Color(0xFFAEB5D6), Color(0xFF311D2B))
-        BackdropStyle.SUNSET -> GlassAmbientPalette(Color(0xFFE68CAF), Color(0xFF9B77B9), Color(0xFF45315E))
-        BackdropStyle.MORNING -> GlassAmbientPalette(Color(0xFF9DB8A3), Color(0xFFE7E3D4), Color(0xFF536D62))
+        BackdropStyle.JADE_DEW -> GlassAmbientPalette(Color(0xFFC9CDD2), Color(0xFFEFF1F3), Color(0xFF4A5058))
+        BackdropStyle.DISTANT_HILLS -> GlassAmbientPalette(Color(0xFFB7C7A6), Color(0xFFEFE7D2), Color(0xFF44543C))
         BackdropStyle.OCEAN -> GlassAmbientPalette(Color(0xFF22566C), Color(0xFFE06B63), Color(0xFF0D2635))
-        BackdropStyle.RAIN -> GlassAmbientPalette(Color(0xFFC5AE78), Color(0xFFA1A7B0), Color(0xFF4B4A52))
-        BackdropStyle.INK -> GlassAmbientPalette(Color(0xFF4C86D9), Color(0xFF7F6BD8), Color(0xFF060C14))
-        BackdropStyle.DUSK -> GlassAmbientPalette(Color(0xFF8A6BE0), Color(0xFFC0669E), Color(0xFF0E0B16))
+        BackdropStyle.CLOUD_TRAIL -> GlassAmbientPalette(Color(0xFF6FA8C8), Color(0xFFE8F2F7), Color(0xFF123547))
+        BackdropStyle.NIGHT_SEA_STARS -> GlassAmbientPalette(Color(0xFF2F6E92), Color(0xFF7EC8E3), Color(0xFF07141C))
+        BackdropStyle.CRIMSON_FIELD -> GlassAmbientPalette(Color(0xFFD93A3A), Color(0xFF6B4A63), Color(0xFF0D0B12))
         BackdropStyle.NONE -> GlassAmbientPalette(Color(0xFF63D6A4), Color(0xFFA8DC78), Color(0xFF286B58))
     }
     return if (dark) {

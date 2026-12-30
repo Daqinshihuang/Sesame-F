@@ -46,23 +46,23 @@ enum class BackdropStyle(
         lightColor = Color(0xFFE4DCE0),
         darkColor = Color(0xFF211B27)
     ),
-    SUNSET(
-        value = "sunset",
-        label = "粉汐",
-        summary = "粉色晚霞与温柔海潮",
-        imageRes = R.drawable.backdrop_pink_tide,
+    JADE_DEW(
+        value = "jade_dew",
+        label = "漱玉",
+        summary = "水珠挂在玻璃上，像碎玉漱过",
+        imageRes = R.drawable.backdrop_jade_dew,
         darkImage = false,
-        lightColor = Color(0xFFEDD5E1),
-        darkColor = Color(0xFF281C31)
+        lightColor = Color(0xFFE7E7E8),
+        darkColor = Color(0xFF1E2022)
     ),
-    MORNING(
-        value = "morning",
-        label = "竹间雾",
-        summary = "薄雾竹影，清淡留白",
-        imageRes = R.drawable.backdrop_bamboo_cloud,
+    DISTANT_HILLS(
+        value = "distant_hills",
+        label = "远岫",
+        summary = "宣纸未干，青绿远山层层退去",
+        imageRes = R.drawable.backdrop_distant_hills,
         darkImage = false,
-        lightColor = Color(0xFFE9ECE5),
-        darkColor = Color(0xFF17221D)
+        lightColor = Color(0xFFEDE6D6),
+        darkColor = Color(0xFF1C211A)
     ),
     OCEAN(
         value = "ocean",
@@ -73,32 +73,32 @@ enum class BackdropStyle(
         lightColor = Color(0xFFD3E0E5),
         darkColor = Color(0xFF101D27)
     ),
-    RAIN(
-        value = "rain",
-        label = "浮金",
-        summary = "金灰浮光，细腻磨砂",
-        imageRes = R.drawable.backdrop_golden_mist,
+    CLOUD_TRAIL(
+        value = "cloud_trail",
+        label = "云痕",
+        summary = "长空澄蓝，一道白烟划开云层",
+        imageRes = R.drawable.backdrop_cloud_trail,
         darkImage = false,
-        lightColor = Color(0xFFE4DED0),
-        darkColor = Color(0xFF28251F)
+        lightColor = Color(0xFFD6E7EE),
+        darkColor = Color(0xFF0F242C)
     ),
-    INK(
-        value = "ink",
-        label = "墨海",
-        summary = "深蓝夜色，冷光沉在暗处",
-        imageRes = R.drawable.backdrop_ink_sea,
+    NIGHT_SEA_STARS(
+        value = "night_sea_stars",
+        label = "夜海浮星",
+        summary = "深蓝夜潮起伏，星屑碎在浪尖",
+        imageRes = R.drawable.backdrop_night_sea_stars,
         darkImage = true,
-        lightColor = Color(0xFF0D1826),
-        darkColor = Color(0xFF060C14)
+        lightColor = Color(0xFF16303E),
+        darkColor = Color(0xFF08151D)
     ),
-    DUSK(
-        value = "dusk",
-        label = "暮紫",
-        summary = "紫夜渐深，靛蓝透出微光",
-        imageRes = R.drawable.backdrop_dusk_violet,
+    CRIMSON_FIELD(
+        value = "crimson_field",
+        label = "赤夜原野",
+        summary = "星野铺到天边，一线赤霞烧在草浪尽头",
+        imageRes = R.drawable.backdrop_crimson_field,
         darkImage = true,
-        lightColor = Color(0xFF181127),
-        darkColor = Color(0xFF0E0B16)
+        lightColor = Color(0xFF26262C),
+        darkColor = Color(0xFF121216)
     );
 
     /** 当前明暗模式下实际生效的底色；「无」返回 null，表示不改页面底色 */
@@ -107,8 +107,12 @@ enum class BackdropStyle(
 
     companion object {
         fun fromValue(value: String?): BackdropStyle = when (value?.trim()?.lowercase()) {
-            "lavender" -> SUNSET
-            "stone" -> RAIN
+            // 换图前的旧键：沿用原槽位，避免升级后已选背景被重置
+            "sunset", "lavender" -> JADE_DEW
+            "morning" -> DISTANT_HILLS
+            "rain", "stone" -> CLOUD_TRAIL
+            "ink" -> NIGHT_SEA_STARS
+            "dusk" -> CRIMSON_FIELD
             else -> entries.firstOrNull { it.value.equals(value?.trim(), ignoreCase = true) } ?: NONE
         }
 
