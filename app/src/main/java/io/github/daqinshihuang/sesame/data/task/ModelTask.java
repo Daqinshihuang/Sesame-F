@@ -72,6 +72,9 @@ public abstract class ModelTask extends Model {
     /** 执行槽（只限本实例；重载后是新对象，跨实例靠代际令牌在检查点退出）：抢不到即放弃，不用实例锁 */
     private final AtomicBoolean running = new AtomicBoolean(false);
 
+    /** 「上一代未退出」日志节流时间戳：调度每 500ms 重试一次，只在 60 秒内记首条 */
+    private volatile long lastStaleSkipLogAt = 0L;
+
     private static final int MODEL_COUNT = Math.max(getModelArray().length, 1);
 
     /**
@@ -477,7 +480,13 @@ public abstract class ModelTask extends Model {
         }
         if (!running.compareAndSet(false, true)) {
             TodayLedger.skip(getName(), "上一轮尚未结束");
-            Log.record(getName() + "⏭本实例上一代未退出，本轮跳过");
+            // 上一轮没退出时，调度器每 500ms 会再试一次；逐条落盘会刷掉整屏日志（实测一小时上百条），
+            // 这里只保留每 60 秒一条，仍是「卡住了」的信号但不再淹没其它记录
+            long now = System.currentTimeMillis();
+            if (now - lastStaleSkipLogAt >= 60_000L) {
+                lastStaleSkipLogAt = now;
+                Log.record(getName() + "⏭本实例上一代未退出，本轮跳过");
+            }
             return false;
         }
         // 同步登记：线程池是异步的，若等到线程真正跑起来才登记，

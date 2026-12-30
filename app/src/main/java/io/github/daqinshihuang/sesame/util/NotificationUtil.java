@@ -46,6 +46,21 @@ public class NotificationUtil {
     /** 当前是否走 startForeground 发布（< Android 14 且 context 为 Service）：
      *  该路径下通知槽位是 (null, id)，刷新通知时不能带 tag，否则会变成第二条 */
     private static boolean foregroundMode = false;
+    /**
+     * Android 14+ 起 startForeground 必须声明前台服务类型，否则抛
+     * MissingForegroundServiceTypeException（用户日志里 targetSdk=36 的宿主就是这种情况）。
+     * 前台服务是支付宝的，能用的类型取决于宿主清单声明了哪个，这里按常见顺序试。
+     */
+    private static final int[] FGS_TYPES = new int[]{
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            1 << 30 /* FOREGROUND_SERVICE_TYPE_SPECIAL_USE，API 34 才公开常量 */,
+    };
+    /** 上一次成功的前台服务类型；命中后只试这一种，避免每次启动都抛一串异常 */
+    private static volatile int foregroundType = Integer.MIN_VALUE;
+    /** 系统明确拒绝前台服务后不再重试，否则每 20 秒抛一次异常、刷一条日志 */
+    private static volatile boolean foregroundUnavailable = false;
+    /** 「常驻通知缺失，重新发布」的日志节流（用户日志里这条刷了 3274 次） */
+    private static volatile long lastRepublishLogAt = 0L;
     private static String contentText = "";
     /** 活跃任务计数，>0 表示有异步任务仍在执行。由 ModelTask 拿到执行槽后 / finally 里增减 */
     private static final AtomicInteger runningCount = new AtomicInteger(0);
@@ -180,14 +195,19 @@ public class NotificationUtil {
                  * 未声明类型、或后台起前台被系统拒绝时会抛异常，此时退回普通通知，至少保住通知不掉。
                  */
                 try {
-                    ((Service) context).startForeground(NOTIFICATION_ID, mNotification);
-                    foregroundMode = true;
-                    // 上一次若退回普通通知，留下的是 (tag, id) 槽位；进前台后清掉，避免出现两条
-                    manager.cancel(NOTIFICATION_TAG, NOTIFICATION_ID);
+                    if (startForegroundCompat((Service) context, mNotification)) {
+                        foregroundMode = true;
+                        // 上一次若退回普通通知，留下的是 (tag, id) 槽位；进前台后清掉，避免出现两条
+                        manager.cancel(NOTIFICATION_TAG, NOTIFICATION_ID);
+                    } else {
+                        foregroundMode = false;
+                        // 同理清掉上一次留在前台槽位 (null, id) 的那条，只留一条
+                        manager.cancel(NOTIFICATION_ID);
+                        manager.notify(NOTIFICATION_TAG, NOTIFICATION_ID, mNotification);
+                    }
                 } catch (Throwable t) {
                     foregroundMode = false;
                     Log.i("NotificationUtil", "startForeground 被系统拒绝，退回普通通知：" + t);
-                    // 同理清掉上一次留在前台槽位 (null, id) 的那条，只留一条
                     manager.cancel(NOTIFICATION_ID);
                     manager.notify(NOTIFICATION_TAG, NOTIFICATION_ID, mNotification);
                 }
@@ -254,7 +274,11 @@ public class NotificationUtil {
                 // 只补发真正消失的通知。startForeground 被系统拒绝后会长期保持普通通知模式，
                 // 若把 !foregroundMode 也算作缺失，每次巡检都会重试同一个必然失败的前台启动，
                 // 形成每 20 秒一次的「缺失或已降级，重新发布」循环；普通 ongoing 通知仍在时无需处理。
-                Log.i("NotificationUtil", "常驻通知缺失，重新发布");
+                long now = System.currentTimeMillis();
+                if (now - lastRepublishLogAt >= 300_000L) {
+                    lastRepublishLogAt = now;
+                    Log.i("NotificationUtil", "常驻通知缺失，重新发布");
+                }
                 republish();
             }
         } catch (Throwable t) {
@@ -268,7 +292,9 @@ public class NotificationUtil {
     private static void scheduleSelfHealWatchdog() {
         try {
             watchdogHandler.removeCallbacks(selfHealWatchdog);
-            watchdogHandler.postDelayed(selfHealWatchdog, SELF_HEAL_INTERVAL_MS);
+            // 系统已拒绝前台服务时普通通知更容易被清，但重新发布会闪断，巡检放宽到 60 秒
+            long delay = foregroundUnavailable ? 60_000L : SELF_HEAL_INTERVAL_MS;
+            watchdogHandler.postDelayed(selfHealWatchdog, delay);
         } catch (Throwable ignored) {
         }
     }
@@ -324,17 +350,47 @@ public class NotificationUtil {
         applyText();
         Notification n = builder.build();
         if (ctx instanceof Service) {
-            try {
-                ((Service) ctx).startForeground(NOTIFICATION_ID, n);
+            if (startForegroundCompat((Service) ctx, n)) {
                 foregroundMode = true;
                 manager.cancel(NOTIFICATION_TAG, NOTIFICATION_ID);
                 return;
-            } catch (Throwable t) {
-                foregroundMode = false;
-                manager.cancel(NOTIFICATION_ID);
             }
+            foregroundMode = false;
+            manager.cancel(NOTIFICATION_ID);
         }
         manager.notify(NOTIFICATION_TAG, NOTIFICATION_ID, n);
+    }
+
+    /**
+     * 启动前台服务，Android 14+ 必须带类型。
+     * <p>前台服务是支付宝的，可用类型取决于宿主清单；按 {@link #FGS_TYPES} 依次尝试，
+     * 命中后记住该类型只试这一种。全部被拒时退回两参写法，再失败就标记
+     * {@link #foregroundUnavailable}，之后只发普通通知，不再每次巡检都抛一遍异常。
+     */
+    private static boolean startForegroundCompat(Service service, Notification notification) {
+        if (foregroundUnavailable) {
+            return false;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            int remembered = foregroundType;
+            int[] candidates = remembered == Integer.MIN_VALUE ? FGS_TYPES : new int[]{remembered};
+            for (int type : candidates) {
+                try {
+                    service.startForeground(NOTIFICATION_ID, notification, type);
+                    foregroundType = type;
+                    return true;
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        try {
+            service.startForeground(NOTIFICATION_ID, notification);
+            return true;
+        } catch (Throwable t) {
+            foregroundUnavailable = true;
+            Log.i("NotificationUtil", "startForeground 被系统拒绝，退回普通通知：" + t);
+            return false;
+        }
     }
 
     private static void cancelStartupWatchdog() {
