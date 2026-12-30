@@ -189,6 +189,9 @@ public abstract class ModelTask extends Model {
             long myGen = run == null ? task.generation : run.generation;
             run.thread = Thread.currentThread();
             run.started = true;
+            // 单模块执行超时兜底：正常模块几十秒到几分钟，真卡在某个不返回的调用时
+            // 以往会一直占着执行槽（实测海洋卡过整 1 小时，期间整轮都没法继续）
+            scheduleRoundWatchdog(task, run, myGen);
             // 绑定本代令牌：本线程的 sleep / RPC 入口据此感知作废
             RunGeneration prevGen = RunGeneration.bind(myGen, () -> task.generation);
             // 绑定本线程的账号简称：切号后全局简称会变成新账号，
@@ -267,7 +270,10 @@ public abstract class ModelTask extends Model {
                 Log.endModule(prevModule);
                 // 身份化移除：只删本代登记的那条，避免旧代收尾误删新一代条目
                 MAIN_TASK_MAP.remove(task, run);
-                task.running.set(false);
+                // 身份化复位：被看门狗强制接管后旧代才收尾时，不能把新一代的槽清掉
+                if (task.startRun == run) {
+                    task.running.set(false);
+                }
                 // 归还全局并发闸门槽位：本任务已结束，下一个排队的模型可以起跑（排查报告 P1-5）
                 if (run != null && run.holdSlot) {
                     run.holdSlot = false;
@@ -422,6 +428,53 @@ public abstract class ModelTask extends Model {
     /** 本模型当前是否有一轮正在执行。 */
     public boolean isRunning() {
         return running.get();
+    }
+
+    /** 单模块最长执行时间：超过即视为卡死，作废本代让整轮继续 */
+    private static final long MODULE_RUN_TIMEOUT_MS = 30L * 60_000L;
+    /** 作废后留给旧线程的收尾时间，仍不退出就强复位执行槽 */
+    private static final long MODULE_RUN_FORCE_MS = 60_000L;
+    private static final java.util.concurrent.ScheduledExecutorService ROUND_WATCHDOG =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread thread = new Thread(r, "Sesame-RoundWatchdog");
+                thread.setDaemon(true);
+                return thread;
+            });
+
+    private static void scheduleRoundWatchdog(ModelTask task, TaskRun run, long myGen) {
+        try {
+            ROUND_WATCHDOG.schedule(() -> abortStuckRound(task, run, myGen),
+                    MODULE_RUN_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 到点仍在跑同一代：作废旧代（递增代际 + interrupt），它会在下一个检查点退出 */
+    private static void abortStuckRound(ModelTask task, TaskRun run, long myGen) {
+        try {
+            if (!task.running.get() || task.startRun != run || task.generation != myGen) {
+                return;
+            }
+            Log.record(task.getName() + "⏰单模块执行超过" + (MODULE_RUN_TIMEOUT_MS / 60_000L)
+                    + "分钟，作废本轮让后续任务继续（疑似卡在某个不返回的请求）");
+            task.stopTask();
+            ROUND_WATCHDOG.schedule(() -> forceReleaseStuck(task, run),
+                    MODULE_RUN_FORCE_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 作废后仍不退出：强复位执行槽，下一轮才能启动（旧线程下次检查点时自行结束） */
+    private static void forceReleaseStuck(ModelTask task, TaskRun run) {
+        try {
+            if (!task.running.get() || task.startRun != run) {
+                return;
+            }
+            Log.record(task.getName() + "⏰上一代仍未退出，强制释放执行槽让下一轮接管");
+            MAIN_TASK_MAP.remove(task, run);
+            task.running.set(false);
+        } catch (Throwable ignored) {
+        }
     }
 
     private boolean waitForIdle(long timeoutMs) {

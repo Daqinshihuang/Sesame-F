@@ -606,6 +606,8 @@ public class AppConfig {
 
     public static synchronized AppConfig load() {
         File appConfigFile = new File(APP_CONFIG_DIRECTORY_FILE, "appConfig.json");
+        // 清掉上次被中断的原子写临时文件（配置根/账号/*.tmp*），避免目录里越攒越多 0 字节垃圾
+        FileUtil.cleanupStaleTempFiles(APP_CONFIG_DIRECTORY_FILE, 24L * 60 * 60 * 1000, 2);
         loadFailed = false;
         try {
             if (appConfigFile.exists()) {

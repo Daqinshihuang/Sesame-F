@@ -1416,6 +1416,44 @@ public class FileUtil {
         return out.toByteArray();
     }
 
+    /**
+     * 清理原子写中断留下的临时文件（&lt;文件名&gt;.tmp&lt;pid&gt;-&lt;线程&gt;-&lt;纳秒&gt;）。
+     * <p>进程在临时文件写到一半时被杀，rename 没机会执行，文件就一直留在配置目录里；
+     * 实测账号目录下攒出了 0 字节的 status.json.tmp… 这类垃圾。
+     *
+     * @param dir      起始目录
+     * @param maxAgeMs 只清超过该年龄的文件，避免误删正在写的
+     * @param depth    递归层数（配置目录一般是「配置根/账号/文件」）
+     */
+    public static void cleanupStaleTempFiles(File dir, long maxAgeMs, int depth) {
+        if (dir == null || !dir.isDirectory()) {
+            return;
+        }
+        File[] files = dir.listFiles();
+        if (files == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        for (File file : files) {
+            if (file.isDirectory()) {
+                if (depth > 0) {
+                    cleanupStaleTempFiles(file, maxAgeMs, depth - 1);
+                }
+                continue;
+            }
+            if (!file.getName().contains(".tmp")) {
+                continue;
+            }
+            if (now - file.lastModified() < maxAgeMs) {
+                continue;
+            }
+            try {
+                file.delete();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     /** 写入原始字节（备份/还原 zip 内文件用），写入策略与 write2File 一致：先写临时文件再原子替换 */
     public static boolean write2FileBytes(byte[] data, File f) {
         if (data == null || f == null) {
