@@ -21,6 +21,22 @@ public class ConfigV2MigrationTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
 
+    /** pvpQuiz 旧键搬成 pvpQuizMode（数字值直接搬），布尔旧值语义不符，丢弃走默认 */
+    @Test
+    public void migratesLegacyPvpQuizKey() throws Exception {
+        String numeric = "{\"modelFieldsMap\":{\"AntForestV2\":{\"pvpQuiz\":{\"value\":2}}}}";
+        JsonNode forest = mapper.readTree(ConfigV2.migrateModelConfigJson(numeric))
+                .path("modelFieldsMap").path("AntForestV2");
+        org.junit.Assert.assertEquals(2, forest.path("pvpQuizMode").path("value").asInt());
+        assertFalse(forest.has("pvpQuiz"));
+
+        String bool = "{\"modelFieldsMap\":{\"AntForestV2\":{\"pvpQuiz\":{\"value\":true}}}}";
+        JsonNode dropped = mapper.readTree(ConfigV2.migrateModelConfigJson(bool))
+                .path("modelFieldsMap").path("AntForestV2");
+        assertFalse(dropped.has("pvpQuiz"));
+        assertFalse(dropped.has("pvpQuizMode"));
+    }
+
     @Test
     public void copiesLegacyParcelJourneyValueAndEnableState() throws Exception {
         String legacy = "{\"modelFieldsMap\":{\"AntMember\":{"

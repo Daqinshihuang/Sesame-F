@@ -399,29 +399,33 @@ public class ConfigV2 {
             if (configV2File.exists()) {
                 String json = FileUtil.readFromFile(configV2File);
                 migrateLegacyAiConfig(json);
-                JsonUtil.copyMapper().readerForUpdating(INSTANCE).readValue(migrateModelConfigJson(json));
+                // 迁移后的文本才是本次真正读进内存的内容，下面所有比较都以它为基准：
+                // 用迁移前的原始文本比较时，被迁移删掉的旧键（pvpQuiz / readForest）会被当成
+                // 「当前代码不认识的键」，每次加载都提示不一致并跳过格式化回写。
+                String migrated = migrateModelConfigJson(json);
+                JsonUtil.copyMapper().readerForUpdating(INSTANCE).readValue(migrated);
                 String formatted = INSTANCE.toSaveStr();
                 // 全局页/全局模式账号：内存里是叠加了覆盖层的结果，不能回写进底层文件（会把覆盖项固化）
                 // 仅缩进/键顺序不同时不回写、不备份：界面与宿主序列化格式不同，
                 // 否则每次加载都会反复打印“格式化配置”，但用户数据其实完全没有变化。
-                if (!globalOverlay && formatted != null && !formatted.equals(json)
-                        && !JsonUtil.isSameData(json, formatted)) {
+                if (!globalOverlay && formatted != null && !formatted.equals(migrated)
+                        && !JsonUtil.isSameData(migrated, formatted)) {
                     // 只允许改格式，不允许任何键消失：
                     // 旧逻辑把「当前进程不认识的键」当成废弃键清掉再回写磁盘，
                     // 结果是把新版才有的开关（如助农刮刮卡、游戏中心兑换10元、读书听书）
                     // 直接从配置里删除，用户开过一段时间后又被复位成关闭。
                     // 字段上下限等元数据由代码决定，恢复别版本配置后天然不同，不能据此永久拒绝回写
                     Set<String> knownPaths = null;
-                    Set<String> codeOwnedPaths = collectCodeOwnedDiffPaths(json);
-                    if (!JsonUtil.isRewriteLossless(json, formatted, knownPaths, codeOwnedPaths)) {
+                    Set<String> codeOwnedPaths = collectCodeOwnedDiffPaths(migrated);
+                    if (!JsonUtil.isRewriteLossless(migrated, formatted, knownPaths, codeOwnedPaths)) {
                         Log.record("配置加载结果与磁盘数据不一致，已跳过格式化回写以免覆盖丢失: " + userName
-                                + "（" + JsonUtil.describeRewriteDiff(json, formatted, knownPaths, codeOwnedPaths) + "）");
-                        List<String> keptKeys = JsonUtil.removedKeys(json, formatted);
+                                + "（" + JsonUtil.describeRewriteDiff(migrated, formatted, knownPaths, codeOwnedPaths) + "）");
+                        List<String> keptKeys = JsonUtil.removedKeys(migrated, formatted);
                         if (!keptKeys.isEmpty()) {
                             Log.record("以下键当前代码未识别，已原样保留不清理: " + userName + " " + keptKeys);
                         }
                     } else {
-                        List<String> removedKeys = JsonUtil.removedKeys(json, formatted);
+                        List<String> removedKeys = JsonUtil.removedKeys(migrated, formatted);
                         if (!isModelRegistryReady()) {
                             // 跨天/重载时模型可能还没 boot 完，此时 formatted 里几乎没有模块字段，
                             // 照常回写会把整份配置当「废弃键」清空（00:00 配置被重置的根因）
@@ -679,8 +683,43 @@ public class ConfigV2 {
 
     static String migrateModelConfigJson(String json) {
         json = migrateAiProtocol(json);
-        return migrateBookReadMergeJson(migrateYouthPrivilegeDedupJson(
-                migrateGoldenBeansMergeJson(migrateYouthPrivilegeSplitJson(migrateParcelJourneyJson(json)))));
+        return migrateForestQuizKeyJson(migrateBookReadMergeJson(migrateYouthPrivilegeDedupJson(
+                migrateGoldenBeansMergeJson(migrateYouthPrivilegeSplitJson(migrateParcelJourneyJson(json))))));
+    }
+
+    /**
+     * 1V1 竞猜开关改名：pvpQuiz → pvpQuizMode。
+     * <p>旧键留在磁盘上会被当成「当前代码不认识的键」，每次加载都提示配置不一致；
+     * 旧值是布尔开关时语义与现在的三档选择不一致，直接丢弃走默认（两档都跑），只做数字值的搬运。
+     */
+    private static String migrateForestQuizKeyJson(String json) {
+        try {
+            com.fasterxml.jackson.databind.ObjectMapper mapper = JsonUtil.copyMapper();
+            JsonNode parsed = mapper.readTree(json);
+            if (!(parsed instanceof ObjectNode)) {
+                return json;
+            }
+            JsonNode groupsNode = parsed.get("modelFieldsMap");
+            if (!(groupsNode instanceof ObjectNode)) {
+                return json;
+            }
+            JsonNode forestNode = groupsNode.get("AntForestV2");
+            if (!(forestNode instanceof ObjectNode)) {
+                return json;
+            }
+            ObjectNode forest = (ObjectNode) forestNode;
+            JsonNode legacy = forest.get("pvpQuiz");
+            if (legacy == null) {
+                return json;
+            }
+            if (!forest.has("pvpQuizMode") && legacy.isObject() && legacy.path("value").isIntegralNumber()) {
+                forest.set("pvpQuizMode", legacy);
+            }
+            forest.remove("pvpQuiz");
+            return mapper.writeValueAsString(parsed);
+        } catch (Exception ignored) {
+            return json;
+        }
     }
 
     /**
