@@ -921,6 +921,11 @@ public class FileUtil {
     public static File getMemberBenefitDetailMapFile(String userId) {
         return getFile(getUserDataDirectoryFile(userId), "memberBenefitDetail.json");
     }
+
+    /** 用户在权益页给商品选的秒杀场次（如 10,20）：单独一份，避免服务端刷新详情时被整行覆盖。 */
+    public static File getMemberBenefitGrabHoursMapFile(String userId) {
+        return getFile(getUserDataDirectoryFile(userId), "memberBenefitGrabHours.json");
+    }
     
     public static File getPromiseSimpleTemplateIdMapFile(String userId) {
         return getFile(getUserDataDirectoryFile(userId), "promiseSimpleTemplate.json");

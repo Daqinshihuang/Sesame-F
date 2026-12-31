@@ -1029,6 +1029,8 @@ public class AntMemberExchange {
     public static int exchangeSingleTarget(String name, int pointBalance, int executeInterval) {
         try {
             GATE.beginRound();
+            // 手动兑换同样以配置页最新的场次选择为准
+            MemberBenefitIdMap.reloadChosenHours(UserIdMap.getCurrentUid());
             String benefitId = MemberBenefitIdMap.getBenefitId(name);
             if (benefitId == null) {
                 benefitId = MemberBenefitIdMap.searchBenefitByKeyword(name);
@@ -1051,9 +1053,11 @@ public class AntMemberExchange {
             // 开抢整点还没到就不发请求：服务端对未开抢商品可能回 SUCCESS 但不发货，
             // 用户会看到「兑换成功」却查不到东西，还白白占用当天的兑换次数
             int nowHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
-            if (MemberGrabRules.notStartedYet(MemberBenefitIdMap.getGrabHour(benefitId), nowHour)) {
+            String grabHourText = MemberGrabRules.effectiveHour(
+                    MemberBenefitIdMap.getChosenHours(benefitId), MemberBenefitIdMap.getGrabHour(benefitId));
+            if (MemberGrabRules.notStartedYet(grabHourText, nowHour)) {
                 Log.record("会员兑换[" + name + "]#限定"
-                        + MemberGrabRules.grabHour(MemberBenefitIdMap.getGrabHour(benefitId))
+                        + MemberGrabRules.grabHour(grabHourText)
                         + "点开抢，现在" + nowHour + "点还没开始，已跳过（到点会自动参与）");
                 return 0;
             }
@@ -1479,39 +1483,58 @@ public class AntMemberExchange {
         final String strategyType;
         final int point;
         final String yuan;
-        /** 商品限定的开抢整点；<=0 表示不限整点（普通商品被点「自动」时） */
-        final int grabHour;
+        /**
+         * 商品参与的场次（用户勾选优先，其次服务端开抢整点）；空数组表示场次未知。
+         * 一个商品可以同时勾 10 点和 20 点，因此这里是集合而不是单一整点。
+         */
+        final int[] hours;
 
         SecKillCandidate(String benefitId, String name, String itemId, String strategyType,
-                         int point, String yuan, int grabHour) {
+                         int point, String yuan, int[] hours) {
             this.benefitId = benefitId;
             this.name = name;
             this.itemId = itemId;
             this.strategyType = strategyType;
             this.point = point;
             this.yuan = yuan;
-            this.grabHour = grabHour;
+            this.hours = hours == null ? new int[0] : hours;
         }
 
         /**
          * 是否属于本次整点：只抢与当前整点一致的场次。
-         * <p>开抢整点未知（服务端没给）时不能当成「每个整点都能抢」：
+         * <p>开抢整点未知（服务端没给、用户也没勾）时不能当成「每个整点都能抢」：
          * 10 点上架的商品会被 20 点的枪打中，服务端回成功却没有订单，白白占掉当天名额。
          * 这类商品留给用户在权益列表点「立即兑换」，不进入自动枪。
          */
         boolean belongsTo(int hour) {
-            return grabHour > 0 && grabHour == hour;
+            for (int h : hours) {
+                if (h == hour) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /** 换成指定场次的副本：场次未知的商品兜底到用户配置的整点时用。 */
         SecKillCandidate atHour(int targetHour) {
-            return new SecKillCandidate(benefitId, name, itemId, strategyType, point, yuan, targetHour);
+            return new SecKillCandidate(benefitId, name, itemId, strategyType, point, yuan,
+                    new int[]{targetHour});
         }
 
         /** 混合支付（需现金）商品：整点连打阶段跳过，放到窗口末次再试。 */
         boolean mixedPay() {
             return "POINT_CASH_PAY".equalsIgnoreCase(strategyType) || isPositiveAmount(yuan);
         }
+    }
+
+    /** 场次列表转数组：候选到点判断只需要遍历，不保留包装类型。 */
+    private static int[] hourArray(java.util.List<Integer> hours) {
+        int size = hours == null ? 0 : hours.size();
+        int[] arr = new int[size];
+        for (int i = 0; i < size; i++) {
+            arr[i] = hours.get(i);
+        }
+        return arr;
     }
 
     /**
@@ -1807,10 +1830,16 @@ public class AntMemberExchange {
                 }
             }
             if (ids.isEmpty()) {
-                // 再兜一层：权益库里的开抢整点（多数版本没有这个字段，命中不了就算了）
+                // 再兜一层：权益库里的场次（用户勾选优先，其次服务端开抢整点）
                 for (String benefitId : MemberBenefitIdMap.getMap().keySet()) {
-                    if (parsePositive(MemberBenefitIdMap.getGrabHour(benefitId)) == hour) {
-                        ids.add(benefitId);
+                    int[] hours = hourArray(MemberGrabRules.candidateHours(
+                            MemberBenefitIdMap.getChosenHours(benefitId),
+                            MemberBenefitIdMap.getGrabHour(benefitId)));
+                    for (int h : hours) {
+                        if (h == hour && !ids.contains(benefitId)) {
+                            ids.add(benefitId);
+                            break;
+                        }
                     }
                 }
             }
@@ -2013,6 +2042,8 @@ public class AntMemberExchange {
         secKillCacheHour = hour;
         secKillEmptyLogged = false;
         Set<String> benefitIds = new LinkedHashSet<>();
+        // 配置页刚选好的 10/20 点写在另一个进程里：取候选前重新读一次，避免按旧场次打空
+        MemberBenefitIdMap.reloadChosenHours(UserIdMap.getCurrentUid());
 
         AntMember member = Model.getModel(AntMember.class);
         if (member != null) {
@@ -2071,10 +2102,12 @@ public class AntMemberExchange {
             // 兑换方式按策略推断，缺策略不再拦：服务端已不稳定返回 strategyType
             String strategyType = MemberGrabRules.exchangeType(
                     MemberBenefitIdMap.getStrategyType(benefitId), yuan);
-            int grabHour = parsePositive(MemberBenefitIdMap.getGrabHour(benefitId));
+            // 场次以用户在权益页勾选的 10/20 点为准，没选过才用服务端开抢整点
+            int[] hours = hourArray(MemberGrabRules.candidateHours(
+                    MemberBenefitIdMap.getChosenHours(benefitId), MemberBenefitIdMap.getGrabHour(benefitId)));
             SecKillCandidate candidate = new SecKillCandidate(benefitId, name, itemId, strategyType,
-                    parsePositive(MemberBenefitIdMap.getPoint(benefitId)), yuan, grabHour);
-            if (MemberGrabRules.fallbackEligible(MemberBenefitIdMap.getGrabHour(benefitId), false)) {
+                    parsePositive(MemberBenefitIdMap.getPoint(benefitId)), yuan, hours);
+            if (hours.length == 0) {
                 unknownHourItems.add(candidate);
             } else {
                 secKillCandidates.add(candidate);

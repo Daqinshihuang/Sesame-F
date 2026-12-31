@@ -48,15 +48,19 @@ public class MemberBenefit extends IdAndName {
             if (rawName == null || rawName.trim().isEmpty()) {
                 rawName = benefitId;
             }
+            // 用户在配置页选过的场次优先展示，没选过才显示服务端开抢整点
+            String chosen = MemberBenefitIdMap.getChosenHours(benefitId);
+            String hoursRaw = chosen == null || chosen.isEmpty() ? grabHour : chosen;
             list.add(new MemberBenefit(benefitId, MemberGrabRules.displayName(
                     rawName,
                     MemberBenefitIdMap.getPoint(benefitId),
                     MemberBenefitIdMap.getYuan(benefitId),
-                    grabHour)));
+                    hoursRaw)));
         }
         // 按开抢整点、积分从低到高排列，同价按名称，方便一屏内比对
         list.sort(Comparator
-                .comparingInt((MemberBenefit b) -> MemberGrabRules.grabHour(MemberBenefitIdMap.getGrabHour(b.id)))
+                .comparingInt((MemberBenefit b) -> MemberGrabRules.earliestHour(
+                        MemberBenefitIdMap.getChosenHours(b.id), MemberBenefitIdMap.getGrabHour(b.id)))
                 .thenComparingInt(b -> parsePoint(MemberBenefitIdMap.getPoint(b.id)))
                 .thenComparing((MemberBenefit b) -> b.name == null ? "" : b.name));
         return list;

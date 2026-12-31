@@ -31,6 +31,60 @@ public final class MemberGrabRules {
     }
 
     /**
+     * 解析场次原文：支持「10」「10,20」「10点/20点」等写法。
+     * <p>「权益列表」「额外兑换」勾选商品后由用户选择 10 点 / 20 点，原文就按这个格式落盘；
+     * 只保留 1~23 的合法整点并去重升序，非法内容一律忽略。
+     */
+    public static java.util.List<Integer> parseHours(String raw) {
+        java.util.List<Integer> hours = new java.util.ArrayList<>();
+        if (raw == null) {
+            return hours;
+        }
+        for (String part : raw.split("[,，;；/、\\s]+")) {
+            String text = part.trim().replace("点", "");
+            if (text.isEmpty()) {
+                continue;
+            }
+            int hour = grabHour(text);
+            if (hour > 0 && !hours.contains(hour)) {
+                hours.add(hour);
+            }
+        }
+        java.util.Collections.sort(hours);
+        return hours;
+    }
+
+    /** 场次文案：「10点」/「10点/20点」；没有任何有效场次时返回空串。 */
+    public static String hoursText(String raw) {
+        StringBuilder text = new StringBuilder();
+        for (Integer hour : parseHours(raw)) {
+            if (text.length() > 0) {
+                text.append('/');
+            }
+            text.append(hour).append('点');
+        }
+        return text.toString();
+    }
+
+    /** 该商品实际参与的场次：用户勾选的优先，没勾过才回落到服务端开抢整点。 */
+    public static java.util.List<Integer> candidateHours(String chosenHours, String grabHour) {
+        java.util.List<Integer> hours = parseHours(chosenHours);
+        return hours.isEmpty() ? parseHours(grabHour) : hours;
+    }
+
+    /** 最早场次（没有有效场次时返回 0），供「未开抢就别发请求」的判断使用。 */
+    public static int earliestHour(String chosenHours, String grabHour) {
+        java.util.List<Integer> hours = candidateHours(chosenHours, grabHour);
+        return hours.isEmpty() ? 0 : hours.get(0);
+    }
+
+    /** 最早场次原文（如 "10"）；没有有效场次时返回空串，交给 notStartedYet / grabHour 当「不限整点」。 */
+    public static String effectiveHour(String chosenHours, String grabHour) {
+        int hour = earliestHour(chosenHours, grabHour);
+        return hour > 0 ? String.valueOf(hour) : "";
+    }
+
+    /**
      * 是否收录进「权益列表」。
      *
      * <p>服务端的 benefitSearchV2 已经不再返回 grabHour（响应里连 hour 相关字段都没有），
@@ -107,16 +161,16 @@ public final class MemberGrabRules {
     public static String displayName(String name, String point, String yuan, String grabHour) {
         String title = name == null || name.trim().isEmpty() ? "" : name.trim();
         String price = priceText(point, yuan);
-        int hour = grabHour(grabHour);
+        String hours = hoursText(grabHour);
         StringBuilder suffix = new StringBuilder();
         if (!price.isEmpty()) {
             suffix.append(price);
         }
-        if (hour > 0) {
+        if (!hours.isEmpty()) {
             if (suffix.length() > 0) {
                 suffix.append(" · ");
             }
-            suffix.append(hour).append("点");
+            suffix.append(hours);
         }
         return suffix.length() == 0 ? title : title + "（" + suffix + "）";
     }

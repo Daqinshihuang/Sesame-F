@@ -108,6 +108,14 @@ public class AntMember extends BaseAntMember {
     /** 游戏中心宝箱每日上限（首页 {@code taskModule.dailyTaskCertCntUpperLimit} 的兜底值）。 */
     private static final int GAME_CENTER_CERT_LIMIT = 30;
 
+    /** 「会员任务丨新旧切换」的当日标记：一侧确认无待做任务后置位，两侧都置位就当天停手。 */
+    private static final String FLAG_SWITCH_NEW_DONE = "MemberTaskSwitch::newDone";
+    private static final String FLAG_SWITCH_LEGACY_DONE = "MemberTaskSwitch::legacyDone";
+    private static final String FLAG_SWITCH_BOTH_DONE = "MemberTaskSwitch::bothDone";
+    /** 每天最多来回切几次：防止两侧都判「做完」时反复翻面 */
+    private static final String INT_SWITCH_TIMES = "MemberTaskSwitch::times";
+    private static final int MAX_SWITCH_PER_DAY = 4;
+
     @Override
     public String getName() {
         return "会员";
@@ -126,6 +134,12 @@ public class AntMember extends BaseAntMember {
     private BooleanModelField enableAdTask;
     private BooleanModelField AutoAntMemberAdTaskList;
     private SelectModelField AntMemberAdTaskList;
+
+    /**
+     * 会员任务丨新旧切换：打开后新版与旧版互斥，同一时间只跑一侧；
+     * 一侧今日无待做任务后自动切到另一侧，两侧都做完就当天停手。
+     */
+    private BooleanModelField memberTaskAutoSwitch;
 
     private BooleanModelField memberSign;
     private SelectModelField memberPointExchangeBenefitList;
@@ -200,6 +214,9 @@ public class AntMember extends BaseAntMember {
     @Override
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
+        // 新旧两侧互斥：开关本身不绑定依赖，避免用户同时打开后两边各跑一遍
+        modelFields.addField(memberTaskAutoSwitch = new BooleanModelField("memberTaskAutoSwitch", "会员任务丨新旧切换", false)
+                .setDescription("打开后新版与旧版会员任务互斥：只启用一侧，一侧今日做完自动切到另一侧，不会同时开启"));
         modelFields.addField(AntMemberTask = new BooleanModelField("AntMemberTask", "会员任务（新版）", false));
         modelFields.addField(AutoAntMemberTaskList = new BooleanModelField("AutoAntMemberTaskList", "会员任务（新版） | 自动黑名单", true).setDependsOn("AntMemberTask"));
         modelFields.addField(AntMemberTaskList = new SelectModelField("AntMemberTaskList", "会员任务（新版） | 黑名单列表", new LinkedHashSet<>(), AlipayAntMemberTaskList::getList).setDependsOn("AutoAntMemberTaskList"));
@@ -304,12 +321,34 @@ public class AntMember extends BaseAntMember {
                 runWishCamp();
             }
             
-            if (AntMemberTask.getValue() || enableAdTask.getValue()) {
+            boolean autoSwitch = Boolean.TRUE.equals(memberTaskAutoSwitch.getValue());
+            if (autoSwitch) {
+                normalizeMemberTaskSwitch();
+            }
+            boolean runNewTask = Boolean.TRUE.equals(AntMemberTask.getValue());
+            boolean runLegacyTask = Boolean.TRUE.equals(enableAdTask.getValue());
+            if (runNewTask || runLegacyTask) {
                 if (!hasFlag("MemberTask::queryPointCertDone")) {
                     if (queryPointCert(1, 8)) {
                         flagDay("MemberTask::queryPointCertDone");
                     }
                 }
+            }
+            if (runLegacyTask && Boolean.TRUE.equals(AutoAntMemberAdTaskList.getValue())) {
+                // 旧版候选项与旧版黑名单：与新版列表分开维护，互不覆盖
+                Set<String> blackList = MessageUtil.presetBlackList("AntMember", "AntMemberAdTaskList");
+                Set<String> whiteList = new LinkedHashSet<>();
+                whiteList.add("会员签到");
+                whiteList.add("会员积分");
+                whiteList.add("游戏中心");
+                whiteList.add("黄金票");
+                whiteList.add("福利金");
+                whiteList.add("网商银行");
+                whiteList.add("蚂蚁积分");
+                whiteList.add("攒积分");
+                MessageUtil.syncTaskBlackList("会员任务（旧版）", "AntMemberAdTaskList", blackList, whiteList, AntMemberAdTaskList);
+            }
+            if (runNewTask) {
                 // 新版会员任务：统一任务列表（含浏览、游戏、广告任务），旧版黑名单条目一并生效
                 Set<String> memberBlacklist = new LinkedHashSet<>();
                 if (AntMemberTaskList.getValue() != null) {
@@ -318,23 +357,19 @@ public class AntMember extends BaseAntMember {
                 if (AntMemberAdTaskList.getValue() != null) {
                     memberBlacklist.addAll(AntMemberAdTaskList.getValue());
                 }
-                runMemberTaskList(memberBlacklist);
-            }
-            if (enableAdTask.getValue()) {
-                // 只维护「会员任务（旧版）」的候选项；执行统一走上面的新版列表，
-                // 旧版跑批会重复申请/上报同一批任务且不受预算与节拍约束，已停用
-                if (AutoAntMemberAdTaskList.getValue()) {
-                    Set<String> blackList = MessageUtil.presetBlackList("AntMember", "AntMemberAdTaskList");
-                    Set<String> whiteList = new LinkedHashSet<>();
-                    whiteList.add("会员签到");
-                    whiteList.add("会员积分");
-                    whiteList.add("游戏中心");
-                    whiteList.add("黄金票");
-                    whiteList.add("福利金");
-                    whiteList.add("网商银行");
-                    whiteList.add("蚂蚁积分");
-                    whiteList.add("攒积分");
-                    MessageUtil.syncTaskBlackList("会员任务（旧版）", "AntMemberAdTaskList", blackList, whiteList, AntMemberAdTaskList);
+                if (!autoSwitch || !hasFlag(FLAG_SWITCH_NEW_DONE)) {
+                    if (runMemberTaskList(memberBlacklist) && autoSwitch) {
+                        switchMemberTaskSide(true);
+                    }
+                }
+            } else if (runLegacyTask) {
+                // 旧版会员任务：重构前的接口与浏览上报流程，黑名单单独一份
+                Set<String> legacyBlacklist = AntMemberAdTaskList.getValue() == null
+                        ? new LinkedHashSet<>() : AntMemberAdTaskList.getValue();
+                if (!autoSwitch || !hasFlag(FLAG_SWITCH_LEGACY_DONE)) {
+                    if (runLegacyMemberTaskList(legacyBlacklist) && autoSwitch) {
+                        switchMemberTaskSide(false);
+                    }
                 }
             }
             
@@ -452,6 +487,54 @@ public class AntMember extends BaseAntMember {
             recordOutcome(MemberResultPolicy.Outcome.RETRYABLE);
             paceSleep();
             return null;
+        }
+    }
+
+    /** 会员任务丨新旧切换：两侧互斥，打开后只保留一侧；都关着时默认启用新版。 */
+    private void normalizeMemberTaskSwitch() {
+        boolean newOn = Boolean.TRUE.equals(AntMemberTask.getValue());
+        boolean legacyOn = Boolean.TRUE.equals(enableAdTask.getValue());
+        if (newOn && legacyOn) {
+            enableAdTask.setObjectValue(false);
+            saveMemberTaskSwitch("新旧互斥，已自动关闭旧版会员任务");
+        } else if (!newOn && !legacyOn) {
+            AntMemberTask.setObjectValue(true);
+            saveMemberTaskSwitch("两侧都未开启，已自动启用新版会员任务");
+        }
+    }
+
+    /**
+     * 一侧今日已无待做任务：翻到另一侧并落盘。
+     * <p>两侧都已完成就不再翻面，避免同一批列表被反复取数；切换次数也有当日上限。
+     */
+    private void switchMemberTaskSide(boolean finishedNew) {
+        flagDay(finishedNew ? FLAG_SWITCH_NEW_DONE : FLAG_SWITCH_LEGACY_DONE);
+        boolean otherDone = hasFlag(finishedNew ? FLAG_SWITCH_LEGACY_DONE : FLAG_SWITCH_NEW_DONE);
+        if (otherDone) {
+            if (!hasFlag(FLAG_SWITCH_BOTH_DONE)) {
+                flagDay(FLAG_SWITCH_BOTH_DONE);
+                Log.record("会员任务丨新旧切换✅新版与旧版今日均已完成，不再切换");
+            }
+            return;
+        }
+        int times = Status.getIntFlagToday(INT_SWITCH_TIMES);
+        if (times >= MAX_SWITCH_PER_DAY) {
+            Log.i(TAG, "会员任务丨新旧切换⏭️今日已切换" + times + "次，停止自动切换");
+            return;
+        }
+        String finished = finishedNew ? "新版" : "旧版";
+        String next = finishedNew ? "旧版" : "新版";
+        AntMemberTask.setObjectValue(!finishedNew);
+        enableAdTask.setObjectValue(finishedNew);
+        Status.setIntFlagToday(INT_SWITCH_TIMES, times + 1);
+        saveMemberTaskSwitch(finished + "今日已完成，自动切到" + next);
+    }
+
+    private void saveMemberTaskSwitch(String message) {
+        if (ConfigV2.save(UserIdMap.getCurrentUid(), false)) {
+            Log.record("会员任务丨新旧切换🔁" + message);
+        } else {
+            Log.record("会员任务丨新旧切换⚠️" + message + "，但配置保存失败");
         }
     }
 

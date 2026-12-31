@@ -294,6 +294,9 @@ fun SelectionEditContent(
     var counts by remember {
         mutableStateOf(selectedIds.associateWith { initialCounts[it] ?: defaultCount })
     }
+    // 勾选商品后弹出的场次选择框（10 点 / 20 点）；确认后写入权益库并刷新卡片上的场次文案
+    var hourDialogTarget by remember { mutableStateOf<IdAndName?>(null) }
+    var hoursVersion by remember { mutableStateOf(0) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     // 仅看已选：长列表里快速确认已勾选范围
     var onlySelected by rememberSaveable { mutableStateOf(false) }
@@ -316,7 +319,7 @@ fun SelectionEditContent(
         options.filter { opt ->
             if (isMemberBenefitList && category != "全部") {
                 if (category == "限时抢兑") {
-                    if (MemberGrabRules.grabHour(MemberBenefitIdMap.getGrabHour(opt.id)) <= 0) return@filter false
+                    if (MemberGrabRules.parseHours(benefitHoursRaw(opt.id)).isEmpty()) return@filter false
                 } else if (categories[opt.id] != category) return@filter false
             }
             if (onlySelected && opt.id !in sel) return@filter false
@@ -346,7 +349,7 @@ fun SelectionEditContent(
     fun selectAllVisible() {
         val candidates = if (isMemberBenefitList) {
             filteredOptions.filter {
-                MemberGrabRules.grabHour(MemberBenefitIdMap.getGrabHour(it.id)) > 0
+                MemberGrabRules.parseHours(benefitHoursRaw(it.id)).isNotEmpty()
             }
         } else {
             filteredOptions
@@ -650,6 +653,8 @@ fun SelectionEditContent(
                 ) {
                     items(count = sortedOptions.size, key = { idx -> sortedOptions[idx].id }) { idx ->
                         val opt = sortedOptions[idx]
+                        // hoursVersion 变化时重建卡片，让刚确认的 10/20 点立刻显示在价格行里
+                        key(opt.id, hoursVersion) {
                         SwipeRevealRow(
                             rowKey = opt.id,
                             revealedKey = revealedBenefitId,
@@ -660,7 +665,13 @@ fun SelectionEditContent(
                                 option = opt,
                                 checked = sel.contains(opt.id),
                                 onToggle = {
-                                    sel = if (sel.contains(opt.id)) sel - opt.id else sel + opt.id
+                                    if (sel.contains(opt.id)) {
+                                        sel = sel - opt.id
+                                    } else {
+                                        // 勾选商品后先选场次：10 点 / 20 点可多选
+                                        sel = sel + opt.id
+                                        hourDialogTarget = opt
+                                    }
                                     dirty = true
                                 },
                                 onExchange = {
@@ -681,6 +692,7 @@ fun SelectionEditContent(
                                     }
                                 }
                             )
+                        }
                         }
                     }
                     if (sortedOptions.isEmpty()) {
@@ -800,6 +812,37 @@ fun SelectionEditContent(
         )
     }
 
+    hourDialogTarget?.let { target ->
+        BenefitHourDialog(
+            title = "选择场次",
+            productName = MemberBenefitIdMap.getRealName(target.id) ?: target.name.substringBefore("（"),
+            initial = remember(target.id) {
+                val chosen = MemberBenefitIdMap.getChosenHours(target.id)
+                val raw = if (chosen.isNullOrEmpty()) {
+                    MemberBenefitIdMap.getGrabHour(target.id)
+                } else {
+                    chosen
+                }
+                MemberGrabRules.parseHours(raw).toSet()
+            },
+            onDismiss = { hourDialogTarget = null },
+            onConfirm = { hours ->
+                MemberBenefitIdMap.setChosenHours(target.id, hours.sorted().joinToString(","))
+                MemberBenefitIdMap.saveChosenHours(userId ?: "")
+                hourDialogTarget = null
+                hoursVersion++
+                ToastUtil.show(
+                    activity,
+                    if (hours.isEmpty()) {
+                        "已勾选，未指定场次：按服务端开抢整点"
+                    } else {
+                        "已设置场次 " + hours.sorted().joinToString("/") { "$it 点" }
+                    }
+                )
+            }
+        )
+    }
+
     if (searchDialogVisible) {
         MemberBenefitSearchDialog(
             // 与截图一致：「会员积分 | 额外兑换(名称)」
@@ -914,7 +957,13 @@ private fun BenefitThumb(url: String?, modifier: Modifier = Modifier) {
     }
 }
 
-/** 权益卡片的计价文案：「19999积分 + 1元 · 10点」/「99积分」/「1元」。 */
+/** 权益商品实际参与的场次原文：用户勾选的 10/20 点优先，没选过才回落到服务端开抢整点。 */
+private fun benefitHoursRaw(benefitId: String): String {
+    val chosen = MemberBenefitIdMap.getChosenHours(benefitId)
+    return if (chosen.isNullOrEmpty()) MemberBenefitIdMap.getGrabHour(benefitId) else chosen
+}
+
+/** 权益卡片的计价文案：「19999积分 + 1元 · 10点/20点」/「99积分」/「1元」。 */
 private fun benefitPriceText(benefitId: String): String {
     val point = MemberBenefitIdMap.getPoint(benefitId)
     val yuan = MemberBenefitIdMap.getYuan(benefitId)
@@ -927,13 +976,82 @@ private fun benefitPriceText(benefitId: String): String {
         yuan.isNotEmpty() -> "${yuan}元"
         else -> ""
     }
-    // 卡片不再显示带价格的展示名，开抢整点要单独补回来，否则权益列表看不出哪些是 10/20 点秒杀
-    val hour = MemberGrabRules.grabHour(MemberBenefitIdMap.getGrabHour(benefitId))
+    // 卡片不再显示带价格的展示名，场次要单独补回来，否则权益列表看不出哪些是 10/20 点秒杀
+    val hours = MemberGrabRules.hoursText(benefitHoursRaw(benefitId))
     return when {
-        price.isEmpty() && hour <= 0 -> ""
-        hour <= 0 -> price
-        price.isEmpty() -> "${hour}点"
-        else -> "$price · ${hour}点"
+        price.isEmpty() && hours.isEmpty() -> ""
+        hours.isEmpty() -> price
+        price.isEmpty() -> hours
+        else -> "$price · $hours"
+    }
+}
+
+/**
+ * 勾选商品后的场次弹框：10 点 / 20 点可多选。
+ * <p>只影响该商品的秒杀场次，不改变全局「10 点 / 20 点」开关；都不勾时按服务端开抢整点。
+ */
+@Composable
+private fun BenefitHourDialog(
+    title: String,
+    productName: String,
+    initial: Set<Int>,
+    onDismiss: () -> Unit,
+    onConfirm: (Set<Int>) -> Unit
+) {
+    var ten by remember { mutableStateOf(10 in initial) }
+    var twenty by remember { mutableStateOf(20 in initial) }
+    Dialog(onDismissRequest = onDismiss) {
+        GlassDialogCard(contentPadding = PaddingValues(18.dp)) {
+            Text(
+                text = title,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                color = MiuixTheme.colorScheme.onBackground
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = productName,
+                fontSize = 13.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(10.dp))
+            CheckboxPreference(
+                title = "10 点",
+                checked = ten,
+                onCheckedChange = { ten = it }
+            )
+            CheckboxPreference(
+                title = "20 点",
+                checked = twenty,
+                onCheckedChange = { twenty = it }
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "不勾选则按服务端开抢整点执行",
+                fontSize = 12.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            )
+            Spacer(Modifier.height(14.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                GlassPillButton(text = "取消", onClick = onDismiss)
+                GlassPillButton(
+                    text = "确定",
+                    onClick = {
+                        val picked = linkedSetOf<Int>()
+                        if (ten) picked.add(10)
+                        if (twenty) picked.add(20)
+                        onConfirm(picked)
+                    },
+                    emphasized = true
+                )
+            }
+        }
     }
 }
 

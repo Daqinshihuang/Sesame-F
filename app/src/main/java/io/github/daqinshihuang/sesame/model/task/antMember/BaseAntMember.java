@@ -50,9 +50,22 @@ public abstract class BaseAntMember extends ModelTask {
     }
 
     private static final String AUX_TAG = "BaseAntMember";
-    private static final String LABEL = "会员任务（新版）";
+    private static final String LABEL_NEW = "会员任务（新版）";
+    private static final String LABEL_LEGACY = "会员任务（旧版）";
     private static final String SOURCE_MAIN = "main";
     private static final String SOURCE_WELFARE = "welfare";
+
+    /**
+     * 当前这一轮跑的是新版还是旧版。
+     * <p>两侧的日志前缀、轮内去重键、当日冷却键、自动拉黑列表都要分开，
+     * 否则旧版会复用新版的「本轮已处理」「今日已确认失败」结论，两边互相误伤。
+     */
+    private String sideLabel = LABEL_NEW;
+    private String sideKey = "memberv2";
+    private String blackListField = "AntMemberTaskList";
+    private String blackListTitle = LABEL_NEW;
+    /** true 表示本轮走旧版接口（signPageTaskList / queryAllStatusTaskList） */
+    private boolean legacySide;
 
     /** 列表结果进程内缓存：主列表与限时福利共享同一次取数 */
     private static final long CACHE_TTL_MS = 60_000L;
@@ -75,8 +88,6 @@ public abstract class BaseAntMember extends ModelTask {
     private static final String INT_FETCH_COOLDOWN = "MemberTaskV2::listCooldownUntilSec";
     private static final String INT_EMPTY_COOLDOWN = "MemberTaskV2::emptyCooldownUntilSec";
     private static final String INT_WELFARE_COOLDOWN = "MemberTaskV2::welfareCooldownUntilSec";
-    private static final String KEY_TASK_COOLDOWN = "MemberTaskV2::taskCd::";
-    private static final String KEY_AD_DONE = "MemberTaskV2::adDone::";
 
     /** 1009 连续命中次数：只用于计算冷却阶梯，成功后清零；不写当日失败标记 */
     private static final String INT_LIST_RISK_HITS = "MemberTaskV2::listRiskHits";
@@ -84,9 +95,22 @@ public abstract class BaseAntMember extends ModelTask {
     private static final Pattern PASS_COUNT_PATTERN =
             Pattern.compile("(?:通过|通|过|闯)\\s*(\\d+)\\s*关");
 
+    // 旧版（重构前的 h5 接口）取数标记：与新版各自独立，一侧被限流不会拖停另一侧
+    private static final String FLAG_LIST_RISK_V1 = "MemberTaskV1::listRiskBlocked";
+    private static final String FLAG_LIST_FAILED_V1 = "MemberTaskV1::listFetchFailed";
+    private static final String INT_FETCH_FAIL_V1 = "MemberTaskV1::listFetchFailCount";
+    private static final String INT_FETCH_COOLDOWN_V1 = "MemberTaskV1::listCooldownUntilSec";
+    private static final String INT_EMPTY_COOLDOWN_V1 = "MemberTaskV1::emptyCooldownUntilSec";
+    private static final String INT_WELFARE_COOLDOWN_V1 = "MemberTaskV1::welfareCooldownUntilSec";
+    private static final String INT_LIST_RISK_HITS_V1 = "MemberTaskV1::listRiskHits";
+    private static final String INT_WELFARE_RISK_HITS_V1 = "MemberTaskV1::welfareRiskHits";
+
     private static String cacheUid = "";
     private static long cacheAtMs = 0L;
     private static ListResult cachedResult;
+    private static String legacyCacheUid = "";
+    private static long legacyCacheAtMs = 0L;
+    private static ListResult legacyCachedResult;
 
     /** 解析后的任务条目（兼容 taskConfigInfo 与 simpleTaskConfig 两套结构） */
     static final class TaskItem {
@@ -256,30 +280,92 @@ public abstract class BaseAntMember extends ModelTask {
         return true;
     }
 
-    /** 会员任务统一入口：合并会员任务与广告任务，共用一次列表取数。 */
-    protected void runMemberTaskList(Set<String> blacklist) {
+    /**
+     * 新版会员任务统一入口：合并会员任务与广告任务（新接口），共用一次列表取数。
+     *
+     * @return 今日是否已无待做任务（供「会员任务丨新旧切换」判断是否翻到旧版）
+     */
+    protected boolean runMemberTaskList(Set<String> blacklist) {
+        useNewSide();
         ListResult res = fetchTaskList(false);
         if (res.risk) {
-            logOnceResult("memberv2::risk", LABEL + "⏭️任务列表被平台限流，本轮暂停");
-            return;
+            logOnceResult(sideKey + "::risk", sideLabel + "⏭️任务列表被平台限流，本轮暂停");
+            return false;
         }
         if (res.failedAllDay) {
-            logOnceResult("memberv2::failall", LABEL + "⏭️任务列表连续获取失败，今日暂停");
-            return;
+            logOnceResult(sideKey + "::failall", sideLabel + "⏭️任务列表连续获取失败，今日暂停");
+            return false;
         }
         if (!res.ok) {
-            return;
+            return false;
         }
         try {
-            processTasks(res, blacklist);
+            return processTasks(res, blacklist);
         } catch (TaskCancelledException e) {
             throw e;
         } catch (Throwable t) {
             Log.err(TAG, "runMemberTaskList err:", t);
+            return false;
         }
     }
 
-    private void processTasks(ListResult res, Set<String> blacklist) {
+    /**
+     * 旧版会员任务入口：走重构前的 signPageTaskList / queryAllStatusTaskList，
+     * 沿用同一套预算、节拍、轮内守卫与黑名单，只是取数接口与黑名单列表分开。
+     *
+     * @return 今日是否已无待做任务（供「会员任务丨新旧切换」判断是否翻回新版）
+     */
+    protected boolean runLegacyMemberTaskList(Set<String> blacklist) {
+        useLegacySide();
+        ListResult res = fetchLegacyTaskList(false);
+        if (res.risk) {
+            logOnceResult(sideKey + "::risk", sideLabel + "⏭️任务列表被平台限流，本轮暂停");
+            return false;
+        }
+        if (res.failedAllDay) {
+            logOnceResult(sideKey + "::failall", sideLabel + "⏭️任务列表连续获取失败，今日暂停");
+            return false;
+        }
+        if (!res.ok) {
+            return false;
+        }
+        try {
+            return processTasks(res, blacklist);
+        } catch (TaskCancelledException e) {
+            throw e;
+        } catch (Throwable t) {
+            Log.err(TAG, "runLegacyMemberTaskList err:", t);
+            return false;
+        }
+    }
+
+    private void useNewSide() {
+        sideLabel = LABEL_NEW;
+        sideKey = "memberv2";
+        blackListField = "AntMemberTaskList";
+        blackListTitle = LABEL_NEW;
+        legacySide = false;
+    }
+
+    private void useLegacySide() {
+        sideLabel = LABEL_LEGACY;
+        sideKey = "memberv1";
+        blackListField = "AntMemberAdTaskList";
+        blackListTitle = LABEL_LEGACY;
+        legacySide = true;
+    }
+
+    /** 同一条任务在两个列表重复出现时只处理一次：去重 key 带侧别，新旧互不干扰。 */
+    private String taskCooldownKey(String name) {
+        return sideKey + "::taskCd::" + name;
+    }
+
+    private String adDoneKey(String name) {
+        return sideKey + "::adDone::" + name;
+    }
+
+    /** @return 今日是否已无待做任务 */
+    private boolean processTasks(ListResult res, Set<String> blacklist) {
         if (!res.nonBrowseCategories.isEmpty()) {
             for (JSONObject category : res.nonBrowseCategories) {
                 try {
@@ -296,40 +382,47 @@ public abstract class BaseAntMember extends ModelTask {
         List<TaskItem> ads = new ArrayList<>();
         List<TaskItem> mainBrowse = new ArrayList<>();
         List<TaskItem> welfareBrowse = new ArrayList<>();
+        // 还有待做（含冷却中/本轮已处理）就说明这一侧今天没做完，不能据此切到另一侧
+        boolean pending = false;
         for (TaskItem it : res.tasks) {
             if (it.name.isEmpty()) {
                 continue;
             }
             if (blacklist != null && blacklist.contains(it.name)) {
-                logSkipOnce("memberv2::black::" + it.name, LABEL + "⏭️跳过[" + it.name + "]#在黑名单");
+                logSkipOnce(sideKey + "::black::" + it.name, sideLabel + "⏭️跳过[" + it.name + "]#在黑名单");
                 continue;
             }
             if (isDoneStatus(it.status) || it.isCountReached()) {
                 continue;
             }
             if (isCooling(it, nowSec)) {
+                pending = true;
                 continue;
             }
             String scope = it.adTask ? "adRoute" : "memberBrowse";
             if (!GUARD.claim(scope, it.name + ":" + it.configId)) {
-                logSkipOnce("memberv2::dup::" + it.name, LABEL + "⏭️跳过[" + it.name + "]#本轮已处理");
+                pending = true;
+                logSkipOnce(sideKey + "::dup::" + it.name, sideLabel + "⏭️跳过[" + it.name + "]#本轮已处理");
                 continue;
             }
             if (it.adTask) {
-                if (Status.hasFlagToday(KEY_AD_DONE + it.name)) {
+                if (Status.hasFlagToday(adDoneKey(it.name))) {
                     continue;
                 }
+                pending = true;
                 ads.add(it);
                 continue;
             }
             if (it.gameTask) {
+                pending = true;
                 games.add(it);
                 continue;
             }
             if (!isBrowseBusiness(it.targetBusiness)) {
-                logSkipOnce("memberv2::biz::" + it.name, LABEL + "⏭️跳过[" + it.name + "]#非浏览类任务");
+                logSkipOnce(sideKey + "::biz::" + it.name, sideLabel + "⏭️跳过[" + it.name + "]#非浏览类任务");
                 continue;
             }
+            pending = true;
             if (SOURCE_WELFARE.equals(it.source)) {
                 welfareBrowse.add(it);
             } else {
@@ -343,32 +436,34 @@ public abstract class BaseAntMember extends ModelTask {
 
         for (TaskItem it : adTodo) {
             if (Thread.currentThread().isInterrupted() || PACER.isStopped()) {
-                return;
+                return !pending;
             }
-            doAdTask(it, LABEL);
+            doAdTask(it, sideLabel);
         }
         Map<TaskItem, Integer> submitted = new LinkedHashMap<>();
-        runMemberGameTasks(gameTodo, submitted, nowSec);
-        if (!welfareTodo.isEmpty() && batchApply(welfareTodo, LABEL)) {
-            runBrowseExec(welfareTodo, submitted, nowSec);
+        runMemberGameTasks(gameTodo, submitted, nowSec, sideLabel);
+        if (!welfareTodo.isEmpty() && batchApply(welfareTodo, sideLabel)) {
+            runBrowseExec(welfareTodo, submitted, nowSec, sideLabel);
         }
-        if (!mainTodo.isEmpty() && applyOneByOne(mainTodo, LABEL)) {
-            runBrowseExec(mainTodo, submitted, nowSec);
+        if (!mainTodo.isEmpty() && applyOneByOne(mainTodo, sideLabel)) {
+            runBrowseExec(mainTodo, submitted, nowSec, sideLabel);
         }
         if (!submitted.isEmpty()) {
-            verifySubmitted(submitted);
+            verifySubmitted(submitted, sideLabel);
         }
+        return !pending;
     }
 
-    private static boolean isCooling(TaskItem it, long nowSec) {
+    private boolean isCooling(TaskItem it, long nowSec) {
         return !PerformanceMode.isCooldownOff()
-                && Status.getIntFlagToday(KEY_TASK_COOLDOWN + it.name) > nowSec;
+                && Status.getIntFlagToday(taskCooldownKey(it.name)) > nowSec;
     }
 
-    private void runMemberGameTasks(List<TaskItem> todo, Map<TaskItem, Integer> submitted, long nowSec) {
+    private void runMemberGameTasks(List<TaskItem> todo, Map<TaskItem, Integer> submitted,
+                                    long nowSec, String label) {
         for (TaskItem it : todo) {
             if (Thread.currentThread().isInterrupted()
-                    || (!PerformanceMode.isRiskControlOff() && Status.hasFlagToday(FLAG_LIST_RISK))) {
+                    || (!PerformanceMode.isRiskControlOff() && Status.hasFlagToday(listRiskFlag()))) {
                 return;
             }
             String channel = it.channel == null || it.channel.isEmpty() ? null : it.channel;
@@ -380,7 +475,7 @@ public abstract class BaseAntMember extends ModelTask {
                 game = GameTask.resolveFromTitle(it.appId, channel, it.name);
             }
             if (game == null) {
-                logSkipOnce("memberv2::gameUnknown::" + it.name, LABEL + "⏭️跳过[" + it.name + "]#未识别游戏");
+                logSkipOnce(sideKey + "::gameUnknown::" + it.name, label + "⏭️跳过[" + it.name + "]#未识别游戏");
                 continue;
             }
             List<String> actions = GameTask.guessActions(game, it.name);
@@ -393,7 +488,7 @@ public abstract class BaseAntMember extends ModelTask {
             int done = 0;
             for (int i = 0; i < need; i++) {
                 if (Thread.currentThread().isInterrupted()
-                        || (!PerformanceMode.isRiskControlOff() && Status.hasFlagToday(FLAG_LIST_RISK))) {
+                        || (!PerformanceMode.isRiskControlOff() && Status.hasFlagToday(listRiskFlag()))) {
                     break;
                 }
                 boolean ok = GameTask.reportSingleAction(game, channel, action);
@@ -401,7 +496,7 @@ public abstract class BaseAntMember extends ModelTask {
                     break;
                 }
                 done++;
-                Log.i(TAG, LABEL + "游戏上报已提交[" + it.name + "]#" + action + "(" + (i + 1) + "/" + need + ")");
+                Log.i(TAG, label + "游戏上报已提交[" + it.name + "]#" + action + "(" + (i + 1) + "/" + need + ")");
                 if (i + 1 < need) {
                     TimeUtil.sleep(1800L + (long) (Math.random() * 1200L));
                 }
@@ -414,9 +509,10 @@ public abstract class BaseAntMember extends ModelTask {
         }
     }
 
-    private void runBrowseExec(List<TaskItem> todo, Map<TaskItem, Integer> submitted, long nowSec) {
+    private void runBrowseExec(List<TaskItem> todo, Map<TaskItem, Integer> submitted,
+                               long nowSec, String label) {
         for (TaskItem it : todo) {
-            if (!PerformanceMode.isRiskControlOff() && Status.hasFlagToday(FLAG_LIST_RISK)) {
+            if (!PerformanceMode.isRiskControlOff() && Status.hasFlagToday(listRiskFlag())) {
                 break;
             }
             int remaining = it.remainingTimes();
@@ -432,13 +528,13 @@ public abstract class BaseAntMember extends ModelTask {
                     break;
                 }
                 if (!GUARD.tryRequest()) {
-                    Log.i(TAG, LABEL + "本轮请求预算已达上限，停止[" + it.name + "]后续次数");
+                    Log.i(TAG, label + "本轮请求预算已达上限，停止[" + it.name + "]后续次数");
                     aborted = true;
                     break;
                 }
                 String[] spec = splitBrowseBusiness(it.targetBusiness);
                 if (spec == null) {
-                    Log.i(TAG, LABEL + "⏭️跳过[" + it.name + "]#浏览参数无效");
+                    Log.i(TAG, label + "⏭️跳过[" + it.name + "]#浏览参数无效");
                     break;
                 }
                 JSONObject jo;
@@ -457,22 +553,22 @@ public abstract class BaseAntMember extends ModelTask {
                 paceSleep();
                 if (isSuccess(jo)) {
                     done++;
-                    Log.i(TAG, LABEL + "浏览上报已提交[" + it.name + "](" + (i + 1) + "/" + times + ")");
+                    Log.i(TAG, label + "浏览上报已提交[" + it.name + "](" + (i + 1) + "/" + times + ")");
                     continue;
                 }
                 if (isRiskControl(jo)) {
                     markRisk();
-                    logOnceResult("memberv2::risk", LABEL + "⏭️任务上报被平台限流，暂停本次上报");
+                    logOnceResult(sideKey + "::risk", label + "⏭️任务上报被平台限流，暂停本次上报");
                     aborted = !PerformanceMode.isRiskControlOff();
                     break;
                 }
                 if (MessageUtil.isRetryable(jo) || MessageUtil.isServerBusy(jo)) {
-                    Log.i(TAG, LABEL + "⏭️上报暂不可用[" + it.name + "]");
+                    Log.i(TAG, label + "⏭️上报暂不可用[" + it.name + "]");
                     setTaskCooldown(it.name, nowSec);
                     break;
                 }
-                Log.i(TAG, LABEL + "⏭️上报未成功[" + it.name + "]#" + StringUtil.truncate(jo.toString(), 160));
-                MessageUtil.checkResultCodeAndMarkTaskBlackList("AntMemberTaskList", it.name, jo);
+                Log.i(TAG, label + "⏭️上报未成功[" + it.name + "]#" + StringUtil.truncate(jo.toString(), 160));
+                MessageUtil.checkResultCodeAndMarkTaskBlackList(blackListField, it.name, jo);
                 setTaskCooldown(it.name, nowSec);
                 break;
             }
@@ -534,7 +630,7 @@ public abstract class BaseAntMember extends ModelTask {
             }
             if (isRiskControl(jo)) {
                 markRisk();
-                logOnceResult("memberv2::risk", label + "⏭️申请任务被平台限流，暂停本次申请");
+                logOnceResult(sideKey + "::risk", label + "⏭️申请任务被平台限流，暂停本次申请");
                 if (!PerformanceMode.isRiskControlOff()) {
                     todo.clear();
                     return false;
@@ -581,7 +677,7 @@ public abstract class BaseAntMember extends ModelTask {
                 }
                 if (isRiskControl(jo)) {
                     markRisk();
-                    logOnceResult("memberv2::risk", label + "⏭️申请任务被平台限流，暂停本次申请");
+                    logOnceResult(sideKey + "::risk", label + "⏭️申请任务被平台限流，暂停本次申请");
                     if (!PerformanceMode.isRiskControlOff()) {
                         todo.clear();
                         return false;
@@ -594,7 +690,7 @@ public abstract class BaseAntMember extends ModelTask {
                     setTaskCooldown(it.name, nowSec);
                 } else {
                     Log.i(TAG, label + "⏭️申请失败[" + it.name + "]#" + StringUtil.truncate(jo.toString(), 160));
-                    MessageUtil.checkResultCodeAndMarkTaskBlackList("AntMemberTaskList", it.name, jo);
+                    MessageUtil.checkResultCodeAndMarkTaskBlackList(blackListField, it.name, jo);
                     setTaskCooldown(it.name, nowSec);
                 }
             } catch (TaskCancelledException e) {
@@ -752,19 +848,18 @@ public abstract class BaseAntMember extends ModelTask {
         return true;
     }
 
-    private void verifySubmitted(Map<TaskItem, Integer> submitted) {
+    private void verifySubmitted(Map<TaskItem, Integer> submitted, String label) {
         long nowSec = System.currentTimeMillis() / 1000L;
-        if ((!PerformanceMode.isRiskControlOff() && Status.hasFlagToday(FLAG_LIST_RISK))
-                || (!PerformanceMode.isCircuitBreakerOff() && Status.hasFlagToday(FLAG_LIST_FAILED))) {
-            Log.i(TAG, LABEL + "列表暂不可用，本轮上报结果留待下轮确认");
+        if (riskBlocked()) {
+            Log.i(TAG, label + "列表暂不可用，本轮上报结果留待下轮确认");
             for (TaskItem it : submitted.keySet()) {
                 setTaskCooldown(it.name, nowSec, it.gameTask ? GAME_TASK_COOLDOWN_SEC : TASK_COOLDOWN_SEC);
             }
             return;
         }
-        ListResult res = fetchTaskList(true);
+        ListResult res = refetchTaskList(true);
         if (!res.ok) {
-            Log.i(TAG, LABEL + "回读列表失败，本轮上报结果留待下轮确认");
+            Log.i(TAG, label + "回读列表失败，本轮上报结果留待下轮确认");
             for (TaskItem it : submitted.keySet()) {
                 setTaskCooldown(it.name, nowSec, it.gameTask ? GAME_TASK_COOLDOWN_SEC : TASK_COOLDOWN_SEC);
             }
@@ -775,11 +870,11 @@ public abstract class BaseAntMember extends ModelTask {
             TaskItem it = e.getKey();
             int times = e.getValue();
             if (isConfirmed(it, times, res)) {
-                logDone(it, times);
+                logDone(it, times, label);
             } else if (it.gameTask) {
                 pendingGames.put(it, times);
             } else {
-                Log.i(TAG, LABEL + "上报待服务端确认[" + it.name + "]");
+                Log.i(TAG, label + "上报待服务端确认[" + it.name + "]");
                 if (res.findTask(it.configId, it.name) != null || times >= it.remainingTimes()) {
                     setTaskCooldown(it.name, nowSec, TASK_COOLDOWN_SEC);
                 }
@@ -787,7 +882,7 @@ public abstract class BaseAntMember extends ModelTask {
         }
         if (!pendingGames.isEmpty()) {
             TimeUtil.sleep(4000L);
-            ListResult late = fetchTaskList(true);
+            ListResult late = refetchTaskList(true);
             boolean lateOk = late != null && late.ok;
             if (lateOk) {
                 res = late;
@@ -796,13 +891,29 @@ public abstract class BaseAntMember extends ModelTask {
                 TaskItem it = e.getKey();
                 int times = e.getValue();
                 if (lateOk && isConfirmed(it, times, res)) {
-                    logDone(it, times);
+                    logDone(it, times, label);
                 } else {
-                    Log.i(TAG, LABEL + "上报待服务端确认[" + it.name + "]");
+                    Log.i(TAG, label + "上报待服务端确认[" + it.name + "]");
                     setTaskCooldown(it.name, nowSec, GAME_TASK_COOLDOWN_SEC);
                 }
             }
         }
+    }
+
+    /** 本轮休息原因：新版/旧版各自一份标记，避免一侧被限流把另一侧也停掉。 */
+    private String listRiskFlag() {
+        return legacySide ? FLAG_LIST_RISK_V1 : FLAG_LIST_RISK;
+    }
+
+    private boolean riskBlocked() {
+        String riskFlag = listRiskFlag();
+        String failFlag = legacySide ? FLAG_LIST_FAILED_V1 : FLAG_LIST_FAILED;
+        return (!PerformanceMode.isRiskControlOff() && Status.hasFlagToday(riskFlag))
+                || (!PerformanceMode.isCircuitBreakerOff() && Status.hasFlagToday(failFlag));
+    }
+
+    private ListResult refetchTaskList(boolean force) {
+        return legacySide ? fetchLegacyTaskList(force) : fetchTaskList(force);
     }
 
     private boolean isConfirmed(TaskItem it, int times, ListResult res) {
@@ -814,9 +925,9 @@ public abstract class BaseAntMember extends ModelTask {
         return allTimes && (res.isHistoryDoneToday(it.configId, it.name) || !res.tasks.isEmpty());
     }
 
-    private void logDone(TaskItem it, int times) {
+    private void logDone(TaskItem it, int times, String label) {
         String reward = it.gameTask ? it.awardPoint : multiplyAward(it.awardPoint, times);
-        Log.other(LABEL + "🎖️完成[" + it.name + "]#获得[" + reward + "积分]");
+        Log.other(label + "🎖️完成[" + it.name + "]#获得[" + reward + "积分]");
     }
 
     private void doAdTask(TaskItem it, String label) {
@@ -824,14 +935,14 @@ public abstract class BaseAntMember extends ModelTask {
             JSONObject extMap = it.lightsAdExtMap;
             if (extMap == null) {
                 Log.i(TAG, label + "⏭️跳过[" + it.name + "]#广告任务缺少扩展参数");
-                MessageUtil.MarkTaskBlackListConfirm("AntMember", "AntMemberTaskList", "会员任务（新版）", it.name);
+                MessageUtil.MarkTaskBlackListConfirm("AntMember", blackListField, blackListTitle, it.name);
                 return;
             }
             String bizId = extMap.optString("bizId", "");
             String adId = extMap.optString("adId", "");
             if (bizId.isEmpty() || adId.isEmpty()) {
                 Log.i(TAG, label + "⏭️跳过[" + it.name + "]#广告任务缺少必要参数");
-                MessageUtil.MarkTaskBlackListConfirm("AntMember", "AntMemberTaskList", "会员任务（新版）", it.name);
+                MessageUtil.MarkTaskBlackListConfirm("AntMember", blackListField, blackListTitle, it.name);
                 return;
             }
             int awardNum = parseIntSafe(it.awardPoint);
@@ -847,7 +958,7 @@ public abstract class BaseAntMember extends ModelTask {
             if (!isSuccess(applyJo)) {
                 if (isRiskControl(applyJo)) {
                     markRisk();
-                    logOnceResult("memberv2::risk", label + "⏭️广告任务被平台限流，今日暂停");
+                    logOnceResult(sideKey + "::risk", label + "⏭️广告任务被平台限流，今日暂停");
                     return;
                 }
                 if (MessageUtil.isRetryable(applyJo) || MessageUtil.isServerBusy(applyJo)) {
@@ -856,7 +967,7 @@ public abstract class BaseAntMember extends ModelTask {
                     return;
                 }
                 Log.i(TAG, label + "⏭️广告任务申请失败[" + it.name + "]#" + StringUtil.truncate(applyJo.toString(), 160));
-                MessageUtil.checkResultCodeAndMarkTaskBlackList("AntMemberTaskList", it.name, applyJo);
+                MessageUtil.checkResultCodeAndMarkTaskBlackList(blackListField, it.name, applyJo);
                 setTaskCooldown(it.name, System.currentTimeMillis() / 1000L);
                 return;
             }
@@ -878,15 +989,15 @@ public abstract class BaseAntMember extends ModelTask {
             if (!isSuccess(finishJo)) {
                 if (isRiskControl(finishJo)) {
                     markRisk();
-                    logOnceResult("memberv2::risk", label + "⏭️广告任务被平台限流，今日暂停");
+                    logOnceResult(sideKey + "::risk", label + "⏭️广告任务被平台限流，今日暂停");
                     return;
                 }
                 Log.i(TAG, label + "⏭️广告任务完成失败[" + it.name + "]#" + StringUtil.truncate(finishJo.toString(), 160));
-                MessageUtil.checkResultCodeAndMarkTaskBlackList("AntMemberTaskList", it.name, finishJo);
+                MessageUtil.checkResultCodeAndMarkTaskBlackList(blackListField, it.name, finishJo);
                 setTaskCooldown(it.name, System.currentTimeMillis() / 1000L);
                 return;
             }
-            Status.flagToday(KEY_AD_DONE + it.name);
+            Status.flagToday(adDoneKey(it.name));
             Log.other(label + "🎖️完成[" + it.name + "]#获得[" + awardNum + "积分]");
         } catch (TaskCancelledException e) {
             throw e;
@@ -970,7 +1081,7 @@ public abstract class BaseAntMember extends ModelTask {
                     paceSleep();
                     if (isRiskControl(welfareJo)) {
                         deferAfterRisk(INT_WELFARE_RISK_HITS, INT_WELFARE_COOLDOWN, "限时福利列表");
-                        logOnceResult("memberv2::welfareRisk", LABEL + "⏭️限时福利列表被平台限流，稍后重试");
+                        logOnceResult(sideKey + "::welfareRisk", LABEL_NEW + "⏭️限时福利列表被平台限流，稍后重试");
                     } else if (isSuccess(welfareJo)) {
                         if (Status.getIntFlagToday(INT_WELFARE_RISK_HITS) > 0) {
                             Status.setIntFlagToday(INT_WELFARE_RISK_HITS, 0);
@@ -1004,6 +1115,144 @@ public abstract class BaseAntMember extends ModelTask {
             }
             return res;
         }
+    }
+
+    /**
+     * 旧版取数：重构前的 h5 接口（signPageTaskList / queryAllStatusTaskList）。
+     * <p>标记、缓存、冷却全部独立：新版被限流时旧版仍可正常取数，反之亦然。
+     */
+    private ListResult fetchLegacyTaskList(boolean force) {
+        String uid = UserIdMap.getCurrentUid();
+        long now = System.currentTimeMillis();
+        synchronized (BaseAntMember.class) {
+            if (!force && legacyCachedResult != null && Objects.equals(legacyCacheUid, uid)
+                    && now - legacyCacheAtMs < CACHE_TTL_MS) {
+                return legacyCachedResult;
+            }
+            if (!PerformanceMode.isRiskControlOff() && Status.hasFlagToday(FLAG_LIST_RISK_V1)) {
+                ListResult r = new ListResult();
+                r.risk = true;
+                return r;
+            }
+            if (!PerformanceMode.isCircuitBreakerOff() && Status.hasFlagToday(FLAG_LIST_FAILED_V1)) {
+                ListResult r = new ListResult();
+                r.failedAllDay = true;
+                return r;
+            }
+            if (!force) {
+                if (isCoolingDown(INT_FETCH_COOLDOWN_V1, LABEL_LEGACY + "任务列表")) {
+                    return new ListResult();
+                }
+                long emptyUntil = Status.getIntFlagToday(INT_EMPTY_COOLDOWN_V1);
+                if (!PerformanceMode.isCooldownOff() && legacyCachedResult != null
+                        && Objects.equals(legacyCacheUid, uid)
+                        && legacyCachedResult.ok && legacyCachedResult.tasks.isEmpty()
+                        && now / 1000L < emptyUntil) {
+                    return legacyCachedResult;
+                }
+            }
+            if (!GUARD.tryRequest("legacyTaskFetch", uid) || !consumeBudget(MemberActionBudget.CAT_TASK_FETCH)) {
+                return new ListResult();
+            }
+            JSONObject mainJo;
+            try {
+                mainJo = ThrottleRetry.call(TAG + " signPageTaskList", AntMemberRpcCall::signPageTaskList);
+            } catch (TaskCancelledException e) {
+                throw e;
+            } catch (Throwable t) {
+                recordOutcome(MemberResultPolicy.Outcome.RETRYABLE);
+                paceSleep();
+                Log.err(TAG, "signPageTaskList err:", t);
+                return force ? new ListResult() : handleLegacyFetchFailure("请求异常");
+            }
+            recordOutcome(outcomeOf(mainJo));
+            paceSleep();
+            if (mainJo == null) {
+                return force ? new ListResult() : handleLegacyFetchFailure("请求异常");
+            }
+            if (isRiskControl(mainJo)) {
+                if (!force) {
+                    deferAfterRisk(INT_LIST_RISK_HITS_V1, INT_FETCH_COOLDOWN_V1, LABEL_LEGACY + "任务列表");
+                }
+                ListResult r = new ListResult();
+                r.risk = true;
+                return r;
+            }
+            if (!isSuccess(mainJo)) {
+                return force ? new ListResult() : handleLegacyFetchFailure("接口返回失败");
+            }
+            if (Status.getIntFlagToday(INT_FETCH_FAIL_V1) > 0) {
+                Status.setIntFlagToday(INT_FETCH_FAIL_V1, 0);
+            }
+            if (Status.getIntFlagToday(INT_LIST_RISK_HITS_V1) > 0) {
+                Status.setIntFlagToday(INT_LIST_RISK_HITS_V1, 0);
+            }
+            ListResult res = parseResult(mainJo, SOURCE_MAIN);
+            if (!isCoolingDown(INT_WELFARE_COOLDOWN_V1, LABEL_LEGACY + "限时福利列表")
+                    && GUARD.tryRequest("legacyTaskQuery", uid)
+                    && consumeBudget(MemberActionBudget.CAT_TASK_QUERY)) {
+                try {
+                    JSONObject welfareJo = ThrottleRetry.call(
+                            TAG + " queryAllStatusTaskList", AntMemberRpcCall::queryAllStatusTaskList);
+                    recordOutcome(outcomeOf(welfareJo));
+                    paceSleep();
+                    if (isRiskControl(welfareJo)) {
+                        deferAfterRisk(INT_WELFARE_RISK_HITS_V1, INT_WELFARE_COOLDOWN_V1,
+                                LABEL_LEGACY + "限时福利列表");
+                        logOnceResult(sideKey + "::welfareRisk", LABEL_LEGACY + "⏭️限时福利列表被平台限流，稍后重试");
+                    } else if (isSuccess(welfareJo)) {
+                        if (Status.getIntFlagToday(INT_WELFARE_RISK_HITS_V1) > 0) {
+                            Status.setIntFlagToday(INT_WELFARE_RISK_HITS_V1, 0);
+                        }
+                        ListResult welfare = parseResult(welfareJo, SOURCE_WELFARE);
+                        for (TaskItem item : welfare.tasks) {
+                            res.addTask(item);
+                        }
+                        res.nonBrowseCategories.addAll(welfare.nonBrowseCategories);
+                    } else if (!PerformanceMode.isCooldownOff()) {
+                        Status.setIntFlagToday(INT_WELFARE_COOLDOWN_V1,
+                                (int) (now / 1000L + WELFARE_COOLDOWN_SEC));
+                    }
+                } catch (TaskCancelledException e) {
+                    throw e;
+                } catch (Throwable t) {
+                    recordOutcome(MemberResultPolicy.Outcome.RETRYABLE);
+                    paceSleep();
+                    Log.err(TAG, "queryAllStatusTaskList err:", t);
+                    if (!PerformanceMode.isCooldownOff()) {
+                        Status.setIntFlagToday(INT_WELFARE_COOLDOWN_V1,
+                                (int) (now / 1000L + WELFARE_COOLDOWN_SEC));
+                    }
+                }
+            }
+            legacyCacheUid = uid;
+            legacyCacheAtMs = now;
+            legacyCachedResult = res;
+            if (res.tasks.isEmpty()) {
+                Status.setIntFlagToday(INT_EMPTY_COOLDOWN_V1, (int) (now / 1000L + EMPTY_COOLDOWN_SEC));
+            }
+            return res;
+        }
+    }
+
+    /** 旧版取数失败：与新版同样的「连续失败才停手」，但计数与当日标记各用各的。 */
+    private ListResult handleLegacyFetchFailure(String reason) {
+        int failures = Status.getIntFlagToday(INT_FETCH_FAIL_V1) + 1;
+        Status.setIntFlagToday(INT_FETCH_FAIL_V1, failures);
+        if (!PerformanceMode.isCooldownOff()) {
+            Status.setIntFlagToday(INT_FETCH_COOLDOWN_V1,
+                    (int) (System.currentTimeMillis() / 1000L + FETCH_COOLDOWN_SEC));
+        }
+        ListResult r = new ListResult();
+        if (!PerformanceMode.isCircuitBreakerOff() && failures >= MAX_FETCH_FAILURES) {
+            Status.flagToday(FLAG_LIST_FAILED_V1);
+            r.failedAllDay = true;
+            Log.record(LABEL_LEGACY + "⏭️任务列表连续" + failures + "次获取失败(" + reason + ")，今日不再重试");
+        } else if (!PerformanceMode.isCooldownOff()) {
+            Log.i(TAG, LABEL_LEGACY + "任务列表获取失败(" + reason + ")，第" + failures + "/"
+                    + MAX_FETCH_FAILURES + "次，冷却" + (FETCH_COOLDOWN_SEC / 60) + "分钟后重试");
+        }
+        return r;
     }
 
     private ListResult handleFetchFailure(String reason) {
@@ -1424,7 +1673,7 @@ public abstract class BaseAntMember extends ModelTask {
     }
 
     private void setTaskCooldown(String name, long nowSec, long cooldownSec) {
-        Status.setIntFlagToday(KEY_TASK_COOLDOWN + name, (int) (nowSec + cooldownSec));
+        Status.setIntFlagToday(taskCooldownKey(name), (int) (nowSec + cooldownSec));
     }
 
     private void logOnceResult(String flag, String message) {

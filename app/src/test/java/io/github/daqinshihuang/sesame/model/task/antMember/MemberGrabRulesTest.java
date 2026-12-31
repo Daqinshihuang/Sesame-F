@@ -100,4 +100,30 @@ public class MemberGrabRulesTest {
         assertEquals("洗衣液（300积分+9.9元 · 20点）",
                 MemberGrabRules.displayName("洗衣液", "300", "9.90", "20"));
     }
+
+    @Test
+    public void chosenHoursOverrideServerHour() {
+        // 用户勾了 10 点 + 20 点：两场都要打，展示也要写全
+        assertEquals(java.util.Arrays.asList(10, 20), MemberGrabRules.parseHours("10,20"));
+        assertEquals("10点/20点", MemberGrabRules.hoursText("10,20"));
+        assertEquals("星巴克券（150积分 · 10点/20点）",
+                MemberGrabRules.displayName("星巴克券", "150", "0", "10,20"));
+        // 勾选优先于服务端整点
+        assertEquals(java.util.Arrays.asList(20), MemberGrabRules.candidateHours("20", "10"));
+        // 没勾过就回落到服务端整点
+        assertEquals(java.util.Arrays.asList(10), MemberGrabRules.candidateHours("", "10"));
+        // 未开抢判断取最早场次；都没有场次时按不限整点处理
+        assertEquals(10, MemberGrabRules.earliestHour("20,10", ""));
+        assertEquals("10", MemberGrabRules.effectiveHour("10,20", "-1"));
+        assertEquals("", MemberGrabRules.effectiveHour("", "-1"));
+    }
+
+    @Test
+    public void abnormalChosenHoursAreIgnored() {
+        assertEquals(java.util.Arrays.asList(10), MemberGrabRules.parseHours("10点,abc,25,-1"));
+        assertEquals(java.util.Arrays.asList(10, 20), MemberGrabRules.parseHours("20、10 "));
+        assertTrue(MemberGrabRules.parseHours(null).isEmpty());
+        assertTrue(MemberGrabRules.parseHours("").isEmpty());
+        assertEquals("", MemberGrabRules.hoursText("-1"));
+    }
 }
