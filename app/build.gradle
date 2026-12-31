@@ -138,6 +138,11 @@ android {
             // 更新记录页的 release_notes.json 由 generateReleaseNotes 从 changelog/*.md 生成
             assets.srcDir(new File(layout.buildDirectory.get().asFile, "generated/releaseNotes/assets"))
         }
+        test {
+            // 41 个源码审计类只做静态文本扫描，宿主运行时零引用：
+            // 放入独立目录并只在单测/CI 编译，避免打进主 DEX 拖慢宿主加载与包体。
+            java.srcDir(new File(rootProject.projectDir, 'tools/audit/java'))
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

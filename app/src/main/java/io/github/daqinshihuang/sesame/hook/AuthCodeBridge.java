@@ -24,6 +24,10 @@ public final class AuthCodeBridge {
     private static final String KEY_SEP = "|";
     private static final Object LOCK = new Object();
     private static volatile boolean loggedMissing;
+    private static volatile File dirCache;
+    /** 请求文件指纹缓存：容器进程每轮心跳先比对指纹，无新请求就不读文件、不解析 JSON。 */
+    private static long reqStamp = -1L;
+    private static boolean reqHasPending;
 
     private AuthCodeBridge() {
     }
@@ -45,17 +49,50 @@ public final class AuthCodeBridge {
     }
 
     private static File dir() {
+        File cached = dirCache;
+        if (cached != null) {
+            return cached;
+        }
         try {
             android.content.Context ctx = ApplicationHook.getContext();
             File base = ctx != null
                     ? new File(ctx.getFilesDir(), "sesame-M")
                     : new File("/data/data/" + ClassUtil.PACKAGE_NAME + "/files/sesame-M");
-            if (!base.exists()) {
-                base.mkdirs();
+            if (!base.exists() && !base.mkdirs() && !base.isDirectory()) {
+                return null;
             }
+            dirCache = base;
             return base;
         } catch (Throwable ignored) {
             return null;
+        }
+    }
+
+    /** 轻量判断是否有待取码请求：文件指纹未变时直接复用上次结果，避免常驻轮询反复读盘。 */
+    public static boolean hasPending() {
+        synchronized (LOCK) {
+            try {
+                File base = dir();
+                if (base == null) {
+                    return false;
+                }
+                File f = new File(base, REQ);
+                if (!f.exists()) {
+                    reqStamp = -1L;
+                    reqHasPending = false;
+                    return false;
+                }
+                long stamp = f.lastModified() ^ (f.length() * 31L);
+                if (stamp == reqStamp) {
+                    return reqHasPending;
+                }
+                JSONObject obj = read(f);
+                reqHasPending = obj.length() > 0;
+                reqStamp = stamp;
+                return reqHasPending;
+            } catch (Throwable t) {
+                return false;
+            }
         }
     }
 
@@ -145,6 +182,7 @@ public final class AuthCodeBridge {
                 }
                 obj.put(key, System.currentTimeMillis());
                 write(f, obj);
+                reqStamp = -1L;
             } catch (Throwable ignored) {
             }
         }
@@ -188,6 +226,7 @@ public final class AuthCodeBridge {
                 }
                 obj.remove(key);
                 write(f, obj);
+                reqStamp = -1L;
             } catch (Throwable ignored) {
             }
         }
@@ -205,9 +244,10 @@ public final class AuthCodeBridge {
         byte[] data = obj.toString().getBytes(StandardCharsets.UTF_8);
         // 先写临时文件再改名：主进程可能在子进程写到一半时来读，直接覆盖会读到半截 JSON
         File tmp = new File(f.getAbsolutePath() + ".tmp");
+        // 不做 fsync：跨进程读的是页缓存，原子 rename 已保证不会读到半截 JSON；
+        // 每次取码都 fsync 会显著增加闪存写入与后台耗电。
         try (FileOutputStream out = new FileOutputStream(tmp)) {
             out.write(data);
-            out.getFD().sync();
         }
         if (!tmp.renameTo(f)) {
             try (FileOutputStream out = new FileOutputStream(f)) {

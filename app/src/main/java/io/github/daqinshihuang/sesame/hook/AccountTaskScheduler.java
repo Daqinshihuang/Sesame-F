@@ -7,13 +7,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.TimeUnit;
-
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig;
 import io.github.daqinshihuang.sesame.util.Log;
+import io.github.daqinshihuang.sesame.util.SesameHeartbeat;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
 
 /**
@@ -38,8 +34,6 @@ public final class AccountTaskScheduler {
     /** 已触发过的时间点（日期+账号+模块+时间），避免同一个时间点重复触发 */
     private static final Set<String> firedPoints = new HashSet<>();
 
-    private static ScheduledExecutorService scheduler;
-
     /** 上一次检查的时刻，用于判断时间点是否落在两次检查之间 */
     private static volatile long lastCheckAt;
 
@@ -50,15 +44,17 @@ public final class AccountTaskScheduler {
     }
 
     /**
-     * 启动调度器（幂等）：宿主进程每次重载都会调一次，已在跑就不重复起。
+     * 注册到统一后台心跳（幂等）：宿主进程每次重载都会调一次，同名注册不会重复起线程。
+     * 无账号定时任务时心跳自动降频，避免后台空转耗电。
      */
     public static synchronized void start() {
-        if (scheduler != null) {
-            return;
-        }
         try {
-            scheduler = Executors.newSingleThreadScheduledExecutor(new DaemonThreadFactory());
-            scheduler.scheduleWithFixedDelay(AccountTaskScheduler::tick, 0, 3, TimeUnit.SECONDS);
+            SesameHeartbeat.register("account-task", AccountTaskScheduler::tick,
+                    () -> {
+                        List<AccountSwitchConfig.TaskSchedule> schedules =
+                                AccountSwitchConfig.read().getAccountTaskSchedules();
+                        return schedules != null && !schedules.isEmpty();
+                    });
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#启动失败", t);
         }
@@ -138,16 +134,5 @@ public final class AccountTaskScheduler {
         // 去重：同一天同一账号同一模块的同一时刻只触发一次
         String key = todayStart + "|" + schedule.getUid() + "|" + schedule.getGroupCode() + "|" + time.trim();
         return firedPoints.add(key);
-    }
-
-    /** 守护线程：宿主进程退出时不留残余线程 */
-    private static final class DaemonThreadFactory implements ThreadFactory {
-
-        @Override
-        public Thread newThread(Runnable r) {
-            Thread thread = new Thread(r, "sesame-account-task-scheduler");
-            thread.setDaemon(true);
-            return thread;
-        }
     }
 }

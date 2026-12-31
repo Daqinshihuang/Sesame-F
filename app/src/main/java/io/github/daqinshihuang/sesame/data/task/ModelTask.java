@@ -479,9 +479,14 @@ public abstract class ModelTask extends Model {
 
     private boolean waitForIdle(long timeoutMs) {
         long deadline = System.currentTimeMillis() + timeoutMs;
+        // 指数退避：短等待时更快响应，长等待时减少空转唤醒次数，空闲期更省电
+        long sleepMs = 10L;
         while (running.get() && System.currentTimeMillis() < deadline) {
             try {
-                Thread.sleep(50L);
+                Thread.sleep(sleepMs);
+                if (sleepMs < 50L) {
+                    sleepMs = Math.min(50L, sleepMs * 2L);
+                }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 break;

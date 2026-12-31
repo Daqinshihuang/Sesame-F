@@ -9,9 +9,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig;
@@ -275,7 +273,6 @@ public final class AccountSwitchController {
     /** 跨账号执行轮询任务是否结束的间隔 */
     private static final long CROSS_EXECUTE_POLL_MILLIS = 500L;
 
-    private static ScheduledExecutorService scheduler;
     private static ExecutorService switchExecutor;
     private static ExecutorService syncExecutor;
 
@@ -300,11 +297,10 @@ public final class AccountSwitchController {
                 // 轮次间隔一次都没生效过，同一个账号还会连跑两轮。
                 restoreRoundState();
             }
-            if (scheduler == null) {
-                scheduler = Executors.newSingleThreadScheduledExecutor(new DaemonThreadFactory());
-                scheduler.scheduleWithFixedDelay(AccountSwitchController::tick,
-                        0, 3, TimeUnit.SECONDS);
-            }
+            // 与账号定时任务共用一条统一心跳：有活动配置时 3s，全部关闭时自动降频省电
+            io.github.daqinshihuang.sesame.util.SesameHeartbeat.register(
+                    "account-switch", AccountSwitchController::tick,
+                    () -> AccountSwitchConfig.read().isAccountSwitchEnabled());
             if (switchExecutor == null) {
                 switchExecutor = Executors.newSingleThreadExecutor(new DaemonThreadFactory());
             }

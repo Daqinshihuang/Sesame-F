@@ -621,7 +621,11 @@ public class ApplicationHook {
                     new Thread(() -> {
                         while (!Thread.currentThread().isInterrupted()) {
                             try {
-                                Thread.sleep(1_500);
+                                Thread.sleep(3_000);
+                                // 先比对请求文件指纹：绝大多数轮次没有待取码请求，省掉读盘和 JSON 解析
+                                if (!AuthCodeBridge.hasPending()) {
+                                    continue;
+                                }
                                 for (String reqKey : AuthCodeBridge.pending()) {
                                     try {
                                         String appId = AuthCodeBridge.appIdOfKey(reqKey);

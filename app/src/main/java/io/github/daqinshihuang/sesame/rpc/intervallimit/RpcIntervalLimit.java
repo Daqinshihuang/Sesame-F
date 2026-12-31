@@ -1,8 +1,6 @@
 package io.github.daqinshihuang.sesame.rpc.intervallimit;
 
-import io.github.daqinshihuang.sesame.data.PerformanceMode;
 import io.github.daqinshihuang.sesame.util.Log;
-import io.github.daqinshihuang.sesame.util.TimeUtil;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -35,20 +33,7 @@ public class RpcIntervalLimit {
 
     public static void enterIntervalLimit(String method) {
         // 解除封印起 RPC 请求间隔为 0，也不再更新时间戳造成隐式节流。
-        if (PerformanceMode.isCooldownOff()) {
-            return;
-        }
-        IntervalLimit intervalLimit = intervalLimitMap.get(method);
-        if (intervalLimit == null) {
-            intervalLimit = defaultIntervalLimit;
-        }
-        synchronized (intervalLimit) {
-            long sleep = intervalLimit.getInterval() - System.currentTimeMillis() + intervalLimit.getTime();
-            if (sleep > 0) {
-                TimeUtil.sleep(sleep);
-            }
-            intervalLimit.setTime(System.currentTimeMillis());
-        }
+        IntervalLimit.enter(intervalLimitMap, method, defaultIntervalLimit);
     }
 
     public static synchronized void clearIntervalLimit() {

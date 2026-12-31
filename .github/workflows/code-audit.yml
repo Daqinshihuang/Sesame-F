@@ -32,9 +32,12 @@ jobs:
       - name: Run all source audit classes
         run: |
           set -euo pipefail
-          CP="app/build/intermediates/javac/normalDebug/compileNormalDebugJavaWithJavac/classes"
-          AUDITS=$(find app/src/main/java -name '*Audit.java' \
-            | sed 's|app/src/main/java/||; s|\.java$||; s|/|.|g' | sort)
+          mkdir -p build/audit-classes
+          find tools/audit/java -name '*.java' > build/audit-sources.txt
+          javac -encoding UTF-8 -d build/audit-classes @build/audit-sources.txt
+          CP="build/audit-classes:app/build/intermediates/javac/normalDebug/compileNormalDebugJavaWithJavac/classes"
+          AUDITS=$(find tools/audit/java -name '*Audit.java' \
+            | sed 's|tools/audit/java/||; s|\.java$||; s|/|.|g' | sort)
           count=0
           while IFS= read -r cls; do
             [ -n "$cls" ] || continue
