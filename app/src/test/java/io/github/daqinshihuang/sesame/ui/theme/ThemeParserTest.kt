@@ -12,6 +12,15 @@ import org.junit.Test
 
 class ThemeParserTest {
 
+    @Test
+    fun dualLayoutIsRecognizedAsNativeCompatHome() {
+        val json = """
+            {"schema":2,"id":"sf44-dual","name":"双览能量","pages":{"home":{"type":"column","children":[{"type":"text","text":"ok"}],"sesameLayout":"DUAL"}}}
+        """.trimIndent()
+        val theme = ThemeParser.parse(json, "3.9.8")
+        assertEquals(ThemeRenderEngines.COMPAT_HOME, theme.renderEngine)
+        assertTrue(ThemeRenderEngines.isLegacyLayout(theme.pages["home"]?.str("sesameLayout")))
+    }
     private fun minimalJson(
         id: String = "minimal",
         name: String = "极简",

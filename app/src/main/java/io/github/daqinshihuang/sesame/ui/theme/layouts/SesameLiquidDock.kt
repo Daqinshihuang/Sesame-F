@@ -75,9 +75,10 @@ internal fun SesameLiquidDock(
     ) {
         destinations.forEachIndexed { index, item ->
             val active = selectedIndex == index
+            val scheme = CrystalTheme.colorScheme
             val ink = if (active) {
-                CrystalTheme.colorScheme.primary
-            } else if (dark) Color.White else CrystalPalette.ink
+                scheme.primary
+            } else scheme.onSurfaceVariantSummary
             LiquidBottomTab(onClick = { select.value(index) }, modifier = Modifier.semantics { selected = active }) {
                 Icon(if (active) item.filled else item.outline, contentDescription = null,
                     tint = ink, modifier = Modifier.size(size.icon))

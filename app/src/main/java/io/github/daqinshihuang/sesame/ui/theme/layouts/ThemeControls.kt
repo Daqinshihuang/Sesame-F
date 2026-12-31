@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.*
 
 internal val HomeStyle.corner get()=when(this) {
     HomeStyle.BLUE->18.dp; HomeStyle.SUN->15.dp; HomeStyle.LILAC->23.dp
-    HomeStyle.SEA->9.dp; HomeStyle.MINT->26.dp; HomeStyle.DATE->6.dp
+    HomeStyle.SEA->9.dp; HomeStyle.MINT->26.dp; HomeStyle.DATE->6.dp; HomeStyle.DUAL->20.dp
 }
 internal val HomeStyle.gradient get()=when(this) {
     HomeStyle.BLUE->CrystalPalette.hero
@@ -30,8 +30,15 @@ internal val HomeStyle.gradient get()=when(this) {
     HomeStyle.SEA->Brush.linearGradient(listOf(Color(0xFF164C57),Color(0xFF123049)))
     HomeStyle.MINT->Brush.linearGradient(listOf(Color(0xFF009876),Color(0xFF104C44)))
     HomeStyle.DATE->Brush.linearGradient(listOf(Color(0xFFDB5037),Color(0xFFB53022)))
+    HomeStyle.DUAL->Brush.linearGradient(listOf(Color(0xFF17A6A6),Color(0xFF0B6578)))
 }
-internal val themeBrush:Brush @Composable get()=LocalHomeStyle.current.gradient
+internal val themeBrush:Brush @Composable get(){
+    val scheme=CrystalTheme.colorScheme
+    val palette=scheme.palette
+    return if(palette!=null){
+        Brush.linearGradient(listOf(lerp(scheme.primaryFill,Color.White,.16f),scheme.primaryFill))
+    } else LocalHomeStyle.current.gradient
+}
 
 @Composable internal fun Modifier.bounce(onClick:()->Unit):Modifier {
     val source=remember { MutableInteractionSource() }
@@ -66,10 +73,12 @@ internal val themeBrush:Brush @Composable get()=LocalHomeStyle.current.gradient
     val c=CrystalTheme.colorScheme
     val flat=style==HomeStyle.SEA || style==HomeStyle.DATE
     val sun=style==HomeStyle.SUN
+    val themed=c.palette!=null
     val shape=RoundedCornerShape(style.corner)
-    val ink=if(flat) c.onBackground else if(sun && !c.dark) c.onBackground else Color.White
+    val ink=if(flat) c.onBackground else if(themed) c.onPrimaryFill else if(sun && !c.dark) c.onBackground else Color.White
     val fill=when {
         flat -> Modifier
+        themed -> Modifier.background(themeBrush,shape)
         sun -> Modifier.background(
             if(c.dark) Brush.horizontalGradient(listOf(c.primaryFill,c.surfaceContainer))
             else Brush.horizontalGradient(listOf(Color(0xFFFFDF88),Color(0xFFFFB958))),shape)

@@ -28,7 +28,8 @@ internal enum class HomeStyle(val label:String,val desc:String,val accent:Color,
     LILAC("雾紫行囊","账号优先 · 分组卡片",Color(0xFF6742D5),Color(0xFFE1D9FF),Color(0xFFF4F1FF),Color(0xFF30254C)),
     SEA("深海极光","全宽趋势 · 分类列表",Color(0xFF68EEDB),Color(0xFF153645),Color(0xFF080F1C),Color(0xFFEEF7FF)),
     MINT("薄荷年轮","每日目标 · 环形进度",Color(0xFF00765B),Color(0xFFC8F4E2),Color(0xFFF1FAF5),Color(0xFF103C37)),
-    DATE("朱砂月历","月历视图 · 每日统计",Color(0xFFC4422B),Color(0xFFF9F7F2),Color(0xFFF9F7F2),Color(0xFF27221E));
+    DATE("朱砂月历","月历视图 · 每日统计",Color(0xFFC4422B),Color(0xFFF9F7F2),Color(0xFFF9F7F2),Color(0xFF27221E)),
+    DUAL("双览能量","能量 + 浇水次数",Color(0xFF0E8F95),Color(0xFFC9EEF1),Color(0xFFF3FAFB),Color(0xFF0C3038));
     val key get() = "@"+name
     val wash get() = Brush.verticalGradient(0f to top, .55f to bottom, 1f to bottom)
 }

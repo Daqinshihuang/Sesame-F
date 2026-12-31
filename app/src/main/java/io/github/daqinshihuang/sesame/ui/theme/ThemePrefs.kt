@@ -448,7 +448,13 @@ object ThemePrefs {
                     settingValueFor(source, def.key)
                 }
             }
-            return source.fixedBindings[binding]
+            return source.fixedBindings[binding] ?: when {
+                // 老版六套兼容布局默认增强玻璃；双览沿用全局偏好，与新版布局行为一致。
+                source.renderEngine == ThemeRenderEngines.COMPAT_HOME &&
+                    source.pages["home"]?.str("sesameLayout") != "DUAL" && binding == BINDING_GLASS_LEVEL -> "enhanced"
+                source.renderEngine == ThemeRenderEngines.COMPAT_HOME && binding == BINDING_GLASS_REFRACTION -> "medium"
+                else -> null
+            }
         }
         fun applySafely(binding: String, action: () -> Unit) {
             try {
@@ -472,7 +478,7 @@ object ThemePrefs {
                 else LiquidGlass.setMonetEnabled(context, it)
             }
         }
-        // 未声明液态玻璃的主题按“经典风格”处理（关闭玻璃），需要玻璃由液态玻璃主题或主题包显式声明
+        // 未声明液态玻璃的主题按经典风格处理；双览主题继承全局档位。
         applySafely(BINDING_GLASS_LEVEL) {
             val glassLevel = valueOf(BINDING_GLASS_LEVEL)?.let { glassLevelFromValue(it) } ?: GlassLevel.OFF
             if (LiquidGlass.level == glassLevel) SettingMetrics.onBindingWriteSkipped()

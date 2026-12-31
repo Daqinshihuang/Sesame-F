@@ -178,7 +178,7 @@ object ThemeRenderEngines {
     const val DECLARATIVE = "declarative"
     const val COMPAT_HOME = "compat-home"
     val SUPPORTED = setOf(DECLARATIVE, COMPAT_HOME)
-    private val LEGACY_LAYOUTS = setOf("BLUE", "SUN", "LILAC", "SEA", "MINT", "DATE")
+    private val LEGACY_LAYOUTS = setOf("BLUE", "SUN", "LILAC", "SEA", "MINT", "DATE", "DUAL")
     fun isSupported(id: String): Boolean = id in SUPPORTED
     fun isLegacyLayout(value: String?): Boolean = value != null && value in LEGACY_LAYOUTS
 }

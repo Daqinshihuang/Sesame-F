@@ -158,7 +158,7 @@ internal fun NativeHomeContent(
         if (i == 12) menu=true else onTool(i)
     }
     if(menu) Dialog(onDismissRequest={menu=false}) {
-        Column(Modifier.round(scheme.surfaceContainer).verticalScroll(rememberScrollState()).padding(15.dp)) {
+        Column(Modifier.fillMaxWidth().crystalDialog().verticalScroll(rememberScrollState()).padding(15.dp)) {
             Label("全部工具",18)
             tools.indices.forEach { ToolRow(it,go) }
         }
@@ -211,7 +211,65 @@ internal fun NativeHomeContent(
         HomeStyle.SEA -> SeaPage(v,days,today,go)
         HomeStyle.MINT -> MintPage(v,go,previewGoals)
         HomeStyle.DATE -> CalendarPage(days,today,go)
+        HomeStyle.DUAL -> DualPage(v,days,today,go)
     }
+}
+
+/** 双览：同屏同时展示今日收取能量与今日浇水次数，使用主题增强玻璃底栏。 */
+@Composable
+private fun DualPage(v:DailyTotals?,days:Map<LocalDate,DailyTotals>,today:LocalDate,go:(Int)->Unit) {
+    val c=scheme
+    val ink=if(c.palette!=null) c.onPrimaryFill else Color.White
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(themeBrush).padding(16.dp)) {
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Hint("今日收取能量",ink.copy(alpha=.82f))
+                Amount(v?.collected,ink)
+            }
+            Box(Modifier.width(1.dp).height(64.dp).background(ink.copy(alpha=.22f)))
+            Column(Modifier.weight(1f).padding(start=14.dp)) {
+                Hint("今日浇水次数",ink.copy(alpha=.82f))
+                Row(verticalAlignment=Alignment.Bottom) {
+                    Text(v?.times?.let{"%,d".format(it)} ?: "—",fontSize=36.sp,lineHeight=43.sp,fontWeight=FontWeight.ExtraBold,color=ink,maxLines=1)
+                    Text(" 次",Modifier.padding(bottom=5.dp),fontSize=15.sp,color=ink)
+                }
+                Hint("蚂蚁森林好友浇水",ink.copy(alpha=.72f))
+            }
+        }
+        Gap(12)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            listOf("帮收" to v?.helped.display(),"浇水" to v?.watered.display()).forEach { (name,value) ->
+                Row(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(ink.copy(alpha=.13f)).padding(horizontal=10.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Label(name,12,ink.copy(alpha=.82f))
+                    Spacer(Modifier.weight(1f))
+                    Label(value,13,ink)
+                }
+            }
+        }
+    }
+    Gap()
+    CardColumn { Column(Modifier.padding(14.dp)) {
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
+            Label("近 7 天收取能量",16);Hint("单位 g")
+        }
+        Gap(4);Trend(days,today,7,false)
+    } }
+    Gap()
+    CardColumn { Column(Modifier.padding(horizontal=13.dp,vertical=8.dp)) {
+        Heading("常用功能","全部工具") { go(12) }
+        for(r in 0..1) Row(Modifier.fillMaxWidth()) {
+            repeat(4) { col ->
+                val i=r*4+col
+                Column(Modifier.weight(1f).bounce { go(i) }.padding(vertical=7.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                    Box(Modifier.size(39.dp).round(c.primary.copy(alpha=.14f),13),contentAlignment=Alignment.Center) {
+                        Icon(symbols[i],null,Modifier.size(21.dp),c.primary)
+                    }
+                    Gap(5);Text(tools[i],fontSize=12.sp)
+                }
+            }
+        }
+    } }
+    Gap()
 }
 
 @Composable private fun Trend(days:Map<LocalDate,DailyTotals>,today:LocalDate,range:Int,tall:Boolean) {
@@ -486,7 +544,7 @@ private fun loadTodayLogEvents(today: LocalDate): List<Pair<LogType, LocalTime>>
     }
     if(edit) Dialog(onDismissRequest={edit=false}) {
         var fields by remember { mutableStateOf(goals.map { it.toString() }) }
-        Column(Modifier.round(if(scheme.dark) scheme.surfaceContainer else Color.White).padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth().crystalDialog().padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Label("每日目标",18)
             labels.forEachIndexed { i,s ->
                 Hint("$s (g)")
