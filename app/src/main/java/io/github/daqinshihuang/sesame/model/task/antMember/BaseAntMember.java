@@ -281,6 +281,36 @@ public abstract class BaseAntMember extends ModelTask {
     }
 
     /**
+     * 收集任务名候选（配置页候选用）。
+     * <p>复用当前侧列表的同一轮缓存：初始化阶段不再自行请求列表接口，
+     * 避免同一轮重复取数被限流（上游 3bb49065）。
+     */
+    protected void collectCandidates(Set<String> normalNames, Set<String> adNames) {
+        if (normalNames == null || adNames == null) {
+            return;
+        }
+        ListResult res = refetchTaskList(false);
+        if (res == null || res.risk || !res.ok) {
+            return;
+        }
+        for (TaskItem it : res.tasks) {
+            if (it.name == null || it.name.isEmpty()) {
+                continue;
+            }
+            if (it.adTask) {
+                adNames.add(it.name);
+            } else {
+                normalNames.add(it.name);
+            }
+        }
+        for (String name : res.historyDoneNames) {
+            if (name != null && !name.isEmpty()) {
+                normalNames.add(name);
+            }
+        }
+    }
+
+    /**
      * 新版会员任务统一入口：合并会员任务与广告任务（新接口），共用一次列表取数。
      *
      * @return 今日是否已无待做任务（供「会员任务丨新旧切换」判断是否翻到旧版）
@@ -1059,6 +1089,7 @@ public abstract class BaseAntMember extends ModelTask {
                 if (!force) {
                     deferAfterRisk(INT_LIST_RISK_HITS, INT_FETCH_COOLDOWN, "会员任务列表");
                 }
+                markRisk();
                 ListResult r = new ListResult();
                 r.risk = true;
                 return r;
@@ -1073,7 +1104,9 @@ public abstract class BaseAntMember extends ModelTask {
                 Status.setIntFlagToday(INT_LIST_RISK_HITS, 0);
             }
             ListResult res = parseResult(mainJo, SOURCE_MAIN);
-            if (!isCoolingDown(INT_WELFARE_COOLDOWN, "限时福利列表")
+            // 主列表已 1009 时不打福利列表：上游 3bb49065 的「当日停止全部会员列表请求」
+            if (!res.risk && !Status.hasFlagToday(FLAG_LIST_RISK)
+                    && !isCoolingDown(INT_WELFARE_COOLDOWN, "限时福利列表")
                     && GUARD.tryRequest("taskQuery", uid)
                     && consumeBudget(MemberActionBudget.CAT_TASK_QUERY)) {
                 try {
@@ -1083,7 +1116,9 @@ public abstract class BaseAntMember extends ModelTask {
                     paceSleep();
                     if (isRiskControl(welfareJo)) {
                         deferAfterRisk(INT_WELFARE_RISK_HITS, INT_WELFARE_COOLDOWN, "限时福利列表");
-                        logOnceResult(sideKey + "::welfareRisk", LABEL_NEW + "⏭️限时福利列表被平台限流，稍后重试");
+                        markRisk();
+                        res.risk = true;
+                        logOnceResult(sideKey + "::welfareRisk", LABEL_NEW + "⏭️限时福利列表被平台限流，今日暂停");
                     } else if (isSuccess(welfareJo)) {
                         if (Status.getIntFlagToday(INT_WELFARE_RISK_HITS) > 0) {
                             Status.setIntFlagToday(INT_WELFARE_RISK_HITS, 0);
@@ -1108,6 +1143,11 @@ public abstract class BaseAntMember extends ModelTask {
                                 (int) (now / 1000L + WELFARE_COOLDOWN_SEC));
                     }
                 }
+            }
+            if (res.risk) {
+                // 任一列表接口 1009：当日不再发列表请求，也不缓存半成品结果
+                res.ok = false;
+                return res;
             }
             cacheUid = uid;
             cacheAtMs = now;
@@ -1176,6 +1216,7 @@ public abstract class BaseAntMember extends ModelTask {
                 if (!force) {
                     deferAfterRisk(INT_LIST_RISK_HITS_V1, INT_FETCH_COOLDOWN_V1, LABEL_LEGACY + "任务列表");
                 }
+                markRisk(true);
                 ListResult r = new ListResult();
                 r.risk = true;
                 return r;
@@ -1190,7 +1231,8 @@ public abstract class BaseAntMember extends ModelTask {
                 Status.setIntFlagToday(INT_LIST_RISK_HITS_V1, 0);
             }
             ListResult res = parseResult(mainJo, SOURCE_MAIN);
-            if (!isCoolingDown(INT_WELFARE_COOLDOWN_V1, LABEL_LEGACY + "限时福利列表")
+            if (!res.risk && !Status.hasFlagToday(FLAG_LIST_RISK_V1)
+                    && !isCoolingDown(INT_WELFARE_COOLDOWN_V1, LABEL_LEGACY + "限时福利列表")
                     && GUARD.tryRequest("legacyTaskQuery", uid)
                     && consumeBudget(MemberActionBudget.CAT_TASK_QUERY)) {
                 try {
@@ -1201,7 +1243,9 @@ public abstract class BaseAntMember extends ModelTask {
                     if (isRiskControl(welfareJo)) {
                         deferAfterRisk(INT_WELFARE_RISK_HITS_V1, INT_WELFARE_COOLDOWN_V1,
                                 LABEL_LEGACY + "限时福利列表");
-                        logOnceResult(sideKey + "::welfareRisk", LABEL_LEGACY + "⏭️限时福利列表被平台限流，稍后重试");
+                        markRisk(true);
+                        res.risk = true;
+                        logOnceResult(sideKey + "::welfareRisk", LABEL_LEGACY + "⏭️限时福利列表被平台限流，今日暂停");
                     } else if (isSuccess(welfareJo)) {
                         if (Status.getIntFlagToday(INT_WELFARE_RISK_HITS_V1) > 0) {
                             Status.setIntFlagToday(INT_WELFARE_RISK_HITS_V1, 0);
@@ -1226,6 +1270,11 @@ public abstract class BaseAntMember extends ModelTask {
                                 (int) (now / 1000L + WELFARE_COOLDOWN_SEC));
                     }
                 }
+            }
+            if (res.risk) {
+                // 任一列表接口 1009：旧版同样当日停止列表请求
+                res.ok = false;
+                return res;
             }
             legacyCacheUid = uid;
             legacyCacheAtMs = now;
@@ -1665,8 +1714,13 @@ public abstract class BaseAntMember extends ModelTask {
     }
 
     private static void markRisk() {
+        markRisk(false);
+    }
+
+    /** 任一列表接口 1009 后当日停止该侧的会员列表请求：只重试只会一直被限流。 */
+    private static void markRisk(boolean legacy) {
         if (!PerformanceMode.isRiskControlOff()) {
-            Status.flagToday(FLAG_LIST_RISK);
+            Status.flagToday(legacy ? FLAG_LIST_RISK_V1 : FLAG_LIST_RISK);
         }
     }
 

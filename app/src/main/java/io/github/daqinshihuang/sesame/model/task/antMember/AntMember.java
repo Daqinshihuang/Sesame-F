@@ -543,7 +543,7 @@ public class AntMember extends BaseAntMember {
      *
      * @return 是否真正拉到列表：失败返回 false，调用方据此决定是否写当日标记（下一轮可重试）
      */
-    public static boolean initMemberTaskListMap(boolean AutoAntMemberTaskList, boolean AutoMemberCreditSesameTaskList, boolean AntMemberTask, boolean collectSesame) {
+    public boolean initMemberTaskListMap(boolean AutoAntMemberTaskList, boolean AutoMemberCreditSesameTaskList, boolean AntMemberTask, boolean collectSesame) {
         try {
             //初始化AntMemberTaskListMap
             AntMemberTaskListMap.load();
@@ -605,23 +605,10 @@ public class AntMember extends BaseAntMember {
                 }
                 while (hasNextPage);
                 
-                // 新接口为主、旧接口兼容兜底；只补候选，不改已选黑名单
+                // 只补候选，不改已选黑名单；复用同一轮列表缓存，避免初始化再单独打列表接口触发限流
                 Set<String> normalNames = new LinkedHashSet<>();
                 Set<String> adNames = new LinkedHashSet<>();
-                JSONObject taskListJo = initTaskListRpc("signPageTaskListV2",
-                        MemberActionBudget.CAT_TASK_FETCH, AntMemberRpcCall::signPageTaskListV2);
-                if (BaseAntMember.isSuccess(taskListJo)) {
-                    BaseAntMember.collectCandidateNames(taskListJo, normalNames, adNames);
-                }
-                taskListJo = initTaskListRpc("queryAllStatusTaskListV2",
-                        MemberActionBudget.CAT_TASK_QUERY, AntMemberRpcCall::queryAllStatusTaskListV2);
-                if (!BaseAntMember.isSuccess(taskListJo)) {
-                    taskListJo = initTaskListRpc("queryAllStatusTaskList",
-                            MemberActionBudget.CAT_TASK_QUERY, AntMemberRpcCall::queryAllStatusTaskList);
-                }
-                if (BaseAntMember.isSuccess(taskListJo)) {
-                    BaseAntMember.collectCandidateNames(taskListJo, normalNames, adNames);
-                }
+                collectCandidates(normalNames, adNames);
                 for (String name : normalNames) {
                     AntMemberTaskListMap.add(name, name);
                     AntMemberAdTaskListMap.add(name, name);
