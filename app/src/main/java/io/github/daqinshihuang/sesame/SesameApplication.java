@@ -40,10 +40,25 @@ public class SesameApplication extends Application implements XposedServiceHelpe
         HostLogSync.init(this);
         // 云备份：闹钟不随进程存活，进程每次启动都按当前配置补排一次（开机由接收器补）
         CloudBackupScheduler.reschedule(this);
-        // 存活巡检：同样每次启动重排，覆盖首次安装与开机两条路径
-        io.github.daqinshihuang.sesame.util.LivenessCheck.schedule(this);
+        // 存活巡检只在「App 进程常驻」打开时才排：常驻关闭时巡检闹钟到点只会把 App
+        // 拉起来再被系统随手清掉，每 15 分钟一次唤醒纯属耗电（宿主离线时还会反复拉起支付宝）
+        if (keepAliveForeground()) {
+            io.github.daqinshihuang.sesame.util.LivenessCheck.schedule(this);
+        } else {
+            io.github.daqinshihuang.sesame.util.LivenessCheck.cancel(this);
+        }
         // 前台服务常驻（默认关闭）：开关打开时拉起，关闭时顺手停掉
         io.github.daqinshihuang.sesame.ui.KeepAliveService.apply(this);
+    }
+
+    /** 「App 进程常驻」开关；读不到配置按关闭处理，避免默认排出每 15 分钟的唤醒闹钟。 */
+    private static boolean keepAliveForeground() {
+        try {
+            return Boolean.TRUE.equals(
+                    io.github.daqinshihuang.sesame.data.AppConfig.load().getKeepAliveForeground());
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     /**

@@ -14,6 +14,7 @@ import androidx.core.app.ServiceCompat
 import io.github.daqinshihuang.sesame.R
 import io.github.daqinshihuang.sesame.data.AppConfig
 import io.github.daqinshihuang.sesame.ui.miuix.MiuixMainActivity
+import io.github.daqinshihuang.sesame.util.LivenessCheck
 
 /**
  * 模块 App 的前台服务常驻（默认关闭）。
@@ -59,6 +60,13 @@ class KeepAliveService : Service() {
                 AppConfig.load().keepAliveForeground == true
             } catch (t: Throwable) {
                 false
+            }
+            // 存活巡检与常驻服务同开同关：没有常驻进程时，巡检闹钟只会把 App
+            // 拉起来再被系统清掉，每 15 分钟一次的唤醒纯属耗电
+            if (enabled) {
+                LivenessCheck.schedule(app)
+            } else {
+                LivenessCheck.cancel(app)
             }
             try {
                 val intent = Intent(app, KeepAliveService::class.java)

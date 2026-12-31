@@ -1574,6 +1574,15 @@ public class AntMemberExchange {
             if (!enabled || model == null || times == null) {
                 return;
             }
+            /*
+             * 一件商品都没勾选时，整点必然空打：预热要占 110 秒唤醒锁、库存刷新要连刷 21 次、
+             * 连打加补抢还要发 16 次兑换请求。这些开销换不来任何结果，只白耗电与通道，
+             * 所以排程阶段直接跳过。用户勾选后，配置保存重载会重新走到这里排上。
+             */
+            if (!hasConfiguredBenefits(Model.getModel(AntMember.class))) {
+                Log.i(TAG, "未勾选权益商品，跳过整点秒杀排程（省电）");
+                return;
+            }
             // 静默只影响整点开抢，闹钟照常排：解除静默后无需重新排程
             long now = System.currentTimeMillis();
             long best = -1;
@@ -1712,6 +1721,14 @@ public class AntMemberExchange {
      */
     private static void prewarmSecKill(int targetHour, long targetMillis) {
         try {
+            /*
+             * 没勾选任何商品时先收手：让路窗口、110 秒唤醒锁、库存刷新都换不来一次可兑换的请求。
+             * 排程阶段已经挡过一次，这里再挡是因为勾选可能在排程之后被清空。
+             */
+            if (!hasConfiguredBenefits(Model.getModel(AntMember.class))) {
+                Log.i(TAG, "秒杀预热跳过：未勾选权益商品（不占唤醒锁、不让路）");
+                return;
+            }
             // 整点前 15 秒就开始让路，到整点后 90 秒结束：其他模块这一轮直接不跑
             SecKillBurst.begin(SEC_KILL_PREWARM_MS + 95_000L);
             // 锁屏防深睡：从预热点火到整点后 90 秒保持 CPU 清醒，到时自动释放
@@ -1745,6 +1762,11 @@ public class AntMemberExchange {
      */
     private static void refreshStockWindow(long targetMillis) {
         if (stockRefreshRunning && stockRefreshTarget == targetMillis) {
+            return;
+        }
+        if (!hasConfiguredBenefits(Model.getModel(AntMember.class))) {
+            // 没有勾选商品时每 10 秒空刷一次纯属耗电，整段窗口直接不启动
+            Log.i(TAG, "库存刷新跳过：未勾选权益商品");
             return;
         }
         long[] window = stockWindow();
@@ -1882,6 +1904,40 @@ public class AntMemberExchange {
     }
 
     /**
+     * 用户是否勾选过任何权益商品（「权益列表」或「额外兑换」）。
+     * <p>两边都为空时，秒杀无论在预热还是整点那一刻都不可能产生兑换请求，
+     * 排程与库存刷新都可以整体跳过，避免整点白占唤醒锁和通道。
+     * <p>模型尚未加载时返回 true（按「可能有商品」处理）：宁可多排一次，
+     * 也不能在早期初始化阶段把用户的秒杀排程误判掉。
+     */
+    private static boolean hasConfiguredBenefits(AntMember member) {
+        if (member == null) {
+            return true;
+        }
+        try {
+            Set<String> selected = member.getMemberPointExchangeBenefitList().getValue();
+            if (hasNonBlank(selected)) {
+                return true;
+            }
+            return hasNonBlank(member.getMemberPointExchangeExtraList().getValue());
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    private static boolean hasNonBlank(Set<String> values) {
+        if (values == null) {
+            return false;
+        }
+        for (String value : values) {
+            if (value != null && !value.trim().isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * 当前配置的实际秒杀时间点：10 点 / 20 点开关 + 自定义时间点合并后的结果。
      * 调度、校时、唤醒闹钟都走这一个口径。
      */
@@ -1898,6 +1954,13 @@ public class AntMemberExchange {
     /** 秒杀执行体：按校准后的服务端时刻自旋对齐，再执行本轮尝试。 */
     private static void executeSecKill(int targetHour, long offset, long execTime) {
         try {
+            // 勾选在排程后被清空：剩余连打不必再让路、也不必再发请求（finally 仍会归还锁并排下一轮）
+            if (!hasConfiguredBenefits(Model.getModel(AntMember.class))) {
+                if (offset == 0) {
+                    Log.i(TAG, "秒杀尝试跳过：未勾选权益商品");
+                }
+                return;
+            }
             // 预热任务可能没赶上（进程刚起），这里再兜一次让路窗口
             SecKillBurst.begin(95_000L);
             // 校准到服务端时间：本机快/慢多少就整体挪多少

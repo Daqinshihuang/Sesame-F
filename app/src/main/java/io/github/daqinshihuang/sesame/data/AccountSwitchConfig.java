@@ -62,8 +62,13 @@ public final class AccountSwitchConfig {
 
     private static final String TAG = AccountSwitchConfig.class.getSimpleName();
     private static final int MAX_INTERVAL_MINUTES = AccountSwitchPolicy.MAX_INTERVAL_MINUTES;
-    /** 读缓存有效期：任务与界面都会高频读取，过期后重新读盘 */
-    private static final long CACHE_TTL_NANOS = 1_000_000_000L;
+    /**
+     * 读缓存有效期：任务与界面都会高频读取，过期后重新读盘。
+     * <p>命中与否先比对文件 mtime，外部改了配置（哪怕只差 1 毫秒）都会立刻重载，
+     * 所以这里只决定「文件没变时还要不要白读一遍 JSON」；切号调度器每 3 秒一跳，
+     * 原来 1 秒的 TTL 等于每跳都重新解析一遍配置，纯属空耗 CPU。
+     */
+    private static final long CACHE_TTL_NANOS = 20_000_000_000L;
 
     private static final Object LOCK = new Object();
 

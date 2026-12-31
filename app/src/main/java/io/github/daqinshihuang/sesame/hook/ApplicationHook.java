@@ -374,6 +374,15 @@ public class ApplicationHook {
     private static PowerManager.WakeLock wakeLock;
 
     /**
+     * 「保持唤醒」单次持锁上限：与单模块看门狗同一量级，收尾漏放时也会自动释放，
+     * 不会因为异常路径把 CPU 一直钉在清醒状态。
+     */
+    private static final long TASK_WAKE_LOCK_TIMEOUT_MS = 30 * 60_000L;
+
+    /** 唤醒锁申请失败只记一次，避免每轮任务都刷一行 */
+    private static volatile boolean taskWakeLockWarned = false;
+
+    /**
      * WiFi 锁：防止系统在息屏/深睡时关掉 WiFi 射频。
      * <p>与 {@link #wakeLock} 分工不同：{@code PARTIAL_WAKE_LOCK} 只保证 CPU 不睡，
      * 而闹钟唤醒时 WiFi 射频可能仍在休眠（系统 WiFi 省电策略），
@@ -1595,15 +1604,13 @@ public class ApplicationHook {
                 loadingBridge.load();
                 rpcBridge = loadingBridge;
                 rpcVersion = rpcBridge.getVersion();
-                if (BaseModel.getStayAwake().getValue()) {
-                    try {
-                        PowerManager pm = (PowerManager) service.getSystemService(Context.POWER_SERVICE);
-                        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, service.getClass().getName());
-                        wakeLock.acquire();
-                    } catch (Throwable t) {
-                        Log.printStackTrace(t);
-                    }
-                }
+                /*
+                 * 「保持唤醒」不再在服务启动时长期持锁：原来 acquire() 之后从不释放，
+                 * 等于进程活着就让 CPU 整夜不睡，是用户反馈「费电」的主要来源。
+                 * 改为按「是否真的有模块任务在跑」动态申请/释放（见 syncTaskWakeLock），
+                 * 空闲时让 CPU 正常休眠；到点执行本身由 RTC_WAKEUP 闹钟拉起，不依赖常驻锁。
+                 */
+                syncTaskWakeLock(NotificationUtil.getRunningCount() > 0);
                 setWakenAtTimeAlarm();
                 installRpcRecordHook();
                 // 捕获宿主 mtopsdk 实例供 MtopSender 复用(芝麻狗/体育乐游记等); capture 常驻,
@@ -2344,10 +2351,7 @@ public class ApplicationHook {
                 // 复位 MTOP dump 安装标记, 下次 initHandler 允许重新安装(mtopsdk 重载后类可能变化)
                 mtopDumpHooksInstalled = false;
                 mtopRetryCount.set(0);
-                if (wakeLock != null) {
-                    wakeLock.release();
-                    wakeLock = null;
-                }
+                releaseTaskWakeLock();
                 releaseWifiLock();
                 if (rpcBridge != null) {
                     rpcVersion = null;
@@ -2400,6 +2404,72 @@ public class ApplicationHook {
                 Log.printStackTrace(TAG, t);
             }
         }
+    }
+
+    /**
+     * 按「是否真的有模块任务在跑」同步 CPU 唤醒锁（对应配置里的「保持唤醒」）。
+     *
+     * <p>这个开关的原意是任务执行期间别让 CPU 深睡，否则 {@code Thread.sleep} /
+     * {@code Handler.postDelayed} 会一起停摆，一轮任务被拖成十几分钟甚至整轮卡死。
+     * 但原实现只在宿主服务启动时 {@code acquire()} 一次且从不释放：只要支付宝进程活着，
+     * CPU 就整夜不睡，这正是用户反馈「费电」的主要来源。
+     *
+     * <p>现在由 {@code NotificationUtil.trackTaskStart/trackTaskEnd} 驱动：
+     * 第一个模块开始跑时申请，全部结束后立刻释放；单次持锁另有 30 分钟上限兜底。
+     *
+     * @param running 当前是否仍有模块任务在运行
+     */
+    public static synchronized void syncTaskWakeLock(boolean running) {
+        boolean enabled;
+        try {
+            enabled = Boolean.TRUE.equals(BaseModel.getStayAwake().getValue());
+        } catch (Throwable t) {
+            enabled = false;
+        }
+        if (!running || !enabled) {
+            releaseTaskWakeLock();
+            return;
+        }
+        try {
+            Context ctx = context != null ? context : service;
+            if (ctx == null) {
+                return;
+            }
+            if (wakeLock == null) {
+                PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+                if (pm == null) {
+                    return;
+                }
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Sesame:task");
+                wakeLock.setReferenceCounted(false);
+            }
+            if (!wakeLock.isHeld()) {
+                wakeLock.acquire(TASK_WAKE_LOCK_TIMEOUT_MS);
+                taskWakeLockWarned = false;
+                Log.i(TAG, "任务开始，持有唤醒锁（最长 30 分钟）");
+            }
+        } catch (Throwable t) {
+            if (!taskWakeLockWarned) {
+                taskWakeLockWarned = true;
+                Log.record("唤醒锁申请失败#任务执行期间 CPU 可能休眠");
+            }
+        }
+    }
+
+    /** 释放任务期唤醒锁（任务全部结束 / 卸载时调用；未持有时是空操作）。 */
+    private static synchronized void releaseTaskWakeLock() {
+        PowerManager.WakeLock current = wakeLock;
+        if (current == null) {
+            return;
+        }
+        try {
+            if (current.isHeld()) {
+                current.release();
+                Log.i(TAG, "任务结束，释放唤醒锁");
+            }
+        } catch (Throwable ignored) {
+        }
+        wakeLock = null;
     }
 
     /** 释放 WiFi 锁（重载时调用，避免旧锁泄漏），同时撤销旧的延时释放任务。 */

@@ -90,6 +90,8 @@ public class NotificationUtil {
             runningTasks.add(name);
         }
         runningCount.incrementAndGet();
+        // 「保持唤醒」只在真有任务时持锁：任务开始申请，全部结束立刻释放（空闲不再占着 CPU）
+        ApplicationHook.syncTaskWakeLock(true);
         updateRunningText();
     }
 
@@ -101,6 +103,7 @@ public class NotificationUtil {
         if (!StringUtil.isEmpty(name)) {
             runningTasks.remove(name);
         }
+        ApplicationHook.syncTaskWakeLock(runningCount.get() > 0);
         updateRunningText();
     }
 
@@ -133,6 +136,8 @@ public class NotificationUtil {
             // 而重载/切号/恢复都会立刻再进 start()，通知会闪断一次，后台还可能回不来。
             // 同一个 (tag, id) 直接覆盖即可，只需要取消上一次 stop() 排下的延迟移除。
             cancelDeferredStop();
+            // 新一次启动重新从常规巡检间隔开始，沿用上一进程/上一轮累积的退避没有意义
+            selfHealMisses = 0;
             titleText = "芝麻粒-F";
             contentText = "启动中";
             mNotifyManager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -256,6 +261,14 @@ public class NotificationUtil {
 
     /** 常驻通知自愈巡检间隔：国产 ROM 的「一键清理」会连前台服务通知一起清掉。 */
     private static final long SELF_HEAL_INTERVAL_MS = 20_000L;
+    /** 补发一直挂不住（被 ROM 反复清）时巡检的最长间隔：不再每 20 秒重发一次，改为最多 5 分钟一次 */
+    private static final long SELF_HEAL_MAX_INTERVAL_MS = 300_000L;
+    /**
+     * 连续补发次数：通知补一次就没了的机型（用户日志里 18 小时补了 3257 次）说明
+     * 「每 20 秒重发」并不能让通知挂住，只会白白唤醒 CPU 并刷通知栏。
+     * 连续补发越多，巡检间隔按倍数退避，挂得住时立刻回到 20 秒。
+     */
+    private static volatile int selfHealMisses = 0;
 
     /**
      * 通知被清掉后自动补发。
@@ -275,11 +288,18 @@ public class NotificationUtil {
                 // 若把 !foregroundMode 也算作缺失，每次巡检都会重试同一个必然失败的前台启动，
                 // 形成每 20 秒一次的「缺失或已降级，重新发布」循环；普通 ongoing 通知仍在时无需处理。
                 long now = System.currentTimeMillis();
+                if (selfHealMisses < 8) {
+                    selfHealMisses++;
+                }
                 if (now - lastRepublishLogAt >= 300_000L) {
                     lastRepublishLogAt = now;
-                    Log.i("NotificationUtil", "常驻通知缺失，重新发布");
+                    Log.i("NotificationUtil", "常驻通知缺失，重新发布"
+                            + (selfHealMisses > 1 ? "（连续第 " + selfHealMisses + " 次，巡检间隔已退避）" : ""));
                 }
                 republish();
+            } else {
+                // 通知挂住了，巡检回到常规间隔
+                selfHealMisses = 0;
             }
         } catch (Throwable t) {
             Log.err("NotificationUtil", "selfHealWatchdog err:", t);
@@ -294,7 +314,11 @@ public class NotificationUtil {
             watchdogHandler.removeCallbacks(selfHealWatchdog);
             // 系统已拒绝前台服务时普通通知更容易被清，但重新发布会闪断，巡检放宽到 60 秒
             long delay = foregroundUnavailable ? 60_000L : SELF_HEAL_INTERVAL_MS;
-            watchdogHandler.postDelayed(selfHealWatchdog, delay);
+            // 连续补发不生效时按倍数退避：20s→40s→80s→160s→300s（上限 5 分钟）
+            for (int i = 0; i < selfHealMisses && delay < SELF_HEAL_MAX_INTERVAL_MS; i++) {
+                delay <<= 1;
+            }
+            watchdogHandler.postDelayed(selfHealWatchdog, Math.min(delay, SELF_HEAL_MAX_INTERVAL_MS));
         } catch (Throwable ignored) {
         }
     }
