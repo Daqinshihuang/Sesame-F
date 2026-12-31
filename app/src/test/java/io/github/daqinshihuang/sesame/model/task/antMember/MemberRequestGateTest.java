@@ -98,6 +98,20 @@ public class MemberRequestGateTest {
     }
 
     @Test
+    public void budgetExhaustionSkipsItemInsteadOfStoppingRound() {
+        // 一个分类打满（如运动「其它」）不应把整轮熔断掉，否则文体中心/抢好友/任务等后续步骤全部 0 秒结束
+        MemberRequestGate gate = new MemberRequestGate("budget",
+                new MemberActionPacer(), new MemberLoopGuard(),
+                category -> !MemberActionBudget.CAT_SPORTS_OTHER.equals(category));
+        gate.beginRound();
+        for (int i = 0; i < 5; i++) {
+            assertFalse(gate.consumeBudget(MemberActionBudget.CAT_SPORTS_OTHER));
+        }
+        assertFalse(gate.isStopped());
+        assertTrue(gate.consumeBudget(MemberActionBudget.CAT_SPORTS_TASK));
+    }
+
+    @Test
     public void pacerDelayGrowsAfterRecord() {
         List<String> consumed = new ArrayList<>();
         MemberRequestGate gate = gate(5, 5, consumed);

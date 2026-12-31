@@ -40,8 +40,6 @@ public final class MemberRequestGate {
     /** 核心入口接口（key 的接口路径部分）：预算耗尽时仍放行。 */
     private final java.util.Set<String> coreApis;
     private String dayKey = "";
-    /** 本轮连续被每日预算拒绝的次数：连续打满即提前收尾，避免每轮 0 秒空转。 */
-    private int budgetDeniedStreak;
 
     public MemberRequestGate(String scope) {
         this(scope, new MemberActionPacer(), new MemberLoopGuard(), null);
@@ -72,7 +70,6 @@ public final class MemberRequestGate {
     /** 轮询型模块每轮开头调用：重置节拍与守卫，并记录当前业务日。 */
     public synchronized void beginRound() {
         dayKey = MemberClock.todayKey(System.currentTimeMillis());
-        budgetDeniedStreak = 0;
         pacer.reset();
         guard.beginRound();
     }
@@ -87,13 +84,18 @@ public final class MemberRequestGate {
         String today = MemberClock.todayKey(nowMillis);
         if (!today.equals(dayKey)) {
             dayKey = today;
-            budgetDeniedStreak = 0;
             pacer.reset();
             guard.beginRound();
         }
     }
 
-    /** 扣一次共享的会员每日预算；超限时由 BaseAntMember 按分类打当日日志。未注入预算入口时放行（仅限单测/独立使用）。 */
+    /**
+     * 扣一次共享的会员每日预算；超限时由各模块按分类打当日日志。
+     * <p>额度用完只跳过当前这一项，不熔断整轮：一个分类（例如运动「其它」）打满时，
+     * 同轮其它分类的步骤仍然要跑完。3.9.0 曾按「连续三类都打满就提前收尾」处理，
+     * 实测表现为模块整轮 0 秒结束（运动中心一次就停掉文体中心/抢好友/任务等全部子步骤），
+     * 用户体感明显弱于 3.8.2，因此改回「只跳过被拒的那一次请求」。
+     */
     public synchronized boolean consumeBudget(String category) {
         // 火力全开不再消耗或校验每日预算；其它档位保持模块自己的额度。
         if (PerformanceMode.isUnlimitedBudget()) {
@@ -103,17 +105,7 @@ public final class MemberRequestGate {
         if (gate == null) {
             return true;
         }
-        if (gate.consume(category)) {
-            budgetDeniedStreak = 0;
-            return true;
-        }
-        // 连续三类额度都打满：后面的步骤只会被瞬间拒绝（不发请求、也不走节拍），
-        // 与「整轮 0 秒结束」实为同一种空转，直接按每日预算耗尽收尾。
-        budgetDeniedStreak++;
-        if (budgetDeniedStreak >= 3) {
-            pacer.stop(MemberActionPacer.StopReason.DAILY_BUDGET);
-        }
-        return false;
+        return gate.consume(category);
     }
 
     /**
