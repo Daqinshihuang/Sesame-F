@@ -16,7 +16,7 @@
 $ErrorActionPreference = 'Stop'
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$root = Join-Path $repoRoot 'app\src\main\java\io\github\aw1y2z\sesame'
+$root = Join-Path $repoRoot 'app\src\main\java\io\github\daqinshihuang\sesame'
 $outFile = Join-Path $repoRoot 'docs\配置项说明.md'
 
 function Get-Balance([string]$s) {

@@ -55,7 +55,9 @@ public final class OceanBudget {
                     @Override
                     public void write(String content) {
                         if (file != null) {
-                            FileUtil.write2File(content, file);
+                            if (!FileUtil.write2File(content, file)) {
+                                io.github.daqinshihuang.sesame.util.Log.error("写盘失败: " + file.getAbsolutePath());
+                            }
                         }
                     }
                 }, key, System.currentTimeMillis());

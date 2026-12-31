@@ -133,7 +133,9 @@ public final class ApkManifestReader {
                     @Override
                     public void write(String content) {
                         if (file != null) {
-                            FileUtil.write2File(content, file);
+                            if (!FileUtil.write2File(content, file)) {
+                                io.github.daqinshihuang.sesame.util.Log.error("写盘失败: " + file.getAbsolutePath());
+                            }
                         }
                     }
                 }, key, limits, System.currentTimeMillis());
@@ -338,7 +340,10 @@ public final class ApkManifestReader {
 
     private static void writeCache(String url, long vc) {
         try {
-            io.github.daqinshihuang.sesame.util.FileUtil.write2File(url + "|" + vc, cacheFile());
+            java.io.File cache = cacheFile();
+            if (!io.github.daqinshihuang.sesame.util.FileUtil.write2File(url + "|" + vc, cache)) {
+                io.github.daqinshihuang.sesame.util.Log.error("写盘失败: " + cache.getAbsolutePath());
+            }
         } catch (Throwable ignored) {
         }
     }

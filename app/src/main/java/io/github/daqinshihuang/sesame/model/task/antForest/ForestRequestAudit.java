@@ -99,7 +99,8 @@ public final class ForestRequestAudit {
         if (siblings != null) {
             for (String name : siblings) {
                 if (!name.endsWith(".java") || "AntForestRpcCall.java".equals(name)
-                        || "ForestVitalitySecKill.java".equals(name)) {
+                        || "ForestVitalitySecKill.java".equals(name)
+                        || name.contains("Audit")) {
                     continue;
                 }
                 if (stripComments(read(repoRoot, F + name)).contains("Ungated(")) {

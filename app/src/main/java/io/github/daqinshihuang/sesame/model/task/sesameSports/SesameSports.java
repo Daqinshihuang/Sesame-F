@@ -1517,6 +1517,11 @@ public class SesameSports extends ModelTask {
         return low.startsWith("http://") || low.startsWith("https://") || low.startsWith("about:");
     }
 
+    /** 授信域名判定委托策略类：防止任意第三方页面借 SesameNative.mtopCall 调宿主接口。 */
+    static boolean allowBridgeHost(String u) {
+        return SportsBridgePolicy.allowBridgeHost(u);
+    }
+
     /** WebViewClient 回调: true 表示由我们处理(即拦下), false 表示 WebView 内部继续。 */
     private static boolean interceptScheme(String u) {
         if (allowInsideWebView(u)) {
@@ -1546,31 +1551,37 @@ public class SesameSports extends ModelTask {
                 android.view.ViewGroup hostView = null;
                 android.view.WindowManager wm = null;
                 try {
+                    final boolean trustedHost = allowBridgeHost(url);
+                    if (!trustedHost) {
+                        Log.record("体育乐游记⚠️ 非授信域名不挂载 native 桥接: " + url);
+                    }
                     android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
                     cm.setAcceptCookie(true);
                     webView = new android.webkit.WebView(appCtx);
                     android.webkit.WebSettings settings = webView.getSettings();
                     settings.setJavaScriptEnabled(true);
                     settings.setDomStorageEnabled(true);
-                    try {
-                        webView.addJavascriptInterface(new SesameSportsNative(), "SesameNative");
-                    } catch (Throwable t) {
-                        Log.record("体育乐游记⚠️ native 通道挂载失败: " + t.getClass().getSimpleName());
+                    if (trustedHost) {
+                        try {
+                            webView.addJavascriptInterface(new SesameSportsNative(), "SesameNative");
+                        } catch (Throwable t) {
+                            Log.record("体育乐游记⚠️ native 通道挂载失败: " + t.getClass().getSimpleName());
+                        }
                     }
                     settings.setDatabaseEnabled(true);
                     settings.setCacheMode(android.webkit.WebSettings.LOAD_DEFAULT);
                     settings.setUseWideViewPort(true);
                     settings.setLoadWithOverviewMode(true);
                     settings.setMediaPlaybackRequiresUserGesture(false);
-                    settings.setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+                    settings.setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
                     settings.setUserAgentString(silentUserAgent(settings));
                     final String suUa = settings.getUserAgentString();
                     try {
-                        cm.setAcceptThirdPartyCookies(webView, true);
+                        cm.setAcceptThirdPartyCookies(webView, false);
                     } catch (Throwable ignored) {
                     }
-                    // 拦死一切非 http(s) 跳转。少了这一段, 页面里任何 alipays:// / intent://
-                    // 都会被转交系统 Intent, 直接抢前台。
+                    // 拦死一切非 http(s) 与非授信域名跳转：避免 alipays:// / intent:// 抢前台，
+                    // 也避免第三方页面借 SesameNative.mtopCall 以宿主身份请求 mtop 接口。
                     final String bridgeJs = SesameSportsBridge.js(ApplicationHook.getUserId());
                     final String bridgeTag = "<script>" + bridgeJs + "</script>";
                     webView.setWebViewClient(new android.webkit.WebViewClient() {
@@ -1591,9 +1602,11 @@ public class SesameSports extends ModelTask {
                         public android.webkit.WebResourceResponse shouldInterceptRequest(
                                 android.webkit.WebView view, android.webkit.WebResourceRequest request) {
                             try {
-                                if (request != null && request.isForMainFrame()
-                                        && allowInsideWebView(request.getUrl().toString())) {
-                                    String html = fetchHtml(request.getUrl().toString(), suUa);
+                                if (trustedHost && request != null && request.isForMainFrame()
+                                        && request.getUrl() != null
+                                        && allowBridgeHost(request.getUrl().toString())) {
+                                    String reqUrl = request.getUrl().toString();
+                                    String html = fetchHtml(reqUrl, suUa);
                                     if (html != null) {
                                         String inj = injectIntoHead(html, bridgeTag);
                                         Log.record("体育乐游记🕶️ 已注入 AlipayJSBridge (页面 "

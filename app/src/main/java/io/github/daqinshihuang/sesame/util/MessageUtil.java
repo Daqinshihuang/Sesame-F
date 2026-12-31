@@ -1310,8 +1310,8 @@ public class MessageUtil {
             if (autoChanged) {
                 AutoBlackListMap.save();
             }
-            if (configSaved) {
-                FileUtil.write2File("1", marker);
+            if (configSaved && !FileUtil.write2File("1", marker)) {
+                Log.err(TAG, "runMisBlackListRelease 标记写盘失败: " + marker.getAbsolutePath());
             }
         } catch (Throwable t) {
             Log.err(TAG, "runMisBlackListRelease err:", t);

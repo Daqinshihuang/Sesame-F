@@ -104,26 +104,22 @@ public class LiquidGlassAuditTest {
 
         write(J + "ui/miuix/MiuixMainActivity.kt",
                 "fun SettingsTab() {\n"
-                        + "    summary = when {\n"
-                        + "        glassLevel == GlassLevel.ENHANCED && effectiveGlassLevel != glassLevel ->\n"
-                        + "            LiquidGlassPolicy.fallbackHint(LiquidGlass.supported, LiquidGlass.backdropSampling)\n"
-                        + "    }\n"
-                        + "    val lvHint = LiquidGlassPolicy.optionHint(\n"
-                        + "        AppearanceBindingPolicy.glassLevelValue(lv.name), LiquidGlass.supported, LiquidGlass.backdropSampling)\n"
-                        + "    ToastUtil.show(context, LiquidGlassPolicy.levelSwitchText(lv.name, LiquidGlass.supported, LiquidGlass.backdropSampling))\n"
-                        + "    ToastUtil.show(context, LiquidGlassPolicy.saveFailedText())\n"
-                        + "    summary = if (LiquidGlass.supported) \"边缘折射强度，越大边缘弯曲越明显\" else \"x\"\n"
-                        + "    else if (!LiquidGlass.supported) { ToastUtil.show(context, LiquidGlassPolicy.refractionUnsupportedText()) }\n"
-                        + "    ToastUtil.show(context, LiquidGlassPolicy.refractionSwitchText(r.label))\n"
+                        + "    LiquidGlass.ensureLoaded(context)\n"
                         + "}\n");
 
         write(J + "ui/miuix/MiuixThemeActivity.kt",
                 "fun ThemeSettingsScreen() {\n"
-                        + "    val capabilityHint = LiquidGlassPolicy.optionHint(option.value, LiquidGlass.supported, true)\n"
+                        + "    LiquidGlassPolicy.fallbackHint(LiquidGlass.supported, LiquidGlass.backdropSampling)\n"
+                        + "    val capabilityHint = LiquidGlassPolicy.optionHint(\n"
+                        + "        option.value, LiquidGlass.supported, LiquidGlass.backdropSampling)\n"
                         + "    if (def.binding == BINDING_GLASS_LEVEL && ThemePrefs.activeTheme.prefId == theme.prefId) {\n"
-                        + "        ToastUtil.show(context, LiquidGlassPolicy.saveFailedText())\n"
-                        + "        ToastUtil.show(context, LiquidGlassPolicy.levelSwitchText(expected.name, true, true))\n"
-                        + "    } else if (def.binding == BINDING_GLASS_REFRACTION) {\n"
+                        + "        if (LiquidGlass.level != expected) {\n"
+                        + "            ToastUtil.show(context, LiquidGlassPolicy.saveFailedText())\n"
+                        + "        } else {\n"
+                        + "            ToastUtil.show(context, LiquidGlassPolicy.levelSwitchText(\n"
+                        + "                expected.name, LiquidGlass.supported, LiquidGlass.backdropSampling))\n"
+                        + "        }\n"
+                        + "    } else if (def.binding == BINDING_GLASS_REFRACTION && !LiquidGlass.supported) {\n"
                         + "        ToastUtil.show(context, LiquidGlassPolicy.refractionUnsupportedText())\n"
                         + "    }\n"
                         + "}\n");

@@ -180,7 +180,7 @@ public final class CloudBackupScheduler {
     }
 
     private static PendingIntent pendingIntent(Context context) {
-        Intent intent = new Intent(context, io.github.daqinshihuang.sesame.ui.CloudBackupReceiver.class);
+        Intent intent = new Intent(context, io.github.daqinshihuang.sesame.ui.CloudBackupInternalReceiver.class);
         intent.setAction(CloudBackupManager.ACTION_DAILY);
         // 闹钟由本 App 自己发出，带上本地随机令牌，接收端据此挡掉第三方伪造的定时广播
         intent.putExtra(CloudBackupManager.EXTRA_TOKEN, localToken(context));

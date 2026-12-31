@@ -54,7 +54,7 @@ public final class MemberRemainingRequestAudit {
 
         out.add(new Check("子模块共用请求闸门封装（节拍+守卫+跨天重置+预算注入）",
                 gate.contains("public interface BudgetGate")
-                        && gate.contains("public boolean consumeBudget(String category)")
+                        && gate.contains("public synchronized boolean consumeBudget(String category)")
                         && gate.contains("public synchronized void beginRound()")
                         && gate.contains("public synchronized void beginDayIfNeeded(long nowMillis)")
                         && gate.contains("MemberActionPacer")

@@ -85,22 +85,24 @@ public final class MemberRequestAudit {
         out.add(new Check("两类任务列表取数受每日预算门控",
                 base.contains("consumeBudget(MemberActionBudget.CAT_TASK_FETCH)")
                         && base.contains("consumeBudget(MemberActionBudget.CAT_TASK_QUERY)")
-                        && base.contains("recordOutcome(MemberResultPolicy.classify(jo))"),
+                        && base.contains("recordOutcome(outcomeOf("),
                 "signPageTaskList/queryAllStatusTaskList 可取数次数无限，失败重试会放大风控"));
 
         out.add(new Check("浏览任务按轮预算/尝试上限/跨列表去重",
-                base.contains("GUARD.claim(adOnly ? \"adBrowse\" : \"memberBrowse\"")
+                base.contains("String scope = it.adTask ? \"adRoute\" : \"memberBrowse\";")
+                        && base.contains("GUARD.claim(scope,")
                         && base.contains("GUARD.tryRequest()")
+                        && base.contains("consumeApplyBudget(it)")
                         && base.contains("MemberActionBudget.CAT_TASK_APPLY")
-                        && base.contains("MemberResultPolicy.shouldStopLoop(applyOutcome)")
-                        && base.contains("MemberResultPolicy.shouldStopLoop(execOutcome)"),
+                        && base.contains("recordOutcome(execOutcome)")
+                        && member.contains("MemberResultPolicy.shouldStopLoop(recOutcome)"),
                 "同一任务在两个列表重复提交，浏览循环无单轮请求上限，失败仍继续"));
 
         out.add(new Check("广告任务预算与去重",
                 base.contains("MemberActionBudget.CAT_AD_TASK")
                         && base.contains("GUARD.claim(\"adTask\"")
-                        && base.contains("recordOutcome(MemberResultPolicy.classify(applyJo))")
-                        && base.contains("recordOutcome(MemberResultPolicy.classify(finishJo))"),
+                        && base.contains("recordOutcome(outcomeOf(applyJo))")
+                        && base.contains("recordOutcome(outcomeOf(finishJo))"),
                 "广告任务无每日上限、同广告可在轮内重复申请"));
 
         out.add(new Check("会员签到与积分凭证分页/领取受预算门控",

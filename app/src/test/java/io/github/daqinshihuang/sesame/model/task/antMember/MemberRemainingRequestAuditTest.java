@@ -50,7 +50,7 @@ public class MemberRemainingRequestAuditTest {
                         + "    public synchronized void beginRound() {}\n"
                         + "    public void beginDayIfNeeded() {}\n"
                         + "    public synchronized void beginDayIfNeeded(long nowMillis) {}\n"
-                        + "    public boolean consumeBudget(String category) { return true; }\n"
+                        + "    public synchronized boolean consumeBudget(String category) { return true; }\n"
                         + "    public boolean record(JSONObject jo) { return record(MemberResultPolicy.classify(jo)); }\n"
                         + "    public void sleep() { long wait = 1L; TimeUtil.sleep(wait); }\n"
                         + "}\n");

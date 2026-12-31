@@ -23,8 +23,8 @@ public class SesameSportsNative {
     /** 页面调用: SesameNative.mtopCall(api, jsonData) -> 支付宝 mtop 原始 JSON 文本。 */
     @JavascriptInterface
     public String mtopCall(String api, String dataJson) {
-        if (api == null || api.length() == 0) {
-            return "{\"success\":false,\"error\":1,\"errorMessage\":\"empty-api\"}";
+        if (!SportsBridgePolicy.isAllowedMtopApi(api)) {
+            return "{\"success\":false,\"error\":1,\"errorMessage\":\"api-not-allowed\"}";
         }
         String data = dataJson == null || dataJson.length() == 0 ? "{}" : dataJson;
         try {

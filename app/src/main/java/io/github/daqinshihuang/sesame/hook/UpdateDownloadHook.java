@@ -238,7 +238,9 @@ public final class UpdateDownloadHook {
                 }
             } catch (Throwable ignored) {
             }
-            FileUtil.write2File(url + (rest.isEmpty() ? "\n\n\n" : rest), f);
+            if (!FileUtil.write2File(url + (rest.isEmpty() ? "\n\n\n" : rest), f)) {
+                Log.err(TAG, "upsertUrlCache 写盘失败: " + f.getAbsolutePath());
+            }
         } catch (Throwable t) {
             Log.err(TAG, "upsertUrlCache err:", t);
         }
@@ -317,7 +319,9 @@ public final class UpdateDownloadHook {
                     return; // 内容完全一样就不重复写盘
                 }
             }
-            FileUtil.write2File(line, f);
+            if (!FileUtil.write2File(line, f)) {
+                Log.err(TAG, "writeUrlCache 写盘失败: " + f.getAbsolutePath());
+            }
         } catch (Throwable t) {
             Log.err(TAG, "writeUrlCache err:", t);
         }

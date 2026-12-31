@@ -1228,9 +1228,17 @@ public final class TaskAlternative {
                                         }
                                         String source = firstNonEmpty(current.optString("source"),
                                                 "ch_appcenter__chsub_9patch");
-                                        JSONObject r = new JSONObject(
-                                                AntForestRpcCall.receiveTaskAwardopengreen(
-                                                        source, sceneCode, taskType));
+                                        // 单次领奖响应为空或畸形时降级为空对象，避免抖动终止整条试玩轮询线程
+                                        JSONObject r;
+                                        try {
+                                            String awardRaw = AntForestRpcCall.receiveTaskAwardopengreen(
+                                                    source, sceneCode, taskType);
+                                            r = new JSONObject(awardRaw == null || awardRaw.trim().isEmpty()
+                                                    ? "{}" : awardRaw);
+                                        } catch (Throwable t) {
+                                            Log.i(TAG, "乐园试玩领奖响应解析失败: " + t.getMessage());
+                                            r = new JSONObject();
+                                        }
                                         if (MessageUtil.checkSuccess(TAG, r)) {
                                             Status.flagToday(awardKey);
                                             int inc = r.optInt("incAwardCount");

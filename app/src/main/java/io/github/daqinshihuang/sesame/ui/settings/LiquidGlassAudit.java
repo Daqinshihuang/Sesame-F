@@ -109,18 +109,20 @@ public final class LiquidGlassAudit {
                 "基线 GlassSurface 只看 glass、ThemeCard 只看 LiquidGlass.supported，低端机不采样背景时仍可能创建 RenderEffect/走真玻璃分支"));
 
         out.add(new Check("外观页液态玻璃弹窗：能力提示、切换/失败/降级反馈与折射不可用提示齐全",
-                main.contains("LiquidGlassPolicy.fallbackHint(LiquidGlass.supported, LiquidGlass.backdropSampling)")
-                        && main.contains("LiquidGlassPolicy.optionHint(")
-                        && main.contains("LiquidGlassPolicy.levelSwitchText(lv.name, LiquidGlass.supported, LiquidGlass.backdropSampling)")
-                        && main.contains("LiquidGlassPolicy.saveFailedText()")
-                        && main.contains("LiquidGlassPolicy.refractionUnsupportedText()")
-                        && main.contains("LiquidGlassPolicy.refractionSwitchText(r.label)"),
+                themeAct.contains("LiquidGlassPolicy.fallbackHint(LiquidGlass.supported, LiquidGlass.backdropSampling)")
+                        && themeAct.contains("LiquidGlassPolicy.optionHint(")
+                        && themeAct.contains("LiquidGlassPolicy.levelSwitchText(")
+                        && themeAct.contains("LiquidGlassPolicy.saveFailedText()")
+                        && themeAct.contains("LiquidGlassPolicy.refractionUnsupportedText()")
+                        && themeAct.contains("if (def.binding == BINDING_GLASS_REFRACTION && !LiquidGlass.supported)"),
                 "基线点增强/折射没有结果反馈，不支持设备点折射直接静默无反应，失败也无法感知"));
 
         out.add(new Check("玻璃强度可用性判定统一为 LiquidGlass.supported，不再用仅比系统版本的 canRefract",
                 !main.contains("GlassSupport.canRefract")
-                        && main.contains("summary = if (LiquidGlass.supported) \"边缘折射强度")
-                        && main.contains("else if (!LiquidGlass.supported)"),
+                        && !themeAct.contains("GlassSupport.canRefract")
+                        && themeAct.contains("LiquidGlass.supported")
+                        && themeAct.contains("LiquidGlass.backdropSampling")
+                        && themeAct.contains("if (LiquidGlass.level != expected)"),
                 "基线用 GlassSupport.canRefract（只看 API 33）判断，设备无 RuntimeShader 时仍允许选择强度但渲染无效"));
 
         out.add(new Check("主题设置页「液态玻璃效果」选项卡展示能力提示，切换后反馈保存失败或降级",

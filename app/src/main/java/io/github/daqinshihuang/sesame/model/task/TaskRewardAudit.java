@@ -83,8 +83,9 @@ public final class TaskRewardAudit {
                 "森林签到/任务列表用 getString/getInt/getJSONObject 严格解析，单条畸形数据即中断整轮"));
 
         out.add(new Check("森林任务复核结果累积，不被后项覆盖",
-                count(forest, "|| doubleCheck") >= 2,
-                "doForsetTaskList 的返回值直接赋值，后项返回 false 会覆盖前项已做的标记"));
+                count(forest, "doubleCheck = doForsetTaskList(") >= 2
+                        && !forest.contains("|| doubleCheck"),
+                "森林复核循环仍用 || doubleCheck 累积，导致固定跑满 5 遍空转刷请求"));
 
         out.add(new Check("森林容器子任务逐项容错",
                 forest.contains("awardFinishedChildren item err")

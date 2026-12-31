@@ -794,8 +794,8 @@ public class FileUtil {
     private static void writeFallbackMarker(File dir) {
         try {
             File marker = getFallbackMarkerFile();
-            if (marker != null) {
-                write2File(dir.getAbsolutePath(), marker);
+            if (marker != null && !write2File(dir.getAbsolutePath(), marker)) {
+                Log.error("写回退目录标记失败: " + marker.getAbsolutePath());
             }
         } catch (Throwable ignored) {
         }

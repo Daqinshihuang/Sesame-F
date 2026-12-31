@@ -1,0 +1,47 @@
+name: Code Audit & Unit Tests
+
+# 提交门禁：运行全量单元测试、41 个源码审计类与配置项文档一致性校验。
+# 审计类只做静态文本扫描，编译后的主源码 classes 即可作为 classpath。
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Generate local.properties
+        run: echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      - name: Run unit tests
+        run: ./gradlew testNormalDebugUnitTest --no-daemon
+
+      - name: Run all source audit classes
+        run: |
+          set -euo pipefail
+          CP="app/build/intermediates/javac/normalDebug/compileNormalDebugJavaWithJavac/classes"
+          AUDITS=$(find app/src/main/java -name '*Audit.java' \
+            | sed 's|app/src/main/java/||; s|\.java$||; s|/|.|g' | sort)
+          count=0
+          while IFS= read -r cls; do
+            [ -n "$cls" ] || continue
+            java -cp "$CP" "$cls" "$GITHUB_WORKSPACE"
+            count=$((count + 1))
+          done <<< "$AUDITS"
+          echo "Passed $count audit classes"
+
+      - name: Verify config fields documentation
+        run: python3 docs/tools/gen_fields.py --check

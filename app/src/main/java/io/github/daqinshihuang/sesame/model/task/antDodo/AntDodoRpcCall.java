@@ -42,7 +42,7 @@ public class AntDodoRpcCall {
                 || name.endsWith(".finishTask") || name.endsWith(".receiveTaskAward")) {
             return MemberActionBudget.CAT_DODO_TASK;
         }
-        if (name.endsWith(".collect")) {
+        if (name.endsWith(".collect") || name.endsWith(".provideEnergy")) {
             return MemberActionBudget.CAT_DODO_COLLECT;
         }
         if (name.endsWith(".propList") || name.endsWith(".consumeProp")) {
@@ -82,8 +82,9 @@ public class AntDodoRpcCall {
     }
 
     public static String provideEnergy(String userId) {
-        return ApplicationHook.requestString("alipay.antdodo.rpc.provideEnergy",
-                "[{\"source\":\"ANTDODO_COMBO_REVEAL_ENERGY\",\"userId\":\"" + userId + "\"}]");
+        return call("alipay.antdodo.rpc.provideEnergy",
+                "[{\"source\":\"ANTDODO_COMBO_REVEAL_ENERGY\",\"userId\":\"" + userId + "\"}]",
+                userId);
     }
 
     public static String taskEntrance() {

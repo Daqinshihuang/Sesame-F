@@ -1755,7 +1755,9 @@ public final class GameTask {
                     @Override
                     public void write(String content) {
                         if (budgetFile != null) {
-                            FileUtil.write2File(content, budgetFile);
+                            if (!FileUtil.write2File(content, budgetFile)) {
+                                io.github.daqinshihuang.sesame.util.Log.error("写盘失败: " + budgetFile.getAbsolutePath());
+                            }
                         }
                     }
                 }, key, System.currentTimeMillis());

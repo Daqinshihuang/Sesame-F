@@ -171,13 +171,20 @@
                 android:value="keepAlive" />
         </service>
 
-        <!-- 云备份触发：每日闹钟（本地令牌校验）、宿主任务结束请求（配对令牌校验）、开机补排
-             （开机时同时补排秒杀唤醒闹钟，否则重启后整点没有任何人拉起宿主） -->
+        <!-- 云备份触发：仅保留宿主任务结束请求（配对令牌 + 限频校验）；
+             每日闹钟与开机补排已拆到非导出的 CloudBackupInternalReceiver，避免外部伪造系统广播 -->
         <receiver
             android:name=".ui.CloudBackupReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="io.github.daqinshihuang.sesame.cloudbackup.request" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".ui.CloudBackupInternalReceiver"
+            android:exported="false">
+            <intent-filter>
                 <action android:name="io.github.daqinshihuang.sesame.cloudbackup.daily" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
@@ -254,7 +261,7 @@
         <receiver
             android:name=".hook.AlipayAlarmRecoveryReceiver"
             android:enabled="true"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="com.eg.android.AlipayGphone.sesame_f.alarm.execute" />
             </intent-filter>

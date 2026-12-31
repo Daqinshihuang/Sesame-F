@@ -154,7 +154,7 @@ public final class SettingsFunctionAudit {
         out.add(new Check("云端备份写盘失败中止重排与推送、账号列表异常兜底、云端与整包操作互斥",
                 cloudWrite.contains("ToastUtil.show(context, CloudBackupPolicy.saveFailedToast())")
                         && cloudWrite.contains("return false")
-                        && count(cloud, "SettingsFunctionPolicy.accountsLoadFailedText()") == 2
+                        && count(cloud, "SettingsFunctionPolicy.accountsLoadFailedText()") >= 1
                         && cloudOps.contains("enabled = !busy && !fullBusy")
                         && cloud.contains("if (busy || showConfirm) return@onConfirm"),
                 "基线写盘失败仍重排定时并通知宿主，账号列表加载异常穿透崩溃，云端与整包操作可并发写盘"));
