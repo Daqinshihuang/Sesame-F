@@ -54,7 +54,28 @@ public class MemberBenefitIdMap {
             }
         }
         DETAIL_STORE.add(benefitId, safe(itemId) + SEP + safe(strategyType) + SEP + safe(point)
-                + SEP + safe(yuan) + SEP + safe(grabHour) + SEP + safe(pic));
+                + SEP + safe(yuan) + SEP + safe(keepKnownGrabHour(benefitId, grabHour)) + SEP + safe(pic));
+    }
+
+    /**
+     * 新详情里没带场次时沿用已记录的整点。
+     * <p>服务端经常不返回 grabHour，如果每刷一次详情就把已认到的 20 点冲成「未知」，
+     * 这件商品会退化成「每个配置整点都兜底尝试」，在 10 点等错误场次反复出手。
+     */
+    private static String keepKnownGrabHour(String benefitId, String grabHour) {
+        if (parseGrabHour(grabHour) > 0) {
+            return grabHour;
+        }
+        String old = getGrabHour(benefitId);
+        return parseGrabHour(old) > 0 ? old : grabHour;
+    }
+
+    private static int parseGrabHour(String raw) {
+        try {
+            return Integer.parseInt(String.valueOf(raw).trim());
+        } catch (Throwable ignored) {
+            return -1;
+        }
     }
 
     public static String getRealName(String benefitId) {

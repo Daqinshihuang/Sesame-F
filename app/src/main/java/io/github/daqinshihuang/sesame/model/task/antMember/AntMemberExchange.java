@@ -1382,6 +1382,34 @@ public class AntMemberExchange {
         return Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
     }
 
+    /** 配置里最晚的秒杀整点；没配或解析失败返回 -1。 */
+    private static int lastSecKillHour() {
+        try {
+            AntMember member = Model.getModel(AntMember.class);
+            if (member == null) {
+                return -1;
+            }
+            String times = secKillTimesFor(member);
+            if (times == null) {
+                return -1;
+            }
+            int max = -1;
+            for (String part : times.split("[,，;；]")) {
+                String t = part.trim();
+                if (t.isEmpty()) {
+                    continue;
+                }
+                int h = Integer.parseInt(t.split(":")[0].trim());
+                if (h >= 0 && h <= 23 && h > max) {
+                    max = h;
+                }
+            }
+            return max;
+        } catch (Throwable ignored) {
+            return -1;
+        }
+    }
+
     /** 「10点/20点开抢」页点拉取：全量刷新权益库，App 侧随后从 MemberBenefitIdMap 重新渲染列表。 */
     public static void refreshGrabList() {
         try {
@@ -2053,13 +2081,22 @@ public class AntMemberExchange {
             }
         }
         if (secKillCandidates.isEmpty() && !unknownHourItems.isEmpty()) {
-            // 兜底：已知场次一件都没有，就把场次未知的商品挂到当前配置的整点，
-            // 否则「勾了但永远不抢」——服务端不再返回 grabHour 时这是唯一能打出去的路
-            for (SecKillCandidate c : unknownHourItems) {
-                secKillCandidates.add(c.atHour(hour));
+            int lastHour = lastSecKillHour();
+            if (lastHour > 0 && hour < lastHour) {
+                // 场次未知的商品只在配置的最后一个整点兜底。
+                // 用户勾的是 20 点的商品，10 点的整点不该替它出手——否则会在错误场次强行兑换，
+                // 连续调起收银台并反复报「这颗能量球太抢手」。
+                Log.record("会员积分秒杀[" + hour + "点]#" + unknownHourItems.size()
+                        + "件商品未取到开抢整点，留到最后一个整点(" + lastHour + "点)兜底，本整点静默");
+            } else {
+                // 兜底：已知场次一件都没有，就把场次未知的商品挂到当前配置的整点，
+                // 否则「勾了但永远不抢」——服务端不再返回 grabHour 时这是唯一能打出去的路
+                for (SecKillCandidate c : unknownHourItems) {
+                    secKillCandidates.add(c.atHour(hour));
+                }
+                Log.record("会员积分秒杀[" + hour + "点]#" + unknownHourItems.size()
+                        + "件商品未取到开抢整点，按最后一个整点兜底");
             }
-            Log.record("会员积分秒杀[" + hour + "点]#" + unknownHourItems.size()
-                    + "件商品未取到开抢整点，按配置整点兜底");
         }
         // 候选列表写一条明细：用户能直接对照配置页的勾选顺序，确认到点会按什么顺序抢
         if (!secKillCandidates.isEmpty()) {
