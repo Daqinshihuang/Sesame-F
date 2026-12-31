@@ -1221,6 +1221,13 @@ public class AntMemberExchange {
             }
             // 收银台只负责把页面拉起来，订单要用户在支付宝里确认后才生成。
             // 同一商品短时间内不重复拉页面，否则每补一枪就弹一次。
+            // 再加一层当日标记：拉起收银台会把支付宝切到前台，宿主可能被重建而丢掉内存里的时间戳，
+            // 只靠 30 分钟窗口仍会重复弹，所以同一天同一商品只调起一次。
+            String checkoutFlag = "member::checkout::" + benefitId;
+            if (Status.hasFlagToday(checkoutFlag)) {
+                Log.i(TAG, "[" + name + "] 今日已调起过收银台，等人工确认，不再重复拉起");
+                return 0;
+            }
             Long openedAt = mixedCheckoutOpened.get(benefitId);
             long now = System.currentTimeMillis();
             if (openedAt != null && now - openedAt < MIXED_CHECKOUT_REOPEN_MS) {
@@ -1246,6 +1253,7 @@ public class AntMemberExchange {
                 return 0;
             }
             mixedCheckoutOpened.put(benefitId, now);
+            Status.flagToday(checkoutFlag);
             TodayLedger.pending("[" + name + "]收银台已调起，待人工确认支付" + point + "积分"
                     + (yuan != null && !yuan.isEmpty() ? " + " + yuan + "元" : "")
                     + "；未确认前不计成功");
