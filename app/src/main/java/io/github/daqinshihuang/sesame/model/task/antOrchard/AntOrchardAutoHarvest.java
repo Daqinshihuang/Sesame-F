@@ -45,6 +45,8 @@ public class AntOrchardAutoHarvest {
     private static final String FLAG_TEAM_PLANT = "orchard::autoPlant::inTeam";
     /** 收获提示每天只弹一次：自动收获每轮都会拉列表，内容没变时反复弹窗等于骚扰 */
     private static final String FLAG_HARVEST_TOAST = "orchard::harvest::toast";
+    /** 兜底兑换页每天最多打开一次：静默获取连续失败时，每轮都跳页会一直打断用户当前操作 */
+    private static final String FLAG_EXCHANGE_PAGE_OPENED = "orchard::harvest::pageOpened";
     /** 种植提示同样每天只弹一次 */
     private static final String FLAG_PLANT_TOAST = "orchard::plant::toast";
 
@@ -87,17 +89,29 @@ public class AntOrchardAutoHarvest {
 
             Log.record(LOG_TAG + "打开种成记录(执行收获)...");
             String exchangeResp = silentFetchExchange();
-            boolean ok = false;
+            // -1=获取失败；0=没有待兑换；>0=有待兑换次数
+            int pending = -1;
             if (exchangeResp != null && exchangeResp.length() > 0) {
-                ok = reportExchange(exchangeResp);
+                pending = reportExchange(exchangeResp);
             } else {
                 Log.i(TAG, "获取数据为空");
             }
 
-            if (!ok) {
-                Log.farm(LOG_TAG + "静默失败[跳转前台页面]");
-                openUrl(FIXED_EXCHANGE_URL);
-                OrchardRequestGate.pause(getRandomDelay());
+            if (pending > 0) {
+                // 只有确实有待兑换才打开兑换页，且每天最多一次：
+                // 原来静默获取一失败就跳页，一整天每轮都弹，用户体感就是「一直弹兑换页」
+                if (OrchardRequestGate.isStopped()) {
+                    Log.i(TAG, "闸门已熔断，不跳转兑换页");
+                } else if (!Status.hasFlagToday(FLAG_EXCHANGE_PAGE_OPENED)) {
+                    Status.flagToday(FLAG_EXCHANGE_PAGE_OPENED);
+                    Log.farm(LOG_TAG + "有待兑换" + pending + "次[跳转前台兑换页]");
+                    openUrl(FIXED_EXCHANGE_URL);
+                    OrchardRequestGate.pause(getRandomDelay());
+                } else {
+                    Log.farm(LOG_TAG + "待兑换" + pending + "次，今日已跳转过兑换页，不再重复弹出");
+                }
+            } else if (pending < 0) {
+                Log.farm(LOG_TAG + "静默获取失败，跳过跳转兑换页（避免反复弹页）");
             }
 
             if (enableAutoPlant) {
@@ -363,25 +377,27 @@ public class AntOrchardAutoHarvest {
     /**
      * 解析静默返回, 输出最新一条待兑换记录详情及累计种成/待兑换次数
      *
-     * @return 拿到 grownUpRecords 返回 true
+     * @return -1=获取失败；0=没有待兑换；>0=待兑换次数（调用方据此决定是否打开兜底兑换页）
      */
-    private static boolean reportExchange(String resp) {
+    private static int reportExchange(String resp) {
         try {
             JSONObject jo = new JSONObject(resp);
             JSONObject data = jo.optJSONObject("data");
             if (data == null || !"OK".equals(data.optString("code"))) {
                 Log.record(LOG_TAG + "获取失败[code=" + (data == null ? "null" : data.optString("code"))
                         + "][desc=" + (data == null ? "" : data.optString("resultDesc")) + "]");
-                return false;
+                return -1;
             }
             JSONObject model = data.optJSONObject("model");
             if (model == null) {
                 Log.record(LOG_TAG + "获取失败[无 model]");
-                return false;
+                return -1;
             }
             JSONObject acc = model.optJSONObject("accumulateTimes");
             JSONArray records = model.optJSONArray("grownUpRecords");
+            int unExchange = 0;
             if (acc != null) {
+                unExchange = Math.max(0, acc.optInt("unExchangeTimes", 0));
                 String detail = "";
                 if (records != null) {
                     for (int i = 0; i < records.length(); i++) {
@@ -401,19 +417,19 @@ public class AntOrchardAutoHarvest {
                         + "次，待兑换" + acc.optInt("unExchangeTimes", -1) + "次";
                 Log.farm(LOG_TAG + summary);
                 // 有待兑换才提示，且每天最多一次：否则每轮自动收获都会弹同一句「已种成」
-                if (acc.optInt("unExchangeTimes", 0) > 0 && !Status.hasFlagToday(FLAG_HARVEST_TOAST)) {
+                if (unExchange > 0 && !Status.hasFlagToday(FLAG_HARVEST_TOAST)) {
                     Status.flagToday(FLAG_HARVEST_TOAST);
                     Toast.show("芭芭农场已收获: " + summary);
                 }
             }
             if (records != null) {
-                return true;
+                return unExchange;
             }
             Log.record(LOG_TAG + "获取失败[无种成记录]");
-            return false;
+            return -1;
         } catch (Throwable t) {
             Log.i(TAG, "reportExchange err: " + t);
-            return false;
+            return -1;
         }
     }
 

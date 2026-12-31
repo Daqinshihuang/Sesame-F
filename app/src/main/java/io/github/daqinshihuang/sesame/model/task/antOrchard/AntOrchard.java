@@ -314,7 +314,7 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(supportAgriDraw = new BooleanModelField("supportAgriDraw", "助农刮刮乐(好农货抽抽乐)", false)
                 .setDescription("自动领取助农成就奖励（各阶段肥料）并刮刮乐，与「抽抽乐(阿肥寻宝记)」是两个不同活动"));
         modelFields.addField(orchardAutoHarvest = new BooleanModelField("orchardAutoHarvest", "自动收果树 | 开启", false)
-                .setDescription("果树种成可兑换时自动打开兑换列表完成收获，静默失败会跳转前台兑换页兜底"));
+                .setDescription("果树种成且有待兑换时打开一次兑换页（每天最多一次）；静默获取失败只记录日志，不再反复弹页"));
         modelFields.addField(orchardAutoPlant = new BooleanModelField("orchardAutoPlant", "自动种果树 | 开启", false)
                 .setDependsOn("orchardAutoHarvest")
                 .setDescription("收获后按种子来源自动种植；关闭时下方种子来源与种子列表自动折叠"));
