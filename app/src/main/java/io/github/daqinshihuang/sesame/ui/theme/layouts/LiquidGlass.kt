@@ -108,7 +108,10 @@ internal data class GlassSpec(
     val borderWeak: Float
 )
 
-val GlassCardShape = RoundedCornerShape(CrystalPalette.radius)
+val GlassCardShape: RoundedCornerShape
+    @Composable get() = RoundedCornerShape(
+        io.github.daqinshihuang.sesame.ui.miuix.LiquidGlass.cardCorner
+    )
 
 /** 卡片专用的独立背景采样源，避免消费卡片自身所在的 LayerBackdrop。 */
 internal val LocalLiquidGlassBackdrop = compositionLocalOf<Backdrop?> { null }
@@ -166,6 +169,8 @@ object LiquidGlass {
 
     fun ensureLoaded(context: Context) {
         if (loaded) return
+        // 玻璃不透明度与卡片圆角由「主题 → 玻璃与卡片」统一维护，两套引擎共用同一份偏好
+        io.github.daqinshihuang.sesame.ui.miuix.LiquidGlass.ensureLoaded(context)
         lowMemory = context.getSystemService(android.app.ActivityManager::class.java)?.isLowRamDevice == true
         val sp = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         level = if (sp.contains(KEY_LEVEL)) {
@@ -312,6 +317,7 @@ fun GlassSurface(
         if (glass) LiquidGlass.blurEffect(blurPx) else null
     }
     var offsetInParent by remember { mutableStateOf(Offset.Zero) }
+    val opacity = io.github.daqinshihuang.sesame.ui.miuix.LiquidGlass.glassOpacity
     Box(
         modifier = modifier
             .onGloballyPositioned { offsetInParent = it.positionInParent() }
@@ -319,8 +325,8 @@ fun GlassSurface(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        glassBase.copy(alpha = if (glass) 0.32f else 0.97f),
-                        glassBase.copy(alpha = if (glass) 0.44f else 0.97f)
+                        glassBase.copy(alpha = if (glass) 0.32f * opacity else 0.97f),
+                        glassBase.copy(alpha = if (glass) 0.44f * opacity else 0.97f)
                     )
                 )
             )
@@ -423,14 +429,15 @@ fun liquidGlassCardBrush(): Brush {
     val glass = level != GlassLevel.OFF
     val spec = LiquidGlass.cardSpec(level)
     val scheme = CrystalTheme.colorScheme
-    return remember(level, scheme) {
+    val opacity = io.github.daqinshihuang.sesame.ui.miuix.LiquidGlass.glassOpacity
+    return remember(level, scheme, opacity) {
         val dark = scheme.surface.luminance() < 0.35f
         val glassBase = if(scheme.style!=null) scheme.surfaceContainer else LiquidGlass.glassSurface(dark)
         if (glass) {
             Brush.verticalGradient(
                 listOf(
-                    glassBase.copy(alpha = spec.surfaceTop),
-                    glassBase.copy(alpha = spec.surfaceBottom)
+                    glassBase.copy(alpha = spec.surfaceTop * opacity),
+                    glassBase.copy(alpha = spec.surfaceBottom * opacity)
                 )
             )
         } else {

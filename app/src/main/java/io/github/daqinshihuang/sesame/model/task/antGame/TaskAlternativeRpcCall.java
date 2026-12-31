@@ -28,6 +28,11 @@ public final class TaskAlternativeRpcCall {
     private TaskAlternativeRpcCall() {
     }
 
+    /** 宿主上下文：主类不直连 ApplicationHook，统一从这里取（真实容器试玩需要 startActivity）。 */
+    public static android.content.Context context() {
+        return ApplicationHook.getContext();
+    }
+
     /** 普通 RPC：门控 → 发请求 → 登记结果 → 节拍。 */
     public static String call(String api, String data) {
         String category = categoryOf(api, data);

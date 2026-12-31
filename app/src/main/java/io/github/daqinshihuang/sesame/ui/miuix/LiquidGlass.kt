@@ -138,8 +138,9 @@ internal data class GlassSpec(
     val borderWeak: Float
 )
 
-/** 卡片圆角：全项目统一，改这一处即可全局对齐 */
-val GlassCardShape = RoundedCornerShape(24.dp)
+/** 卡片圆角：随「主题 → 玻璃与卡片」里的设置变化，默认 24dp（全项目统一） */
+val GlassCardShape: RoundedCornerShape
+    @Composable get() = RoundedCornerShape(LiquidGlass.cardCorner)
 
 /** 卡片专用的独立背景采样源，避免消费卡片自身所在的 LayerBackdrop。 */
 internal val LocalLiquidGlassBackdrop = compositionLocalOf<Backdrop?> { null }
@@ -160,6 +161,15 @@ object LiquidGlass {
     private const val KEY_ENABLED = "liquid_glass_enabled"
     private const val KEY_MONET = "monet_enabled"
     private const val KEY_FLOATING_NAV = "floating_nav_enabled"
+    /** 玻璃不透明度百分比（0–100）与卡片圆角（0–50 dp）。 */
+    private const val KEY_GLASS_OPACITY = "glass_opacity_percent"
+    private const val KEY_CARD_CORNER = "card_corner_dp"
+    private const val DEFAULT_GLASS_OPACITY = 100
+    private const val DEFAULT_CARD_CORNER = 24
+    const val GLASS_OPACITY_MIN = 0
+    const val GLASS_OPACITY_MAX = 100
+    const val CARD_CORNER_MIN = 0
+    const val CARD_CORNER_MAX = 50
     private const val TAG = "LiquidGlass"
 
     private var loaded = false
@@ -198,6 +208,21 @@ object LiquidGlass {
     /** 悬浮分页底栏；默认开启 */
     var floatingNavEnabled by mutableStateOf(true)
         private set
+
+    /** 玻璃不透明度百分比：0 = 全透明（只剩描边），100 = 当前默认观感 */
+    var glassOpacityPercent by mutableStateOf(DEFAULT_GLASS_OPACITY)
+        private set
+
+    /** 卡片圆角（dp） */
+    var cardCornerDp by mutableStateOf(DEFAULT_CARD_CORNER)
+        private set
+
+    /** 玻璃填充的不透明度系数，直接乘在卡面/大卡的底色 alpha 上 */
+    val glassOpacity: Float
+        get() = glassOpacityPercent.coerceIn(GLASS_OPACITY_MIN, GLASS_OPACITY_MAX) / 100f
+
+    val cardCorner: Dp
+        get() = cardCornerDp.coerceIn(CARD_CORNER_MIN, CARD_CORNER_MAX).dp
 
     /** 官方真玻璃是否可用（miuix-blur 引擎，API 33+ 且支持 RuntimeShader） */
     val supported: Boolean by lazy {
@@ -238,6 +263,10 @@ object LiquidGlass {
         monetEnabled = sp.getBoolean(KEY_MONET, true)
         refraction = GlassRefraction.fromCode(sp.getInt(KEY_REFRACTION, GlassRefraction.MEDIUM.code))
         floatingNavEnabled = sp.getBoolean(KEY_FLOATING_NAV, true)
+        glassOpacityPercent = sp.getInt(KEY_GLASS_OPACITY, DEFAULT_GLASS_OPACITY)
+            .coerceIn(GLASS_OPACITY_MIN, GLASS_OPACITY_MAX)
+        cardCornerDp = sp.getInt(KEY_CARD_CORNER, DEFAULT_CARD_CORNER)
+            .coerceIn(CARD_CORNER_MIN, CARD_CORNER_MAX)
         // 低版本没有真实的背景模糊、低端机录整页会掉帧：这两种情况都不再采样背景
         backdropSampling = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
                 && !io.github.daqinshihuang.sesame.util.DevicePerf.isLowEnd(context)
@@ -293,6 +322,36 @@ object LiquidGlass {
         if (!saved) {
             floatingNavEnabled = previous
             Log.err(TAG, "保存悬浮底栏失败：$value")
+        }
+        return saved
+    }
+
+    /** 写入玻璃不透明度（百分比）；越界值先夹到 0–100。 */
+    fun setGlassOpacityPercent(context: Context, value: Int): Boolean {
+        val target = value.coerceIn(GLASS_OPACITY_MIN, GLASS_OPACITY_MAX)
+        if (loaded && glassOpacityPercent == target) return true
+        val previous = glassOpacityPercent
+        glassOpacityPercent = target
+        loaded = true
+        val saved = runCatching { prefs(context).edit().putInt(KEY_GLASS_OPACITY, target).apply() }.isSuccess
+        if (!saved) {
+            glassOpacityPercent = previous
+            Log.err(TAG, "保存玻璃不透明度失败：$target")
+        }
+        return saved
+    }
+
+    /** 写入卡片圆角（dp）；越界值先夹到 0–50。 */
+    fun setCardCornerDp(context: Context, value: Int): Boolean {
+        val target = value.coerceIn(CARD_CORNER_MIN, CARD_CORNER_MAX)
+        if (loaded && cardCornerDp == target) return true
+        val previous = cardCornerDp
+        cardCornerDp = target
+        loaded = true
+        val saved = runCatching { prefs(context).edit().putInt(KEY_CARD_CORNER, target).apply() }.isSuccess
+        if (!saved) {
+            cardCornerDp = previous
+            Log.err(TAG, "保存卡片圆角失败：$target")
         }
         return saved
     }
@@ -418,7 +477,7 @@ fun GlassCardColumn(
     val ambientCardTint = glassAmbientCardTint(dark)
     val activeRefraction = previewGlass?.refraction ?: LiquidGlass.refraction
     val glassStyle = remember(dark, activeRefraction) { liquidGlassStyle(dark, activeRefraction) }
-    val shape = remember { GlassCardShape }
+    val shape = remember(LiquidGlass.cardCorner) { RoundedCornerShape(LiquidGlass.cardCorner) }
     val density = LocalDensity.current
 
     val glassModifier = if (realGlass) {
@@ -426,7 +485,7 @@ fun GlassCardColumn(
         // 标准档关闭折射光照（shading=false），增强档开启。
         Modifier.glassPanel(
             backdrop = requireNotNull(backdrop),
-            shape = GlassShape(cornerRadius = 24.dp),
+            shape = GlassShape(cornerRadius = LiquidGlass.cardCorner),
             style = glassStyle,
             material = liquidGlassMaterial(dark, thin),
             // 官方边缘光会随折射软化；清晰描边由最上层单独绘制
@@ -674,6 +733,7 @@ fun GlassSurface(
     val hostStyle = LocalHostThemeStyle.current
     val darkGlass = hostStyle?.dark ?: glassContentDark(scheme.surface.luminance() < 0.35f)
     val glassBase = LiquidGlass.glassSurface(darkGlass)
+    val opacity = LiquidGlass.glassOpacity
     val blur = remember(level, darkGlass) {
         if (glass && LiquidGlass.realGlassSupported) LiquidGlass.blurEffect(if (darkGlass) 42f else 55f) else null
     }
@@ -688,8 +748,8 @@ fun GlassSurface(
                 } else {
                     Brush.verticalGradient(
                         listOf(
-                            glassBase.copy(alpha = if (glass) 0.32f else 0.97f),
-                            glassBase.copy(alpha = if (glass) 0.44f else 0.97f)
+                            glassBase.copy(alpha = if (glass) 0.32f * opacity else 0.97f),
+                            glassBase.copy(alpha = if (glass) 0.44f * opacity else 0.97f)
                         )
                     )
                 }
@@ -1341,7 +1401,8 @@ fun liquidGlassCardBrush(): Brush {
     val hostStyle = LocalHostThemeStyle.current
     // 壁纸场景下卡面明暗跟随壁纸（与文字反色保持一致），否则深壁纸会得到浅色行底
     val ambientDark = glassContentDark(scheme.surface.luminance() < 0.35f)
-    return remember(level, scheme, hostStyle, ambientDark) {
+    val opacity = LiquidGlass.glassOpacity
+    return remember(level, scheme, hostStyle, ambientDark, opacity) {
         if (hostStyle != null) {
             Brush.verticalGradient(listOf(hostStyle.palette.cardTop, hostStyle.palette.cardBottom))
         } else {
@@ -1350,8 +1411,8 @@ fun liquidGlassCardBrush(): Brush {
             if (glass) {
                 Brush.verticalGradient(
                     listOf(
-                        glassBase.copy(alpha = spec.surfaceTop),
-                        glassBase.copy(alpha = spec.surfaceBottom)
+                        glassBase.copy(alpha = spec.surfaceTop * opacity),
+                        glassBase.copy(alpha = spec.surfaceBottom * opacity)
                     )
                 )
             } else {

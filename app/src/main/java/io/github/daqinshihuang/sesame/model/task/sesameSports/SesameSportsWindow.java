@@ -1,12 +1,21 @@
 package io.github.daqinshihuang.sesame.model.task.sesameSports;
 
 import android.app.Activity;
+import android.content.Context;
+import android.os.Handler;
 import android.os.Looper;
+import android.view.Gravity;
 import android.view.Window;
 import android.view.WindowManager;
 
+import java.io.File;
 import java.lang.ref.WeakReference;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.List;
 
+import io.github.daqinshihuang.sesame.hook.ApplicationHook;
 import io.github.daqinshihuang.sesame.util.Log;
 
 /**
@@ -35,19 +44,161 @@ public final class SesameSportsWindow {
     /** 模块的体育乐游记流程是否正在跑: 在跑期间出现的 H5 容器一律隐形, 不依赖单次 arm。 */
     private static volatile boolean running = false;
     private static volatile boolean reportedSkip = false;
+    private static volatile long hiddenLifetimeMs = 45000L;
     private static WeakReference<Activity> lastHidden = new WeakReference<>(null);
+    /** 最近一次隐形的容器是否走「移出屏幕」模式（乐园真实试玩需要页面真渲染）。 */
+    private static volatile boolean lastHiddenOffscreen = false;
+    private static final List<WeakReference<Activity>> hiddenActivities = new ArrayList<>();
+
+    /**
+     * 乐园真实试玩的有效期（毫秒时间戳）。
+     * <p>试玩任务要等页面自己跑出游玩事件，容器得活 3~4 分钟，比体育乐游记的 45 秒长得多。
+     */
+    private static volatile long stealthUntilMs = 0L;
+
+    /** 跨进程隐形标记：游戏页可能跑在 :lite1 等独立进程，主进程只能靠文件共享状态。 */
+    private static final String STEALTH_MARKER = "sesame_stealth_until";
 
     private SesameSportsWindow() {
     }
 
     /** 流程开始/结束时调用。结束会清掉一切待命状态, 之后用户自己开的页面不受影响。 */
     public static void setRunning(boolean value) {
+        if (!value && stealthUntilMs > System.currentTimeMillis()) {
+            // 乐园试玩还在有效期：体育乐游记收尾不能把试玩容器一起放开
+            Log.record("体育乐游记🫥 隐形容器关闭(试玩进行中，保留)");
+            return;
+        }
         running = value;
         if (!value) {
             armUntil = 0L;
+            hiddenLifetimeMs = 45000L;
             lastHidden = new WeakReference<>(null);
+            lastHiddenOffscreen = false;
+            synchronized (hiddenActivities) {
+                hiddenActivities.clear();
+            }
         }
         Log.record("体育乐游记🫥 隐形容器" + (value ? "开启" : "关闭"));
+    }
+
+    /**
+     * 乐园真实试玩专用：在指定时长内让所有 H5 容器「移出屏幕」运行。
+     *
+     * <p>和体育乐游记的 alpha=0 不同，这里必须让页面真渲染：试玩任务只认容器页面自己
+     * 发出的游玩事件，透明窗口会被 WebView 判成不可见而暂停合成。所以改成全尺寸 +
+     * alpha=1 + 坐标挪到屏幕右侧之外，窗口不可点、不抢焦点。
+     *
+     * <p>同时写一份跨进程标记，`:lite*` 子进程里的容器由 {@code LiteStealthHook} 读取。
+     */
+    public static void beginStealth(long lifetimeMs) {
+        hiddenLifetimeMs = lifetimeMs > 0 ? lifetimeMs : 45000L;
+        stealthUntilMs = System.currentTimeMillis() + hiddenLifetimeMs;
+        running = true;
+        armUntil = 0L;
+        reportedSkip = false;
+        lastHidden = new WeakReference<>(null);
+        lastHiddenOffscreen = false;
+        synchronized (hiddenActivities) {
+            hiddenActivities.clear();
+        }
+        Context context = ApplicationHook.getContext();
+        if (context != null) {
+            writeStealthMarker(context, stealthUntilMs);
+        }
+        Log.record("乐园试玩🫥 隐形容器开启，最长 " + (hiddenLifetimeMs / 1000L) + " 秒");
+    }
+
+    /** 结束试玩隐形流程：关闭所有处于隐形状态的试玩容器（包括 :lite 独立进程里的游戏页）。 */
+    public static void endStealth() {
+        Context context = ApplicationHook.getContext();
+        if (context != null) {
+            clearStealthMarker(context);
+        }
+        List<WeakReference<Activity>> copy;
+        synchronized (hiddenActivities) {
+            copy = new ArrayList<>(hiddenActivities);
+            hiddenActivities.clear();
+        }
+        for (WeakReference<Activity> ref : copy) {
+            final Activity activity = ref == null ? null : ref.get();
+            if (activity == null) {
+                continue;
+            }
+            try {
+                activity.runOnUiThread(() -> {
+                    try {
+                        if (!activity.isFinishing() && !activity.isDestroyed()) {
+                            activity.finish();
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                });
+            } catch (Throwable ignored) {
+            }
+        }
+        running = false;
+        stealthUntilMs = 0L;
+        hiddenLifetimeMs = 45000L;
+        armUntil = 0L;
+        lastHidden = new WeakReference<>(null);
+        lastHiddenOffscreen = false;
+        Log.record("乐园试玩🫥 隐形容器关闭");
+    }
+
+    private static void writeStealthMarker(Context context, long deadline) {
+        try {
+            File file = new File(context.getFilesDir(), STEALTH_MARKER);
+            Files.write(file.toPath(), String.valueOf(deadline).getBytes(StandardCharsets.UTF_8));
+        } catch (Throwable t) {
+            Log.err(TAG, "写入隐形标记失败", t);
+        }
+    }
+
+    private static void clearStealthMarker(Context context) {
+        try {
+            Files.deleteIfExists(new File(context.getFilesDir(), STEALTH_MARKER).toPath());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static long stealthMarkerUntil(Activity activity) {
+        try {
+            File file = new File(activity.getFilesDir(), STEALTH_MARKER);
+            if (!file.exists()) {
+                return 0L;
+            }
+            String text = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8).trim();
+            return Long.parseLong(text);
+        } catch (Throwable ignored) {
+            return 0L;
+        }
+    }
+
+    /** 隐形标记失效（主进程已结束试玩）时，独立进程里被移出屏幕的容器自行关闭。 */
+    private static void watchStealthEnd(final Activity activity) {
+        if (activity.getMainLooper() == null) {
+            return;
+        }
+        Handler handler = new Handler(activity.getMainLooper());
+        Runnable runnable = new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (activity.isFinishing() || activity.isDestroyed()) {
+                        return;
+                    }
+                    if (stealthMarkerUntil(activity) <= System.currentTimeMillis()) {
+                        activity.finish();
+                        return;
+                    }
+                    applyHidden(activity);
+                    handler.postDelayed(this, 1500L);
+                } catch (Throwable ignored) {
+                }
+            }
+        };
+        handler.postDelayed(runnable, 1500L);
     }
 
     /** openUrl 发起前调用: 声明「接下来打开的容器请隐形」。 */
@@ -71,11 +222,20 @@ public final class SesameSportsWindow {
         if (activity == null) {
             return;
         }
+        long now = System.currentTimeMillis();
         long until = armUntil;
-        boolean armed = until > 0L && System.currentTimeMillis() <= until;
-        // 两个入口都算「该隐形」: 单次 arm, 或整个体育乐游记流程正在跑
-        if (!armed && !running) {
+        boolean armed = until > 0L && now <= until;
+        long stealthUntil = stealthUntilMs;
+        boolean stealth = stealthUntil > now;
+        // 三个入口都算「该隐形」: 单次 arm、体育乐游记流程、乐园真实试玩
+        if (!armed && !running && !stealth) {
             return;
+        }
+        if (stealth) {
+            long remaining = stealthUntil - now;
+            if (remaining > 1000L) {
+                hiddenLifetimeMs = remaining;
+            }
         }
         if (!isH5Container(activity)) {
             if (armed && !reportedSkip) {
@@ -86,8 +246,18 @@ public final class SesameSportsWindow {
         }
         armUntil = 0L;
         lastHidden = new WeakReference<>(activity);
-        Log.record("体育乐游记🫥 命中容器, 开始隐形: " + activity.getClass().getName());
-        hide(activity);
+        lastHiddenOffscreen = stealth;
+        synchronized (hiddenActivities) {
+            hiddenActivities.add(new WeakReference<>(activity));
+        }
+        Log.record((stealth ? "乐园试玩🫥" : "体育乐游记🫥") + "命中容器, 开始隐形: "
+                + activity.getClass().getName());
+        if (stealth) {
+            hideOffscreen(activity);
+            watchStealthEnd(activity);
+        } else {
+            hide(activity);
+        }
     }
 
     /** resume 之后补一次: 容器自己可能在 onCreate/onResume 里重设过窗口属性。 */
@@ -99,7 +269,11 @@ public final class SesameSportsWindow {
         if (target == null || target != activity) {
             return;
         }
-        hide(activity);
+        if (lastHiddenOffscreen) {
+            hideOffscreen(activity);
+        } else {
+            hide(activity);
+        }
     }
 
     /** 在 resume 之后再补一次, 覆盖容器在 onResume 里重新设置窗口的情况。 */
@@ -116,7 +290,11 @@ public final class SesameSportsWindow {
         Runnable task = () -> {
             Activity target = lastHidden.get();
             if (target != null && target == activity) {
-                hide(activity);
+                if (lastHiddenOffscreen) {
+                    hideOffscreen(activity);
+                } else {
+                    hide(activity);
+                }
             }
         };
         if (activity.getMainLooper() != null) {
@@ -135,6 +313,60 @@ public final class SesameSportsWindow {
                 // 2026-12-13 实测: 打开任务页前会先起一个 SchemeLauncherActivity 中转,
                 // 它不隐形就会短暂闪前台(再跳 XRiverActivity), 是「闪一下」的直接来源。
                 || name.contains("SchemeLauncherActivity");
+    }
+
+    /**
+     * 乐园真实试玩：把容器挪到屏幕右侧之外，保持全尺寸、alpha=1。
+     * <p>不能用 alpha=0：WebView 判成不可见会停掉合成与 rAF，页面不再产生游玩事件。
+     */
+    private static void hideOffscreen(final Activity activity) {
+        runOnUi(activity, () -> applyHidden(activity));
+        postOffscreenHide(activity, 80L);
+        postOffscreenHide(activity, 260L);
+        postOffscreenHide(activity, 700L);
+        postOffscreenHide(activity, 1500L);
+    }
+
+    private static void postOffscreenHide(final Activity activity, long delayMs) {
+        if (activity.getMainLooper() == null) {
+            return;
+        }
+        new Handler(activity.getMainLooper()).postDelayed(() -> applyHidden(activity), delayMs);
+    }
+
+    private static void applyHidden(final Activity activity) {
+        try {
+            Window window = activity.getWindow();
+            if (window == null) {
+                return;
+            }
+            WindowManager.LayoutParams lp = window.getAttributes();
+            lp.width = WindowManager.LayoutParams.MATCH_PARENT;
+            lp.height = WindowManager.LayoutParams.MATCH_PARENT;
+            lp.gravity = Gravity.TOP | Gravity.START;
+            lp.x = activity.getResources().getDisplayMetrics().widthPixels;
+            lp.y = 0;
+            lp.alpha = 1f;
+            lp.dimAmount = 0f;
+            lp.flags |= WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                    | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                    | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                    | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
+            window.setAttributes(lp);
+            android.view.View decor = window.getDecorView();
+            if (decor != null) {
+                decor.setAlpha(1f);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void runOnUi(final Activity activity, final Runnable task) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            task.run();
+        } else {
+            activity.runOnUiThread(task);
+        }
     }
 
     private static void hide(final Activity activity) {

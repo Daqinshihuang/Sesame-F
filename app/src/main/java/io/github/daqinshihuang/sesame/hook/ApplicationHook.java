@@ -612,6 +612,9 @@ public class ApplicationHook {
             // 授权码跨进程代取：只有 :lite* 是 ariver 游戏容器，才有 Oauth2AuthCodeServiceImpl 的服务环境；
             // 其他子进程（:push/:tools/:gpu_process 等）调用会直接 NPE，不要起 worker
             if (lpparam.processName != null && lpparam.processName.contains(":lite")) {
+                // 游戏 H5 容器可能跑在 :lite1 等独立子进程：先挂轻量的跨进程隐形 hook，
+                // 只读主进程写的标记文件，不初始化主流程
+                LiteStealthHook.install(lpparam.classLoader);
                 try {
                     classLoader = lpparam.classLoader;
                     AuthCodeHelper.init(lpparam.classLoader);

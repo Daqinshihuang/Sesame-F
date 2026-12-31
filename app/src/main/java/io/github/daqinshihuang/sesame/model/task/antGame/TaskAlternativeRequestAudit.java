@@ -190,13 +190,13 @@ public final class TaskAlternativeRequestAudit {
                         && count(mainCode, "TaskAlternativeRequestGate.isStopped()") >= 12,
                 "主流程未自动开轮，或进入/跳转/领奖/浏览/推荐/浮动球步骤未在熔断后收敛"));
 
-        out.add(new Check("固定休眠清零：游戏任务 2 处 sleep 全改 pause，模块内无残留固定休眠",
+        out.add(new Check("固定休眠清零：游戏任务 3 处 sleep 全改 pause，模块内无残留固定休眠",
                 !mainCode.contains("TimeUtil.sleep")
                         && !mainCode.contains("Thread.sleep")
-                        && count(mainCode, "TaskAlternativeRequestGate.pause(") == 2
+                        && count(mainCode, "TaskAlternativeRequestGate.pause(") >= 3
                         && !rpcCode.contains("TimeUtil.sleep")
                         && gate.contains("TimeUtil.sleep(min - spent)"),
-                "游戏任务主类仍残留固定 sleep，或 pause 改写数量与 2 处不符"));
+                "游戏任务主类仍残留固定 sleep，或 pause 改写数量与 3 处不符"));
 
         String mainFlat = mainCode.replaceAll("\\s+", "");
         out.add(new Check("循环守卫覆盖：阶梯上报/浏览/推荐游戏/组件领奖循环均在熔断后退出",
