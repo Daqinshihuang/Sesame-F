@@ -202,7 +202,7 @@ public class AntOrchard extends ModelTask {
     /** 本轮是否已因「服务端未返回今日剩余次数」试过一次：不判定为用完，但一轮只试一次 */
     private static boolean spreadLeftUnknownTriedThisRun = false;
 
-    private static final ArrayList<String> enableSceneList = new ArrayList<>();
+    private static final List<String> enableSceneList = Collections.synchronizedList(new ArrayList<>());
 
     /* ============ 换种 / 队员让路 / 219 道具突破状态 ============ */
 
@@ -3371,7 +3371,8 @@ public class AntOrchard extends ModelTask {
      * `doFarmTask` 已发出、但响应不足以判定成败的任务：{@code taskId -> 标题}。
      * <p>由 {@link #verifyPendingTasksByList()} 在列表处理完后用任务列表状态核对。
      */
-    private static final LinkedHashMap<String, String> pendingVerifyTasks = new LinkedHashMap<>();
+    private static final Map<String, String> pendingVerifyTasks =
+            Collections.synchronizedMap(new LinkedHashMap<String, String>());
 
     /** 同轮核对配置（见 TaskAlternative.verify） */
     private static final TaskAlternative.VerifyConfig VERIFY_CFG = new TaskAlternative.VerifyConfig(

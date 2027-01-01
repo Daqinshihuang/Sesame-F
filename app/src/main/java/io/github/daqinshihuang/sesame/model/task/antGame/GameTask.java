@@ -584,21 +584,11 @@ public final class GameTask {
                     }
                     done++;
                 }
-                // 厂商 S2S 回传有延迟（实测可到 40s+），发完轮询等落账（命中即停），超时再换下一候选
+                // 厂商 S2S 回传有延迟（实测可到 40s+），发完轮询等落账（命中即停），超时再换下一候选；
+                // 以 1 秒为步进检查熔断/切号，避免代际失效后仍空等 50 秒拖慢宿主
                 if (verify != null) {
-                    boolean finished = false;
                     int polls = ci == 1 ? 10 : 4;
-                    try {
-                        for (int p = 0; p < polls && !finished; p++) {
-                            Thread.sleep(5_000L);
-                            finished = verify.getAsBoolean();
-                        }
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        finished = false;
-                    } catch (Throwable ignored) {
-                        finished = false;
-                    }
+                    boolean finished = waitForVerify(verify, polls * 5);
                     Log.record("游戏任务🔎[" + title + "]#动作[" + action + "]#次数[" + done
                             + "/" + times + "]#复查=" + (finished ? "已完成" : "未完成"));
                     if (!finished) {
@@ -672,16 +662,7 @@ public final class GameTask {
                 game.triggerAslkOnline();
             }
             if (!finished && verify != null) {
-                try {
-                    for (int p = 0; p < 4 && !finished; p++) {
-                        Thread.sleep(3_000L);
-                        finished = Boolean.TRUE.equals(verify.getAsBoolean());
-                    }
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    return false;
-                } catch (Throwable ignored) {
-                }
+                finished = waitForVerify(verify, 12);
             } else if (verify == null) {
                 finished = done > 0;
             }
@@ -695,6 +676,34 @@ public final class GameTask {
             Log.record("游戏任务🔎[" + title + "]#aslk动作[" + action + "]#次数[" + done + "/" + times + "]#复查=未完成");
         }
         Log.record("游戏任务⚠️[" + title + "]aslk动作未确认完成");
+        return false;
+    }
+
+    /**
+     * 可中断、可熔断的落账轮询等待。
+     *
+     * <p>以 1 秒为步进，命中验证立即返回；线程中断、切号或代际失效时立刻收口，
+     * 避免上游同步引入的数十秒固定 sleep 在熔断后继续空等、把宿主任务链拖住。
+     */
+    private static boolean waitForVerify(BooleanSupplier verify, int maxSeconds) {
+        if (verify == null || maxSeconds <= 0) {
+            return false;
+        }
+        try {
+            for (int i = 0; i < maxSeconds; i++) {
+                if (Thread.currentThread().isInterrupted()
+                        || io.github.daqinshihuang.sesame.util.RunGeneration.isStale()) {
+                    return false;
+                }
+                Thread.sleep(1_000L);
+                if (Boolean.TRUE.equals(verify.getAsBoolean())) {
+                    return true;
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Throwable ignored) {
+        }
         return false;
     }
 

@@ -372,7 +372,6 @@ public final class GameVendorReporter {
         return headers;
     }
 
-    /** haligame：get_openid → user_action_submit。 */
     /**
      * vigame（工匠小能手）：动作由游戏经支付宝自定义游戏事件上报（my.gameBiz.reportCustomEvent），
      * 动作码即事件码，无厂商动作 HTTP 接口。
@@ -382,6 +381,7 @@ public final class GameVendorReporter {
         return GameEventReporter.reportCustomGameEvent(appId, channel, channel, action, meta.version);
     }
 
+    /** haligame：get_openid → user_action_submit。 */
     private static boolean reportHaligame(Meta meta, String appId, String action, String authCode,
                                           Map<String, String> headers) throws Exception {
         JSONObject auth = new JSONObject();

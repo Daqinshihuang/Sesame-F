@@ -484,7 +484,9 @@ fun SelectionEditContent(
                 dirty = true
                 // 与卡片直接勾选保持一致：按名称搜索添加的商品同样要弹场次框，
                 // 否则从搜索入口加进来的商品永远拿不到 10/20 点，只能按服务端整点开抢
-                hourDialogTarget = options.first { it.id == resolvedId }
+                // 用 firstOrNull 兜底：候选列表可能在重组间异步刷新，first 会抛 NoSuchElementException
+                hourDialogTarget = options.firstOrNull { it.id == resolvedId }
+                    ?: MemberBenefit(resolvedId, name).also { manualOptions = manualOptions + it }
             }
             else -> {
                 // 库里有这个 ID 但候选列表里没有（极少见）：补进候选再勾选

@@ -527,6 +527,8 @@ public class NotificationUtil {
                 android.content.pm.ServiceInfo info = service.getPackageManager().getServiceInfo(
                         new android.content.ComponentName(service, service.getClass()), 0);
                 if (info != null) {
+                    // 本工程 android.jar 里 ServiceInfo.foregroundServiceType 只有隐藏字段，
+                    // 直接访问编译不过；公开 getter 语义等价，且已由 SDK_INT >= Q 与 try/catch 兜住。
                     declared = info.getForegroundServiceType();
                 }
             } catch (Throwable ignored) {

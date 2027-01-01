@@ -420,7 +420,10 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
     // 画面就永远停在中间、内容一路压到底栏下面，且再也不自己回来。
     var userLeftBottom by remember { mutableStateOf(false) }
     LaunchedEffect(listState) {
-        snapshotFlow { listState.isScrollInProgress }.collect { if (it) userLeftBottom = true }
+        // 只在「滚动中且已离开最新一条」时置位：程序 scrollToItem(0) 也会短暂触发
+        // isScrollInProgress，不看 atBottom 会把程序跟随误判成「用户在翻历史」。
+        snapshotFlow { listState.isScrollInProgress && !atBottom }
+            .collect { if (it) userLeftBottom = true }
     }
     LaunchedEffect(listState) {
         snapshotFlow { atBottom }.collect { if (it) userLeftBottom = false }
@@ -428,6 +431,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
 
     // 切换分类时回到最新（列表 reverseLayout，0 即最新一条）
     LaunchedEffect(currentTab, account) {
+        userLeftBottom = false
         listState.scrollToItem(0)
     }
 

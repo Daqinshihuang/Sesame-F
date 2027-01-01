@@ -179,9 +179,14 @@ public class AntFarm extends ModelTask {
                         @Override
                         public void write(String json) {
                             try {
-                                io.github.daqinshihuang.sesame.util.FileUtil.write2File(json, new java.io.File(
-                                        io.github.daqinshihuang.sesame.util.FileUtil.MAIN_DIRECTORY_FILE,
-                                        "farm-retry-state.json"));
+                                if (!io.github.daqinshihuang.sesame.ui.settings.WriteResultPolicy.isSaved(
+                                        io.github.daqinshihuang.sesame.util.FileUtil.write2File(json,
+                                                new java.io.File(
+                                                        io.github.daqinshihuang.sesame.util.FileUtil.MAIN_DIRECTORY_FILE,
+                                                        "farm-retry-state.json")))) {
+                                    Log.err(TAG, "保存加饭卡冷却失败："
+                                            + io.github.daqinshihuang.sesame.ui.settings.WriteResultPolicy.failedText("加饭卡冷却"));
+                                }
                             } catch (Throwable t) {
                                 Log.err(TAG, "保存加饭卡冷却失败:", t);
                             }

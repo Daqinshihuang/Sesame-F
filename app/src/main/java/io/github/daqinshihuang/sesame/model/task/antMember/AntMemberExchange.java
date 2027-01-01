@@ -2388,9 +2388,14 @@ public class AntMemberExchange {
             SecKillStateStore.State state = new SecKillStateStore.State(secKillDeadHour,
                     serverOffsetMs, serverOffsetKnown, serverOffsetSyncedAt,
                     new java.util.LinkedHashSet<>(secKillDeadIds));
-            io.github.daqinshihuang.sesame.util.FileUtil.write2File(SecKillStateStore.serialize(state),
-                    new java.io.File(io.github.daqinshihuang.sesame.util.FileUtil.MAIN_DIRECTORY_FILE,
-                            SEC_KILL_STATE_FILE));
+            if (!io.github.daqinshihuang.sesame.ui.settings.WriteResultPolicy.isSaved(
+                    io.github.daqinshihuang.sesame.util.FileUtil.write2File(
+                            SecKillStateStore.serialize(state),
+                            new java.io.File(io.github.daqinshihuang.sesame.util.FileUtil.MAIN_DIRECTORY_FILE,
+                                    SEC_KILL_STATE_FILE)))) {
+                Log.err(TAG, "保存秒杀状态失败："
+                        + io.github.daqinshihuang.sesame.ui.settings.WriteResultPolicy.failedText("秒杀状态"));
+            }
         } catch (Throwable t) {
             Log.err(TAG, "saveSecKillState err:", t);
         }

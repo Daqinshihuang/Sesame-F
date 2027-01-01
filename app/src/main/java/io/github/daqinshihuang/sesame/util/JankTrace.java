@@ -43,6 +43,8 @@ public final class JankTrace {
     private static volatile long lastReportAtNs;
 
     private static Application application;
+    /** 已注册生命周期回调的 Application，只在主线程读写 */
+    private static Application registeredApp;
     private static Handler mainHandler;
     private static Choreographer.FrameCallback frameCallback;
 
@@ -56,19 +58,23 @@ public final class JankTrace {
      * @param app 宿主 Application，用于监听前台页面；传 null 时沿用已缓存的那个
      */
     public static synchronized void sync(Application app) {
-        if (app != null) {
+        boolean appChanged = app != null && app != application;
+        if (appChanged) {
             application = app;
         }
         boolean want = Boolean.TRUE.equals(AppConfig.INSTANCE.getJankTrace());
-        if (want == enabled) {
+        boolean stateChanged = want != enabled;
+        enabled = want;
+        // 帧回调与生命周期回调都绑主线程，统一切到主线程执行。
+        // 目标态未变也需要在「上次 start 失败」或「补拿到 Application」时重投一次幂等安装，
+        // 否则前台页面会一直显示「未知」，或开关开启后因一次瞬时异常永久失效。
+        if (!stateChanged && (!want || (installed && !appChanged))) {
             return;
         }
-        // 帧回调与生命周期回调都绑主线程，统一切到主线程执行
         Handler handler = mainHandler();
         if (handler == null) {
             return;
         }
-        enabled = want;
         handler.post(want ? JankTrace::startOnMain : JankTrace::stopOnMain);
     }
 
@@ -117,24 +123,37 @@ public final class JankTrace {
     }
 
     private static void startOnMain() {
-        if (installed) {
+        // 生命周期回调独立跟踪：晚拿到 Application 时补注册，切换 Application 时先摘旧的
+        if (application != null && application != registeredApp) {
+            if (registeredApp != null) {
+                try {
+                    registeredApp.unregisterActivityLifecycleCallbacks(LIFECYCLE);
+                } catch (Throwable ignored) {
+                }
+            }
+            try {
+                application.registerActivityLifecycleCallbacks(LIFECYCLE);
+                registeredApp = application;
+            } catch (Throwable ignored) {
+                registeredApp = null;
+            }
+        }
+        if (installed && frameCallback != null) {
             return;
         }
         try {
             installed = true;
-            if (application != null) {
-                application.registerActivityLifecycleCallbacks(LIFECYCLE);
-            }
             Choreographer.getInstance().postFrameCallback(frameCallback = new FrameWatcher());
             Log.i("卡顿归因已开启：主线程掉帧超过 200ms 记一条日志");
         } catch (Throwable t) {
             installed = false;
+            frameCallback = null;
             Log.err("JankTrace", "start err:", t);
         }
     }
 
     private static void stopOnMain() {
-        if (!installed) {
+        if (!installed && registeredApp == null) {
             return;
         }
         installed = false;
@@ -144,12 +163,14 @@ public final class JankTrace {
             if (callback != null) {
                 Choreographer.getInstance().removeFrameCallback(callback);
             }
-            if (application != null) {
-                application.unregisterActivityLifecycleCallbacks(LIFECYCLE);
+            if (registeredApp != null) {
+                registeredApp.unregisterActivityLifecycleCallbacks(LIFECYCLE);
+                registeredApp = null;
             }
             foreground = "";
             action = "";
             rpc = "";
+            lastReportAtNs = 0L;
         } catch (Throwable ignored) {
             // 摘回调失败不影响功能，下次开启会覆盖
         }

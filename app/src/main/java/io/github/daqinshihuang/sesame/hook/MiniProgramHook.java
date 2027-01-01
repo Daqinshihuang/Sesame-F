@@ -932,15 +932,9 @@ public final class MiniProgramHook {
             return obj.toString();
         }
         if (obj instanceof byte[]) {
-            byte[] data = (byte[]) obj;
-            if (data.length == 0) {
-                return "<byte[0]>";
-            }
-            int limit = Math.min(data.length, 8192);
-            byte[] slice = limit == data.length ? data : java.util.Arrays.copyOf(data, limit);
-            String b64 = android.util.Base64.encodeToString(slice, android.util.Base64.NO_WRAP);
-            return "<byte[" + data.length + "] b64[" + limit + "]: " + b64
-                    + (limit < data.length ? "...(clip)" : "") + ">";
+            // 二进制参数可能是授权凭证、会话 token、签名或图片数据，禁止把内容 Base64 写进日志。
+            // 只保留长度用于排查，避免抓包日志成为明文凭据泄露面（与 CredentialPolicy 脱敏口径一致）。
+            return "<byte[" + ((byte[]) obj).length + "]>";
         }
         if (depth <= 0 || visited.size() > 512) {
             return obj.getClass().getSimpleName();

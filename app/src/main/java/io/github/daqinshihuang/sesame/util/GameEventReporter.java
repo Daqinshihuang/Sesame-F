@@ -89,9 +89,11 @@ public final class GameEventReporter {
         }
         String scene = sceneId == null || sceneId.isEmpty() ? SCENE_FOREST_LEYUAN : sceneId;
         String ch = chInfo == null || chInfo.isEmpty() ? scene : chInfo;
-        reportGameEvent(appId, scene, ch, eventId, 0, "my.reportCustomEvent", gameVersion, "2.2.17");
+        // 主上报结果必须回传给调用方： vigame 等厂商没有独立 HTTP 回传接口，
+        // 若这里恒返回 true，RPC 失败也会被 GameVendorReporter 计为上报成功。
+        boolean ok = reportGameEvent(appId, scene, ch, eventId, 0, "my.reportCustomEvent", gameVersion, "2.2.17");
         reportGameBootFlow(appId, eventId);
-        return true;
+        return ok;
     }
 
     private static boolean reportGameEvent(String appId, String scene, String chInfo, String eventId,
