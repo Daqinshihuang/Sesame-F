@@ -68,6 +68,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -599,10 +600,29 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
             listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
         }
     }
+    // 是否手动翻看过历史：用手指拖动/甩动那一刻置位，滑回最新一条后复位。
+    // 不能用 firstVisibleItemIndex==0 当「要不要继续跟随」的判据：新日志插在索引 0，
+    // 列表按 key 锚住旧内容后索引会变成 N，读循环把它当成「人在翻历史」而停止读取与跟随，
+    // 画面就永远停在中间、内容一路压到底栏下面，且再也不自己回来。
+    var userLeftBottom by remember { mutableStateOf(false) }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }.collect { if (it) userLeftBottom = true }
+    }
+    LaunchedEffect(listState) {
+        snapshotFlow { atBottom }.collect { if (it) userLeftBottom = false }
+    }
 
     // 切换分类时回到最新（列表 reverseLayout，0 即最新一条）
     LaunchedEffect(currentTab, account) {
         listState.scrollToItem(0)
+    }
+
+    // 切回日志 tab（页面常驻，隐藏期间不读日志）：没在翻历史就贴回最新一条，
+    // 否则页面停在隐藏前的位置，最新日志全在底栏下面。
+    LaunchedEffect(active) {
+        if (active && entries.isNotEmpty() && !userLeftBottom && !listState.isScrollInProgress) {
+            listState.scrollToItem(0)
+        }
     }
 
     // 宿主私有目录日志的增量拉取：内部带节流，可以在每秒的刷新循环里直接调用。
@@ -639,7 +659,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
             }
             // 用户翻看历史或正在拖动时先暂停读取。读取器会推进文件偏移，
             // 如果先读后丢弃新增内容，回到底部后就再也看不到这批日志。
-            if (!autoFollow || listState.isScrollInProgress || !atBottom) {
+            if (!autoFollow || listState.isScrollInProgress || userLeftBottom) {
                 continue
             }
             /*
@@ -647,8 +667,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
              * 插入完成后再看 firstVisibleItemIndex 已经不是 0 —— 原来放在重组后判断的跟随因此永远错过，
              * 表现就是新日志来了要手动往上滑一下才看得到。
              */
-            val stickToNewest = !listState.isScrollInProgress &&
-                    listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+            val stickToNewest = !listState.isScrollInProgress && !userLeftBottom
             val parts = withContext(Dispatchers.IO) {
                 syncHostLogs()
                 currentTab.types.map { readers.getValue(it).poll(it.forAccount(account)) }
@@ -668,10 +687,11 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
         }
     }
 
-    // 有新日志时仅在「人就在最新处、且没有手动滑动」时跟随:
-    // 手动翻看历史期间绝不改动滚动位置,否则每秒新增的日志会把你反复顶跑
+    // 有新日志时仅在「人没有手动翻历史、也不在滑动中」时跟随:
+    // 手动翻看历史期间绝不改动滚动位置,否则每秒新增的日志会把你反复顶跑；
+    // 反过来，只要没手动翻过，插入新日志后一律贴回最新一条，避免内容沉到底栏下面。
     LaunchedEffect(revision) {
-        if (entries.isNotEmpty() && autoFollow && !listState.isScrollInProgress && atBottom) {
+        if (entries.isNotEmpty() && autoFollow && !listState.isScrollInProgress && !userLeftBottom) {
             listState.scrollToItem(0)
         }
     }
@@ -840,7 +860,9 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                 LogQuickScrollbar(
                     listState = listState,
                     itemCount = displayList.size,
-                    onScrollingChanged = { quickScrolling = it },
+                    // 滚轮是瞬时 scrollToItem，不会触发 isScrollInProgress，
+                    // 这里同步记下「人手动跳走了」，否则下一次日志刷新会把位置抢回最新一条
+                    onScrollingChanged = { quickScrolling = it; if (it) userLeftBottom = true },
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .padding(top = headerDp + 8.dp, bottom = listBottomPad, end = 3.dp)
