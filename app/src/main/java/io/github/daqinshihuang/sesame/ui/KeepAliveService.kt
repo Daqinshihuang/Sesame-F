@@ -98,8 +98,7 @@ class KeepAliveService : Service() {
         private fun buildNotification(context: Context) =
             NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_sesame)
-                .setContentTitle("芝麻粒-F 正在后台保持")
-                .setContentText("用于定时唤醒与存活巡检；到配置里关闭开关即可停止")
+                .setContentTitle("芝麻粒-F · 后台保持中")
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
