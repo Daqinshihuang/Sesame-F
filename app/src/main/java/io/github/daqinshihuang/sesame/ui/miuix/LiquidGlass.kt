@@ -479,6 +479,10 @@ fun GlassCardColumn(
     val glassStyle = remember(dark, activeRefraction) { liquidGlassStyle(dark, activeRefraction) }
     val shape = remember(LiquidGlass.cardCorner) { RoundedCornerShape(LiquidGlass.cardCorner) }
     val density = LocalDensity.current
+    // 绘制用的圆角必须与 clip/glassPanel 用的 cardCorner 一致：
+    // 之前这里写死 24dp，用户在主题里改「卡片圆角」后，填充与描边仍是 24dp 的弧，
+    // 被 clip 成新圆角后就会露出生硬的直角缺口、描边也跟着错位（圆角不协调、描边不适配）。
+    val cornerRadiusPx = with(density) { LiquidGlass.cardCorner.toPx() }
 
     val glassModifier = if (realGlass) {
         // 官方管线：背景采样 + 磨砂 + 边缘光照 + 投影由 glassPanel 统一渲染；
@@ -519,7 +523,7 @@ fun GlassCardColumn(
             )
             .clip(shape)
             .drawBehind {
-                val radius = with(density) { 24.dp.toPx() }
+                val radius = cornerRadiusPx
                 val corner = CornerRadius(radius)
                 if (glass) {
                     // 模拟方案必须使用不透明填充，避免柔和投影透过卡片形成色带。
@@ -618,7 +622,7 @@ fun GlassCardColumn(
                 Modifier.matchParentSize().drawBehind {
                     drawRoundRect(
                         color = ambientCardTint,
-                        cornerRadius = CornerRadius(with(density) { 24.dp.toPx() })
+                        cornerRadius = CornerRadius(cornerRadiusPx)
                     )
                 }
             )
@@ -629,7 +633,7 @@ fun GlassCardColumn(
             // 壁纸场景（thin）再压一档：卡面白了壁纸就被盖住，文字反而更难读。
             Box(
                 Modifier.matchParentSize().drawBehind {
-                    val radius = with(density) { 24.dp.toPx() }
+                    val radius = cornerRadiusPx
                     val corner = CornerRadius(radius)
                     drawRoundRect(
                         brush = Brush.verticalGradient(
@@ -670,7 +674,7 @@ fun GlassCardColumn(
             Box(
                 Modifier.matchParentSize().drawBehind {
                     val strokeW = with(density) { 1.dp.toPx() }
-                    val radius = with(density) { 24.dp.toPx() }
+                    val radius = cornerRadiusPx
                     drawRoundRect(
                         brush = if (specular && !thin) {
                             Brush.verticalGradient(

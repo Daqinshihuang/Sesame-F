@@ -482,17 +482,20 @@ fun SelectionEditContent(
                 removedBenefitIds = removedBenefitIds - resolvedId
                 sel = sel + resolvedId
                 dirty = true
-                ToastUtil.show(activity, "已选中「$name」")
+                // 与卡片直接勾选保持一致：按名称搜索添加的商品同样要弹场次框，
+                // 否则从搜索入口加进来的商品永远拿不到 10/20 点，只能按服务端整点开抢
+                hourDialogTarget = options.first { it.id == resolvedId }
             }
             else -> {
                 // 库里有这个 ID 但候选列表里没有（极少见）：补进候选再勾选
                 MemberBenefitIdMap.add(resolvedId, name)
                 MemberBenefitIdMap.save(userId)
                 removedBenefitIds = removedBenefitIds - resolvedId
-                manualOptions = manualOptions + MemberBenefit(resolvedId, name)
+                val added = MemberBenefit(resolvedId, name)
+                manualOptions = manualOptions + added
                 sel = sel + resolvedId
                 dirty = true
-                ToastUtil.show(activity, "已添加并勾选（ID $resolvedId），返回时保存")
+                hourDialogTarget = added
             }
         }
     }
