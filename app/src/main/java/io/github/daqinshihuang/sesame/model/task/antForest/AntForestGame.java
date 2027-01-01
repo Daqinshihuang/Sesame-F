@@ -615,7 +615,12 @@ public final class AntForestGame {
 
             // 验证请求是否成功
             if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.error("queryGameList 失败: " + jo.optString("desc"));
+                // 服务端经常只回 traceId、desc 为空，只打 desc 等于没打：
+                // 带上 code 与 traceId 才能对账是限流、签名过期还是该接口下线
+                String desc = jo.optString("desc");
+                Log.error("queryGameList 失败: code=" + jo.optString("resultCode")
+                        + " desc=" + (desc.isEmpty() ? "(服务端未返回)" : desc)
+                        + " trace=" + jo.optString("ariverRpcTraceId"));
                 return;
             }
 
