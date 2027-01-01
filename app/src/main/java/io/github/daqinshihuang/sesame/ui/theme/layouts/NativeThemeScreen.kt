@@ -1069,7 +1069,7 @@ fun SettingsTab(activity: MiuixMainActivity, openThemes: () -> Unit, themeName: 
             }
         }
         var keepAliveForeground by remember { mutableStateOf(AppConfig.INSTANCE.keepAliveForeground ?: false) }
-        BooleanSwitch("App 进程常驻", keepAliveForeground, "留一条常驻通知；模块 App 活着时存活巡检与秒杀唤醒更可靠（默认关闭）") {
+        BooleanSwitch("进程常驻", keepAliveForeground, "留一条常驻通知；模块 App 活着时存活巡检与秒杀唤醒更可靠（默认关闭）") {
             AppConfig.INSTANCE.keepAliveForeground = it
             if (saveAppConfigOrToast(context)) {
                 keepAliveForeground = it
@@ -1079,7 +1079,7 @@ fun SettingsTab(activity: MiuixMainActivity, openThemes: () -> Unit, themeName: 
             }
         }
         var seckillAlarmClock by remember { mutableStateOf(AppConfig.INSTANCE.seckillAlarmClock ?: false) }
-        BooleanSwitch("秒杀强唤醒", seckillAlarmClock, "用系统闹钟强唤醒，深度休眠下更准；开启后状态栏会显示闹钟图标（默认关闭）") {
+        BooleanSwitch("秒杀唤醒", seckillAlarmClock, "用系统闹钟强唤醒，深度休眠下更准；开启后状态栏会显示闹钟图标（默认关闭）") {
             AppConfig.INSTANCE.seckillAlarmClock = it
             if (saveAppConfigOrToast(context)) {
                 seckillAlarmClock = it
@@ -1087,6 +1087,17 @@ fun SettingsTab(activity: MiuixMainActivity, openThemes: () -> Unit, themeName: 
                 io.github.daqinshihuang.sesame.ui.SecKillWake.rescheduleFromConfig(context)
             } else {
                 AppConfig.INSTANCE.seckillAlarmClock = !it
+            }
+        }
+        var jankTrace by remember { mutableStateOf(AppConfig.INSTANCE.jankTrace ?: false) }
+        BooleanSwitch("卡顿归因", jankTrace, "排查用：记录宿主主线程 >200ms 掉帧与当时后台动作，平时保持关闭") {
+            AppConfig.INSTANCE.jankTrace = it
+            if (saveAppConfigOrToast(context)) {
+                jankTrace = it
+                // 归因开关要在宿主进程即时启停，不能等下次重启支付宝
+                activity.broadcastReloadConfig()
+            } else {
+                AppConfig.INSTANCE.jankTrace = !it
             }
         }
     }

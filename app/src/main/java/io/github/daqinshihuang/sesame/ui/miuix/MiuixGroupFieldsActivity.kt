@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -355,6 +356,14 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
     // 父字段开关/选项变化后，依赖其显示的子字段需重新计算可见性，
     // 用 depVersion 作为 remember 键触发扁平行列表重建。
     var depVersion by remember { mutableStateOf(0) }
+    // 骨架屏评估用：量一次「进入森林模块页 → 首帧」的耗时，只记一条日志，不参与布局
+    if (group == ModelGroup.FOREST) {
+        val enterAt = remember(group) { android.os.SystemClock.elapsedRealtime() }
+        LaunchedEffect(group) {
+            withFrameNanos { }
+            Log.i("森林模块页首屏字段构建 ${android.os.SystemClock.elapsedRealtime() - enterAt}ms")
+        }
+    }
     // 各模块总开关的实时状态：开关一拨就更新，驱动下方设置项即时展开/收起，
     // 不依赖重新读盘，也不需要退出本页再进来
     val enableStates = remember(group) {

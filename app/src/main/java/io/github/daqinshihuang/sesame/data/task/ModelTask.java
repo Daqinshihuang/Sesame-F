@@ -4,6 +4,7 @@ import static io.github.daqinshihuang.sesame.model.normal.base.BaseModel.taskRpc
 
 import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.HostCrashReporter;
+import io.github.daqinshihuang.sesame.util.JankTrace;
 import io.github.daqinshihuang.sesame.util.ServerGuard;
 import io.github.daqinshihuang.sesame.util.Status;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
@@ -207,6 +208,8 @@ public abstract class ModelTask extends Model {
             HostCrashReporter.noteLastModule(group == null ? null : group.getCode());
             Log.record("执行开始-" + task.getName());
             Log.startModuleLogCount();
+            // 卡顿归因：标记当前后台动作，开关关闭时是空方法
+            JankTrace.mark(task.getName());
             Log.resetUnresolved();
             // 今日台账：绑定本轮实例，子任务与手工作线程只写入各自账号的这一轮
             TodayLedger.Entry ledgerEntry = TodayLedger.start(task.getName());
@@ -231,6 +234,7 @@ public abstract class ModelTask extends Model {
                 ledgerReason = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
                 Log.printStackTrace(e);
             } finally {
+                JankTrace.clear();
                 // 净耗时：墙钟 - 主动等待（节流/轮次间隔/固定停留），且不含下面这些收尾动作。
                 // 用 nanoTime 单调时钟，用户改系统时间或校时不会让耗时变成负数/离谱大值。
                 long elapsedMs = Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);

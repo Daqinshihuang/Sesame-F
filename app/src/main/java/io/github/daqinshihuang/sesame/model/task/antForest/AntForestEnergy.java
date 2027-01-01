@@ -23,6 +23,7 @@ import io.github.daqinshihuang.sesame.entity.RpcEntity;
 import io.github.daqinshihuang.sesame.hook.ApplicationHook;
 import io.github.daqinshihuang.sesame.hook.Toast;
 import io.github.daqinshihuang.sesame.model.normal.base.BaseModel;
+import io.github.daqinshihuang.sesame.util.JankTrace;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.MessageUtil;
 import io.github.daqinshihuang.sesame.util.NotificationUtil;
@@ -788,6 +789,8 @@ final class AntForestEnergy {
                     break;
                 }
                 try {
+                    // 卡顿归因：让卡顿日志能落到具体好友，开关关闭时是空方法
+                    JankTrace.mark("收取[第" + (i + 1) + "好友]");
                     collectFriendHomeEnergy(jaFriendRanking.optJSONObject(i), getType);
                 } catch (Exception t) {
                     Log.err(TAG, "collectFriendEnergy err:", t);
@@ -858,6 +861,7 @@ final class AntForestEnergy {
                             return;
                         }
                         try {
+                            JankTrace.mark("收取[第" + (index + 1) + "好友]");
                             collectFriendHomeEnergy(targets.get(index), getType);
                         } catch (Throwable th) {
                             Log.err(TAG, "并发收取好友异常，本轮转串行:", th);

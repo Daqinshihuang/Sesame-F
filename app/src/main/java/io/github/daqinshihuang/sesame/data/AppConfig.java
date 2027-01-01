@@ -176,6 +176,14 @@ public class AppConfig {
      */
     private Boolean keepAliveForeground = false;
 
+    /**
+     * 卡顿归因（排查用，默认关闭）。
+     * <p>打开后宿主主线程用 Choreographer 记录超过 200ms 的掉帧，并把当时的后台动作
+     * （模块名 / 森林收取好友序号）一起写进日志；关闭时不留任何回调，零开销。
+     * <p>只观测、不改任何执行节拍与功能，仅供排查「支付宝或模块页为何卡」使用。
+     */
+    private Boolean jankTrace = false;
+
     // 模块级开关：原先是按账号存在 BaseModel 里，现改为全局（注入进程与模块 App 共用同一份）
     private Boolean newRpc = true;
     /** 数值设置输入方式：true 使用滑块，false 使用旧版展开输入窗口。 */
@@ -306,6 +314,14 @@ public class AppConfig {
 
     public void setKeepAliveForeground(Boolean value) {
         keepAliveForeground = value;
+    }
+
+    public Boolean getJankTrace() {
+        return jankTrace;
+    }
+
+    public void setJankTrace(Boolean value) {
+        jankTrace = value;
     }
 
     public Boolean getEnableOnGoing() {

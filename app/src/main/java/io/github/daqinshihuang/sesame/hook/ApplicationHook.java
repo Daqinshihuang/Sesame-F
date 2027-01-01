@@ -88,6 +88,7 @@ import io.github.daqinshihuang.sesame.util.DevicePerf;
 import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.FeatureFlagStore;
 import io.github.daqinshihuang.sesame.util.HostCrashReporter;
+import io.github.daqinshihuang.sesame.util.JankTrace;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.NetworkUtil;
 import io.github.daqinshihuang.sesame.util.NotificationUtil;
@@ -531,6 +532,8 @@ public class ApplicationHook {
             if (app != null) {
                 sendStatusBroadcast(app);
             }
+            // 卡顿归因：开关关闭时本调用直接返回，不注册任何回调
+            JankTrace.sync(app);
         } catch (Throwable t) {
             // 模块激活相关步骤（配置加载/激活标记/激活广播）失败必须可见，否则「模块没生效」毫无线索
             Log.printStackTrace(TAG + " onModernModuleLoaded", t);
@@ -4014,6 +4017,8 @@ public class ApplicationHook {
     private static void reloadAppConfig() {
         try {
             AppConfig.load();
+            // 卡顿归因跟随开关实时启停，改完设置立刻生效，不必重启支付宝
+            JankTrace.sync(null);
             // 启动时若关着自动更新，运行中重新开启也要能补装轻量监听，不必再重启支付宝
             if (CredentialCapture.isEnabled()) {
                 CredentialCapture.install(classLoader);
