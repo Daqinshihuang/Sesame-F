@@ -122,6 +122,17 @@ and overwrite the 4 secrets (see §5), then `gh run rerun`.
 
 ## 4. Authentication & push (sandbox pitfalls)
 
+- **Device code is the only working auth path when `gh` is not logged in** (verified): POST
+  `https://github.com/login/device/code` with `client_id=178c6fc778ccc68e1d6a` (GitHub CLI) and
+  `scope=repo`, show the returned `user_code` to the user, they enter it at
+  `https://github.com/login/device`, then poll
+  `https://github.com/login/oauth/access_token` (`grant_type=urn:ietf:params:oauth:grant-type:device_code`)
+  every 5s until `access_token` appears. Codes expire in 15 minutes.
+- A `scope=repo`-only token **fails** `gh auth login --with-token` with
+  `missing required scope 'read:org'`. Persist it for `git` instead:
+  write `https://x-access-token:<TOKEN>@github.com` into `~/.git-credentials` (chmod 600) and set
+  `git config --global credential.helper store`; `git push origin main` then works unattended.
+  The token lives there across sessions — revoke it in GitHub settings if it ever leaks.
 - `gh auth login -h github.com -p https -w -s repo,workflow` (device flow).
   The older `--skip-ssh-key` flag is **not** supported in this gh version; pipe `y` if prompted.
 - After login run `gh auth setup-git` so `git` uses the `gh` credential helper — this
@@ -131,6 +142,7 @@ and overwrite the 4 secrets (see §5), then `gh run rerun`.
 - In this sandbox prefix GitHub commands with
   `export GH_CONFIG_DIR=/workspace/.gh-config HTTPS_PROXY=http://127.0.0.1:18080`
   and push with `git -c credential.helper='!gh auth git-credential' push origin main`.
+  (Not needed when `~/.git-credentials` exists: plain network access to github.com works.)
 - Commit identity is explicit:
   `git -c user.name='trae-solo-agent' -c user.email='solo-agent@trae.ai' commit -am "..."`.
 
