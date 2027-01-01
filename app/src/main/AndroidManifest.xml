@@ -257,11 +257,15 @@
                 android:resource="@xml/provider_paths" />
         </provider>
 
-        <!-- 支付宝保活：系统闹钟由模块进程静态接收器接住，再转发/拉起支付宝主进程，避免进程被杀后闹钟落空 -->
+        <!-- 支付宝保活：系统闹钟由模块进程静态接收器接住，再转发/拉起支付宝主进程，避免进程被杀后闹钟落空。
+             必须 exported="true"：闹钟的 PendingIntent 由支付宝进程创建（创建者 UID = 支付宝），
+             系统代发时按创建者 UID 投递，改成 false 会让跨 UID 广播在进入本接收器前就被拦掉。
+             防护留在下游：转发到支付宝的动态接收器时校验由令牌派生的 nonce，伪造广播执行不了任务；
+             本接收器只做「转发 + 拉起」，并做了 15 秒持久化限频，最坏情况是拉起一次支付宝。 -->
         <receiver
             android:name=".hook.AlipayAlarmRecoveryReceiver"
             android:enabled="true"
-            android:exported="false">
+            android:exported="true">
             <intent-filter>
                 <action android:name="com.eg.android.AlipayGphone.sesame_f.alarm.execute" />
             </intent-filter>
