@@ -32,7 +32,7 @@ public class ForestCollectAuditTest {
             if (check.pass) passed++;
         }
         assertEquals(0, passed);
-        assertEquals(12, checks.size());
+        assertEquals(13, checks.size());
     }
 
     @Test
@@ -72,6 +72,16 @@ public class ForestCollectAuditTest {
                         + "        JSONObject bombCardEffect = jo.optJSONObject(\"bombCardEffect\");\n"
                         + "        JSONObject bombCardEffect = jo.optJSONObject(\"bombCardEffect\");\n"
                         + "    }\n"
+                        + "    private boolean detectForestRestriction(String response) { return false; }\n"
+                        + "    JSONObject querySelfHome() {\n"
+                        + "            if (detectForestRestriction(response)) {\n"
+                        + "                return null;\n"
+                        + "            }\n"
+                        + "    }\n"
+                        + "    boolean blockForestCollectIfBanned(String response) {\n"
+                        + "        detectForestRestriction(response);\n"
+                        + "        return AntForestV2.hasErrorWait || x;\n"
+                        + "    }\n"
                         + "}\n");
 
         List<ForestCollectAudit.Check> checks = ForestCollectAudit.run(tmp.getRoot().getAbsolutePath());
@@ -79,7 +89,7 @@ public class ForestCollectAuditTest {
         for (ForestCollectAudit.Check c : checks) {
             if (c.pass) passed++;
         }
-        assertEquals(12, checks.size());
-        assertEquals(12, passed);
+        assertEquals(13, checks.size());
+        assertEquals(13, passed);
     }
 }

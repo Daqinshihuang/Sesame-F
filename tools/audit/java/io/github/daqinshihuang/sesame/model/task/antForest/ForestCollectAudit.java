@@ -10,8 +10,8 @@ import java.util.List;
  * 森林收能量加强接入复核（CI 可跑）。在仓库根运行：
  * {@code java io.github.daqinshihuang.sesame.model.task.antForest.ForestCollectAudit <repoRoot>}
  *
- * <p>检查 12 项是否已在收能量入口、气泡解析、补收上限与礼盒/保护/医疗回包接入。
- * 未改基线应 0/12；按本轮接入后 12/12。
+ * <p>检查 13 项是否已在收能量入口、气泡解析、补收上限与礼盒/保护/医疗回包接入。
+ * 未改基线应 0/13；按本轮接入后 13/13。
  */
 public final class ForestCollectAudit {
 
@@ -99,6 +99,12 @@ public final class ForestCollectAudit {
         out.add(new Check("收取回包炸弹卡字段可选读取",
                 count(energy, "JSONObject bombCardEffect = jo.optJSONObject(\"bombCardEffect\")") >= 2,
                 "bombCardEffect 使用 getJSONObject，缺失时抛异常丢失本次收取结果"));
+
+        out.add(new Check("主页数据可用性与受限判定分离",
+                energy.contains("private boolean detectForestRestriction(String response)")
+                        && energy.contains("if (detectForestRestriction(response)) {\n                return null;\n            }")
+                        && energy.contains("detectForestRestriction(response);\n        return AntForestV2.hasErrorWait"),
+                "querySelfHome 若沿用全局受限标记，已受限后拿到的有效主页会被丢弃（打地鼠/受赠道具/倍卡跟着失效）"));
 
         return out;
     }

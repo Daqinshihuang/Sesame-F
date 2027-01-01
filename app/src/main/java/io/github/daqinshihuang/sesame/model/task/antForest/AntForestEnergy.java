@@ -91,8 +91,13 @@ final class AntForestEnergy {
         this.host = host;
     }
 
-    /** 原始回包直接识别封禁，同时设置本模块本轮停止标记，避免仅靠全局状态被并发穿透。 */
-    private boolean blockForestCollectIfBanned(String response) {
+    /**
+     * 只按「本次回包」判断是否命中森林限制提示：命中时置本轮标记、计入受限统计并写日志。
+     *
+     * <p>不读取历史标记——主页数据本身与「能否收取」是两件事：已经受限后拿到的有效主页
+     * 仍要供打地鼠、受赠道具、倍卡、合种等步骤使用，不能因为旧标记把新数据一并丢掉。
+     */
+    private boolean detectForestRestriction(String response) {
         String notice = response;
         if (response != null && !response.isEmpty()) {
             try {
@@ -107,7 +112,14 @@ final class AntForestEnergy {
         if (notice != null && notice.contains(io.github.daqinshihuang.sesame.model.base.TaskCommon.FOREST_RESTRICT_NOTICE)) {
             AntForestV2.hasErrorWait = true;
             io.github.daqinshihuang.sesame.model.base.TaskCommon.checkForestRestrict(notice);
+            return true;
         }
+        return false;
+    }
+
+    /** 原始回包直接识别封禁，同时设置本模块本轮停止标记，避免仅靠全局状态被并发穿透。 */
+    private boolean blockForestCollectIfBanned(String response) {
+        detectForestRestriction(response);
         return AntForestV2.hasErrorWait || io.github.daqinshihuang.sesame.model.base.TaskCommon.isForestRestricted();
     }
 
@@ -302,7 +314,9 @@ final class AntForestEnergy {
         try {
             long start = System.currentTimeMillis();
             String response = AntForestRpcCall.queryHomePage();
-            if (blockForestCollectIfBanned(response)) {
+            // 只看本次回包是否受限：已受限时拿到的有效主页仍要留给其它森林步骤用，
+            // 不能因为 hasErrorWait/forestRestricted 已置位就把这份数据丢掉。
+            if (detectForestRestriction(response)) {
                 return null;
             }
             userHomeObject = new JSONObject(response);
