@@ -167,8 +167,11 @@ public final class ForestRequestAudit {
                         && gate.contains("if (MemberActionBudget.CAT_FOREST_MALL.equals(category)) {\n            return 40;"),
                 "闸门节拍/预算/尝试上限参数缺失、未按分类给同 key 上限（好友批量收能量/能量雨/打地鼠循环会被误熔断）"));
 
-        out.add(new Check("门控语义：熔断→同 key 尝试→分类预算（收取主链路不吃预算）；成功口径与上限类按收尾不熔断整轮",
-                gate.contains("if (GATE.isStopped() || !GATE.tryRequest(key, maxAttemptsFor(category))) {\n            return false;\n        }\n        if (isCoreApi(key)) {")
+        out.add(new Check("门控语义：熔断→同 key 尝试→分类预算（收取主链路不吃预算、拦截原因可观测）；成功口径与上限类按收尾不熔断整轮",
+                gate.contains("if (GATE.isStopped()) {")
+                        && gate.contains("if (!GATE.tryRequest(key, maxAttemptsFor(category))) {")
+                        && gate.contains("GovernanceDiagnostics.record(")
+                        && gate.contains("if (isCoreApi(key)) {")
                         && gate.contains("return GATE.consumeBudget(category);")
                         && gate.contains("private static final Set<String> CORE_APIS")
                         && gate.contains("\"alipay.antforest.forest.h5.queryHomePage\"")

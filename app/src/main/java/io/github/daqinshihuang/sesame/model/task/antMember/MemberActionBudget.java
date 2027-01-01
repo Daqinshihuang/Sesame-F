@@ -1526,9 +1526,15 @@ public final class MemberActionBudget {
     private final String scope;
     private final Map<String, Integer> limits;
     private final Map<String, Integer> counts = new LinkedHashMap<>();
+    /** 用户/自适应覆盖的每日额度；优先于默认表 */
+    private final Map<String, Integer> limitOverrides = new LinkedHashMap<>();
 
     private String dayKey = "";
     private boolean loaded;
+    /** 高频路径合并落盘：true 时每 20 次或 30 秒写一次，beginRound 会 flush */
+    private boolean persistThrottle;
+    private int pendingWrites;
+    private long lastPersistAt;
 
     public MemberActionBudget(Store store, String scope, long nowMillis) {
         this(store, scope, defaultLimits(), nowMillis);
@@ -1549,14 +1555,18 @@ public final class MemberActionBudget {
         roll(nowMillis);
     }
 
-    /** 对齐北京业务日：跨天清空内存计数并尝试从存储加载当日记录（读操作不落盘）。 */
+    /** 对齐北京业务日：跨天清空内存计数并尝试从存储加载当日记录（同日先 flush 待写计数）。 */
     public synchronized void roll(long nowMillis) {
         String today = MemberClock.todayKey(nowMillis);
         if (loaded && today.equals(dayKey)) {
+            if (persistThrottle && pendingWrites > 0) {
+                flush();
+            }
             return;
         }
         dayKey = today;
         counts.clear();
+        pendingWrites = 0;
         loaded = true;
         if (store == null) {
             return;
@@ -1577,6 +1587,17 @@ public final class MemberActionBudget {
                     int v = Math.max(0, c.optInt(k, 0));
                     if (!norm(k).isEmpty() && v > 0) {
                         counts.put(norm(k), v);
+                    }
+                }
+            }
+            JSONObject ov = jo.optJSONObject("limits");
+            if (ov != null) {
+                limitOverrides.clear();
+                for (Iterator<String> it = ov.keys(); it.hasNext(); ) {
+                    String k = it.next();
+                    int v = Math.max(0, ov.optInt(k, 0));
+                    if (!norm(k).isEmpty() && v > 0) {
+                        limitOverrides.put(norm(k), v);
                     }
                 }
             }
@@ -1607,8 +1628,47 @@ public final class MemberActionBudget {
         }
         String cat = norm(category);
         counts.put(cat, countOf(cat) + 1);
-        persist();
+        if (!persistThrottle) {
+            persist();
+        } else {
+            pendingWrites++;
+            long now = System.currentTimeMillis();
+            if (pendingWrites >= 20 || now - lastPersistAt >= 30_000L) {
+                flush();
+            }
+        }
         return true;
+    }
+
+    /** 高频实例开启合并落盘：每 20 次或 30 秒写一次，beginRound 时 flush。 */
+    public synchronized void setPersistThrottle(boolean enabled) {
+        this.persistThrottle = enabled;
+        if (!enabled) {
+            flush();
+        }
+    }
+
+    /** 把待写计数立即落盘。 */
+    public synchronized void flush() {
+        if (pendingWrites > 0 || !persistThrottle) {
+            persist();
+        }
+        pendingWrites = 0;
+        lastPersistAt = System.currentTimeMillis();
+    }
+
+    /** 覆盖某分类的每日额度（null 或 ≤0 清除）；设置页可调，避免只能靠「火力全开」放开预算。 */
+    public synchronized void setLimitOverride(String category, Integer limit) {
+        String cat = norm(category);
+        if (cat.isEmpty()) {
+            return;
+        }
+        if (limit == null || limit <= 0) {
+            limitOverrides.remove(cat);
+        } else {
+            limitOverrides.put(cat, limit);
+        }
+        persist();
     }
 
     public synchronized int count(String category, long nowMillis) {
@@ -1657,8 +1717,9 @@ public final class MemberActionBudget {
     }
 
     private int limitOf(String category) {
-        Integer v = limits.get(norm(category));
-        return v == null ? 0 : Math.max(0, v);
+        String cat = norm(category);
+        return io.github.daqinshihuang.sesame.util.GovernancePolicy.effectiveLimit(
+                cat, limits.get(cat), limitOverrides.get(cat));
     }
 
     private int countOf(String category) {
@@ -1685,6 +1746,13 @@ public final class MemberActionBudget {
                 }
             }
             jo.put("counts", c);
+            if (!limitOverrides.isEmpty()) {
+                JSONObject ov = new JSONObject();
+                for (Map.Entry<String, Integer> e : limitOverrides.entrySet()) {
+                    ov.put(e.getKey(), e.getValue());
+                }
+                jo.put("limits", ov);
+            }
             store.write(jo.toString());
         } catch (Throwable ignored) {
             // 落盘失败不影响本轮内存计数，下次成功写入时覆盖

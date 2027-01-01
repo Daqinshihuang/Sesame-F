@@ -810,6 +810,8 @@ public abstract class BaseAntMember extends ModelTask {
                         }
                     }
                 }, key, System.currentTimeMillis());
+                // 会员每轮请求可达数百次，合并落盘避免每次 consume 都整文件重写
+                memberBudget.setPersistThrottle(true);
             }
             return memberBudget;
         }
@@ -831,6 +833,10 @@ public abstract class BaseAntMember extends ModelTask {
             return true;
         }
         boolean ok = budget().tryConsume(category, System.currentTimeMillis());
+        if (!ok) {
+            io.github.daqinshihuang.sesame.util.GovernanceDiagnostics.record(
+                    "会员", category, io.github.daqinshihuang.sesame.util.GovernancePolicy.Reason.BUDGET);
+        }
         if (!ok && !hasFlag("antmember::budget::" + category)) {
             flagDay("antmember::budget::" + category);
             Log.record("会员⏭️今日请求已达上限[" + MemberActionBudget.label(category) + "/"

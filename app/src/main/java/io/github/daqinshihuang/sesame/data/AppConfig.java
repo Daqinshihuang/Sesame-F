@@ -184,6 +184,13 @@ public class AppConfig {
      */
     private Boolean jankTrace = false;
 
+    /**
+     * 每日请求上限倍率（百分比）：100 为默认，可选 100/150/200/300。
+     * <p>3.9.0 的请求治理默认额度对好友多、轮次密的用户偏紧，这里给用户一个无需开启
+     * 「火力全开」（同时关闭风控与接口冷却）即可安全放宽预算的入口。
+     */
+    private Integer governanceBudgetScale = 100;
+
     // 模块级开关：原先是按账号存在 BaseModel 里，现改为全局（注入进程与模块 App 共用同一份）
     private Boolean newRpc = true;
     /** 数值设置输入方式：true 使用滑块，false 使用旧版展开输入窗口。 */
@@ -322,6 +329,14 @@ public class AppConfig {
 
     public void setJankTrace(Boolean value) {
         jankTrace = value;
+    }
+
+    public Integer getGovernanceBudgetScale() {
+        return governanceBudgetScale;
+    }
+
+    public void setGovernanceBudgetScale(Integer value) {
+        governanceBudgetScale = value;
     }
 
     public Boolean getEnableOnGoing() {
@@ -662,6 +677,9 @@ public class AppConfig {
             loadFailed = true;
             unload();
         }
+        // 把用户配置的每日请求上限倍率同步到治理层，注入进程与模块 App 各自 load 后即时生效
+        io.github.daqinshihuang.sesame.util.GovernancePolicy.setBudgetScalePercent(
+                INSTANCE.getGovernanceBudgetScale() == null ? 100 : INSTANCE.getGovernanceBudgetScale());
         INSTANCE.setInit(true);
         return INSTANCE;
     }

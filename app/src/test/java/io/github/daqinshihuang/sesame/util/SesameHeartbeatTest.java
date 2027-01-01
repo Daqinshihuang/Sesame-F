@@ -31,16 +31,16 @@ public class SesameHeartbeatTest {
         SesameHeartbeat.register("heartbeat-test-boom", () -> {
             throw new IllegalStateException("boom");
         }, () -> false);
-        SesameHeartbeat.register("heartbeat-test-ok", () -> {
+        Runnable okTick = () -> {
             okRuns.incrementAndGet();
             latch.countDown();
-        }, () -> false);
+        };
+        SesameHeartbeat.register("heartbeat-test-ok", okTick, () -> false);
+        // 同名重复注册不应新增条目，也不应破坏首轮待执行的 tick
+        SesameHeartbeat.register("heartbeat-test-ok", okTick, () -> false);
+        assertEquals(before + 2, SesameHeartbeat.taskCount());
         assertTrue("首轮心跳应立即执行且不受其它 tick 异常影响", latch.await(3, TimeUnit.SECONDS));
         assertTrue(okRuns.get() >= 1);
-        // 同名重复注册不应新增条目；放在首轮之后，避免把还在排队的计数 tick 直接换掉
-        SesameHeartbeat.register("heartbeat-test-ok", () -> {
-        }, () -> false);
-        assertEquals(before + 2, SesameHeartbeat.taskCount());
     }
 
     @Test

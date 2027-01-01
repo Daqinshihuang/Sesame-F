@@ -256,6 +256,11 @@ public class ApplicationHook {
     @SuppressLint("StaticFieldLeak")
     private static volatile Service service; // 目标 Service 实例，也是 Context 子类
 
+    /** 当前宿主前台服务实例（可能为 null）；常驻通知借它启动前台服务，服务销毁后由主机侧解绑 */
+    public static Service getHostService() {
+        return service;
+    }
+
     @Getter
     private static volatile AlipayVersion alipayVersion = new AlipayVersion("");
 
@@ -1083,20 +1088,29 @@ public class ApplicationHook {
                                             Log.record("执行已中断：结束本轮检查，不触发重登");
                                             return;
                                         }
-                                        if (isServerGuardSuspension(e)) {
-                                            // 风控暂停是计划内行为：不能触发重登，也不必刷整段堆栈
-                                            Log.record("服务端要求验证/限流，已按计划暂停，本轮不再重登");
-                                            return;
-                                        }
+                            if (isServerGuardSuspension(e)) {
+                                // 风控暂停是计划内行为：不能触发重登，也不必刷整段堆栈
+                                Log.record("服务端要求验证/限流，已按计划暂停，本轮不再重登");
+                                io.github.daqinshihuang.sesame.util.GovernanceDiagnostics.record(
+                                        "全局", "serverGuard",
+                                        io.github.daqinshihuang.sesame.util.GovernancePolicy.Reason.SERVER_PAUSE);
+                                // 不按常规执行间隔（可能 10~30 分钟）空等：60 秒后探测一次是否恢复
+                                execDelayedHandler(60_000L);
+                                return;
+                            }
                                         Log.record("执行失败：检查异常");
                                         reLogin();
                                         Log.printStackTrace(TAG, e);
                                         return;
                                     } catch (Exception e) {
-                                        if (isServerGuardSuspension(e)) {
-                                            Log.record("服务端要求验证/限流，已按计划暂停，本轮不再重登");
-                                            return;
-                                        }
+                        if (isServerGuardSuspension(e)) {
+                            Log.record("服务端要求验证/限流，已按计划暂停，本轮不再重登");
+                            io.github.daqinshihuang.sesame.util.GovernanceDiagnostics.record(
+                                    "全局", "serverGuard",
+                                    io.github.daqinshihuang.sesame.util.GovernancePolicy.Reason.SERVER_PAUSE);
+                            execDelayedHandler(60_000L);
+                            return;
+                        }
                                         Log.record("执行失败：检查异常");
                                         reLogin();
                                         Log.printStackTrace(TAG, e);
@@ -2350,7 +2364,9 @@ public class ApplicationHook {
                     stopHandler();
                     BaseModel.destroyData();
                     Status.unload();
-                    NotificationUtil.stop();
+                    // 宿主 Service 销毁只解绑前台资格，不取消常驻通知自愈巡检：
+                    // 否则重启失败/延迟时通知与巡检一起消失，用户看到「挂不住」
+                    NotificationUtil.stopForServiceDestroy();
                     RpcIntervalLimit.clearIntervalLimit();
                     ConfigV2.unload();
                     Model.destroyAllModel();
@@ -4840,16 +4856,25 @@ public class ApplicationHook {
             return;
         }
         handler.post(() -> {
-            if (reLoginCount.get() < 5) {
-                execDelayedHandler(reLoginCount.getAndIncrement() * 5000L);
-            } else {
-                execDelayedHandler(Math.max(BaseModel.getCheckInterval().getValue(), 180_000));
-            }
+            int attempt = reLoginCount.getAndIncrement();
+            execDelayedHandler(io.github.daqinshihuang.sesame.util.LoginRecoveryPolicy.retryDelayMillis(attempt));
             Intent intent = new Intent(Intent.ACTION_VIEW);
             intent.setClassName(ClassUtil.PACKAGE_NAME, ClassUtil.CURRENT_USING_ACTIVITY);
             intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             offline = true;
-            ctx.startActivity(intent);
+            try {
+                ctx.startActivity(intent);
+            } catch (Throwable t) {
+                Log.i(TAG, "拉起登录页失败，改用通知引导：" + t);
+            }
+            // Android 10+ 后台启动 Activity 常被拦截：连续两次判定需登录后补发可点击通知兜底
+            if (io.github.daqinshihuang.sesame.util.LoginRecoveryPolicy.shouldNotify(attempt + 1)) {
+                io.github.daqinshihuang.sesame.util.NotificationUtil.notifyAlert(
+                        "relogin", 9903,
+                        io.github.daqinshihuang.sesame.util.LoginRecoveryPolicy.ALERT_TITLE,
+                        io.github.daqinshihuang.sesame.util.LoginRecoveryPolicy.ALERT_BODY,
+                        intent);
+            }
         });
     }
 

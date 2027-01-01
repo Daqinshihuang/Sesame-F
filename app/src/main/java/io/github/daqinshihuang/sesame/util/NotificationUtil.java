@@ -31,6 +31,8 @@ public class NotificationUtil {
     /** 秒杀成功使用独立渠道，铃声、震动与常驻通知互不影响 */
     private static final String SEC_KILL_CHANNEL_ID = "io.github.daqinshihuang.sesame.MEMBER_SECKILL_SUCCESS_CHANNEL";
     private static final int SEC_KILL_NOTIFICATION_ID = 9902;
+    /** 登录态恢复等高优先级提醒渠道 */
+    private static final String RECOVERY_CHANNEL_ID = "io.github.daqinshihuang.sesame.RECOVERY_CHANNEL";
     /**
      * 独立通知分组：同源模块（芝麻粒-Xu/GR/M 等）都挂在「支付宝」这个宿主 package 下，
      * 部分 ROM（澎湃/MIUI）会把同一应用的多条无分组通知自动折叠成一个带角标的堆叠卡片。
@@ -57,8 +59,13 @@ public class NotificationUtil {
     };
     /** 上一次成功的前台服务类型；命中后只试这一种，避免每次启动都抛一串异常 */
     private static volatile int foregroundType = Integer.MIN_VALUE;
-    /** 系统明确拒绝前台服务后不再重试，否则每 20 秒抛一次异常、刷一条日志 */
+    /** 前台服务当前处于失败退避期（不再每次巡检都撞同一堵墙，但会在退避到期后重试） */
     private static volatile boolean foregroundUnavailable = false;
+    private static volatile long foregroundRetryAt = 0L;
+    private static volatile int foregroundFailures = 0;
+    /** 宿主通知权限/渠道体检结果；被用户关闭时不再空转重发，改为暴露状态供模块 App 提示 */
+    private static volatile NotificationHealthPolicy.Problem visibilityProblem =
+            NotificationHealthPolicy.Problem.NONE;
     /** 「常驻通知缺失，重新发布」的日志节流（用户日志里这条刷了 3274 次） */
     private static volatile long lastRepublishLogAt = 0L;
     private static String contentText = "";
@@ -68,6 +75,8 @@ public class NotificationUtil {
     private static final Set<String> runningTasks = ConcurrentHashMap.newKeySet();
     /** 宿主服务的 onStartCommand / onTaskRemoved 保活 Hook 是否已安装（全局只装一次） */
     private static volatile boolean serviceKeepAliveHooked = false;
+    /** 宿主 Service 刚销毁、尚未重建：仍保留普通常驻通知与自愈巡检，直到下次 start() 或模块停用 */
+    private static volatile boolean serviceDestroyed = false;
     /**
      * stop() 到真正摘掉通知之间的缓冲时间。
      * <p>重载/切号走的是 stop() → start()，老实现立即 stopForeground(REMOVE)，
@@ -131,11 +140,19 @@ public class NotificationUtil {
     @SuppressLint("NotificationPermission")
     public static void start(Context context) {
         try {
+            // 借宿主 Service 走前台服务：入口只拿到 Application 时，也尝试升级为当前宿主 Service
+            if (!(context instanceof Service)) {
+                Service hostService = ApplicationHook.getHostService();
+                if (hostService != null) {
+                    context = hostService;
+                }
+            }
             NotificationUtil.context = context;
             // 不再先 stop()：stop() 会 stopForeground(REMOVE) 把常驻通知摘掉，
             // 而重载/切号/恢复都会立刻再进 start()，通知会闪断一次，后台还可能回不来。
             // 同一个 (tag, id) 直接覆盖即可，只需要取消上一次 stop() 排下的延迟移除。
             cancelDeferredStop();
+            serviceDestroyed = false;
             // 新一次启动重新从常规巡检间隔开始，沿用上一进程/上一轮累积的退避没有意义
             selfHealMisses = 0;
             titleText = "芝麻粒-F";
@@ -144,6 +161,14 @@ public class NotificationUtil {
             if (mNotifyManager == null) {
                 // 极少数机型/进程状态会取不到通知服务；后面 createNotificationChannel / notify 都会 NPE
                 Log.i("NotificationUtil", "取不到通知服务，跳过常驻通知");
+                return;
+            }
+            visibilityProblem = checkVisibility(context, mNotifyManager);
+            if (visibilityProblem != NotificationHealthPolicy.Problem.NONE) {
+                // 权限/渠道被关时 notify() 不会抛异常，却永远发不出去；
+                // 不再每 20 秒空转重发，降频巡检等用户重新开启，并把原因暴露给模块 App 提示
+                logVisibilityProblemOnce(visibilityProblem);
+                scheduleSelfHealWatchdog();
                 return;
             }
             Intent it = new Intent(Intent.ACTION_VIEW);
@@ -283,23 +308,38 @@ public class NotificationUtil {
             if (!wantsPersistentNotification()) {
                 // 用户已关闭「状态栏禁删」且没走前台服务：不再补发，也不再排下一次巡检
                 keepWatching = false;
-            } else if (!isNotificationAlive()) {
-                // 只补发真正消失的通知。startForeground 被系统拒绝后会长期保持普通通知模式，
-                // 若把 !foregroundMode 也算作缺失，每次巡检都会重试同一个必然失败的前台启动，
-                // 形成每 20 秒一次的「缺失或已降级，重新发布」循环；普通 ongoing 通知仍在时无需处理。
-                long now = System.currentTimeMillis();
-                if (selfHealMisses < 8) {
-                    selfHealMisses++;
-                }
-                if (now - lastRepublishLogAt >= 300_000L) {
-                    lastRepublishLogAt = now;
-                    Log.i("NotificationUtil", "常驻通知缺失，重新发布"
-                            + (selfHealMisses > 1 ? "（连续第 " + selfHealMisses + " 次，巡检间隔已退避）" : ""));
-                }
-                republish();
             } else {
-                // 通知挂住了，巡检回到常规间隔
-                selfHealMisses = 0;
+                NotificationManager manager = mNotifyManager;
+                NotificationHealthPolicy.Problem problem = checkVisibility(context, manager);
+                if (problem != NotificationHealthPolicy.Problem.NONE) {
+                    // 权限/渠道被关：发不出去，只有等用户重新开启。降频巡检，并保留状态供 App 提示。
+                    visibilityProblem = problem;
+                    logVisibilityProblemOnce(problem);
+                } else {
+                    if (visibilityProblem != NotificationHealthPolicy.Problem.NONE) {
+                        // 用户刚重新开启权限/渠道：重置退避，立刻尝试恢复前台资格并补发
+                        visibilityProblem = NotificationHealthPolicy.Problem.NONE;
+                        foregroundRetryAt = 0L;
+                        foregroundFailures = 0;
+                        selfHealMisses = 0;
+                    }
+                    if (!isNotificationAlive()) {
+                        // 只补发真正消失的通知；普通 ongoing 通知仍在时无需处理
+                        long now = System.currentTimeMillis();
+                        if (selfHealMisses < 8) {
+                            selfHealMisses++;
+                        }
+                        if (now - lastRepublishLogAt >= 300_000L) {
+                            lastRepublishLogAt = now;
+                            Log.i("NotificationUtil", "常驻通知缺失，重新发布"
+                                    + (selfHealMisses > 1 ? "（连续第 " + selfHealMisses + " 次，巡检间隔已退避）" : ""));
+                        }
+                        republish();
+                    } else {
+                        // 通知挂住了，巡检回到常规间隔
+                        selfHealMisses = 0;
+                    }
+                }
             }
         } catch (Throwable t) {
             Log.err("NotificationUtil", "selfHealWatchdog err:", t);
@@ -312,13 +352,9 @@ public class NotificationUtil {
     private static void scheduleSelfHealWatchdog() {
         try {
             watchdogHandler.removeCallbacks(selfHealWatchdog);
-            // 系统已拒绝前台服务时普通通知更容易被清，但重新发布会闪断，巡检放宽到 60 秒
-            long delay = foregroundUnavailable ? 60_000L : SELF_HEAL_INTERVAL_MS;
-            // 连续补发不生效时按倍数退避：20s→40s→80s→160s→300s（上限 5 分钟）
-            for (int i = 0; i < selfHealMisses && delay < SELF_HEAL_MAX_INTERVAL_MS; i++) {
-                delay <<= 1;
-            }
-            watchdogHandler.postDelayed(selfHealWatchdog, Math.min(delay, SELF_HEAL_MAX_INTERVAL_MS));
+            long delay = NotificationHealthPolicy.selfHealInterval(
+                    visibilityProblem, !foregroundUnavailable, selfHealMisses);
+            watchdogHandler.postDelayed(selfHealWatchdog, delay);
         } catch (Throwable ignored) {
         }
     }
@@ -335,7 +371,7 @@ public class NotificationUtil {
         if (context == null) {
             return false;
         }
-        return (context instanceof Service) || foregroundMode
+        return (context instanceof Service) || foregroundMode || serviceDestroyed
                 || io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableOnGoing();
     }
 
@@ -353,8 +389,12 @@ public class NotificationUtil {
             if (active == null) {
                 return true;
             }
+            String expectedTag = foregroundMode ? null : NOTIFICATION_TAG;
+            String expectedPkg = context == null ? null : context.getPackageName();
             for (android.service.notification.StatusBarNotification sbn : active) {
-                if (sbn != null && sbn.getId() == NOTIFICATION_ID) {
+                if (sbn != null && NotificationHealthPolicy.isOurNotification(
+                        sbn.getId(), sbn.getTag(), sbn.getPackageName(),
+                        NOTIFICATION_ID, expectedTag, expectedPkg)) {
                     return true;
                 }
             }
@@ -364,11 +404,61 @@ public class NotificationUtil {
         }
     }
 
+    /** 体检宿主通知总开关与常驻通知渠道，定位「通知权限被关导致怎么补发都看不到」的根因。 */
+    static NotificationHealthPolicy.Problem checkVisibility(Context ctx, NotificationManager manager) {
+        if (ctx == null || manager == null) {
+            return NotificationHealthPolicy.Problem.NONE;
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && !manager.areNotificationsEnabled()) {
+                return NotificationHealthPolicy.Problem.PERMISSION_DISABLED;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                NotificationChannel channel = manager.getNotificationChannel(CHANNEL_ID);
+                if (channel != null && channel.getImportance() == NotificationManager.IMPORTANCE_NONE) {
+                    return NotificationHealthPolicy.Problem.CHANNEL_DISABLED;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return NotificationHealthPolicy.Problem.NONE;
+    }
+
+    private static void logVisibilityProblemOnce(NotificationHealthPolicy.Problem problem) {
+        long now = System.currentTimeMillis();
+        if (now - lastRepublishLogAt >= 300_000L) {
+            lastRepublishLogAt = now;
+            Log.i("NotificationUtil", "常驻通知不可见：" + NotificationHealthPolicy.problemText(problem));
+        }
+    }
+
+    /** 当前通知健康问题，供模块 App 首页/设置页提示用户去开权限，而不是静默失败。 */
+    public static NotificationHealthPolicy.Problem health() {
+        NotificationHealthPolicy.Problem problem = visibilityProblem;
+        if (problem != NotificationHealthPolicy.Problem.NONE) {
+            return problem;
+        }
+        if (foregroundUnavailable) {
+            return NotificationHealthPolicy.Problem.FOREGROUND_UNAVAILABLE;
+        }
+        return NotificationHealthPolicy.Problem.NONE;
+    }
+
+    /** 面向用户的通知健康提示文案；一切正常时返回空串。 */
+    public static String healthText() {
+        return NotificationHealthPolicy.problemText(health());
+    }
+
     /** 按当前标题正文重新发布常驻通知（不重置进度文案，区别于 start()）。 */
     private static void republish() {
         Context ctx = context;
         NotificationManager manager = mNotifyManager;
         if (ctx == null || manager == null || builder == null) {
+            return;
+        }
+        visibilityProblem = checkVisibility(ctx, manager);
+        if (visibilityProblem != NotificationHealthPolicy.Problem.NONE) {
+            logVisibilityProblemOnce(visibilityProblem);
             return;
         }
         applyText();
@@ -392,16 +482,19 @@ public class NotificationUtil {
      * {@link #foregroundUnavailable}，之后只发普通通知，不再每次巡检都抛一遍异常。
      */
     private static boolean startForegroundCompat(Service service, Notification notification) {
-        if (foregroundUnavailable) {
+        long now = System.currentTimeMillis();
+        // 退避期内不再反复撞同一堵墙；到期后自动重试，宿主升级/系统升级后可恢复前台资格
+        if (now < foregroundRetryAt) {
             return false;
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            int remembered = foregroundType;
-            int[] candidates = remembered == Integer.MIN_VALUE ? FGS_TYPES : new int[]{remembered};
-            for (int type : candidates) {
+            for (int type : candidateForegroundTypes(service)) {
                 try {
                     service.startForeground(NOTIFICATION_ID, notification, type);
                     foregroundType = type;
+                    foregroundFailures = 0;
+                    foregroundRetryAt = 0L;
+                    foregroundUnavailable = false;
                     return true;
                 } catch (Throwable ignored) {
                 }
@@ -409,11 +502,45 @@ public class NotificationUtil {
         }
         try {
             service.startForeground(NOTIFICATION_ID, notification);
+            foregroundFailures = 0;
+            foregroundRetryAt = 0L;
+            foregroundUnavailable = false;
             return true;
         } catch (Throwable t) {
+            foregroundFailures++;
+            foregroundRetryAt = now + NotificationHealthPolicy.foregroundRetryDelay(foregroundFailures);
             foregroundUnavailable = true;
-            Log.i("NotificationUtil", "startForeground 被系统拒绝，退回普通通知：" + t);
+            logForegroundFailureOnce(t);
             return false;
+        }
+    }
+
+    /** 优先使用宿主清单为该 Service 声明的前台服务类型，避免盲猜必被拒的类型。 */
+    private static int[] candidateForegroundTypes(Service service) {
+        int remembered = foregroundType;
+        if (remembered != Integer.MIN_VALUE) {
+            return new int[]{remembered};
+        }
+        int declared = 0;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                android.content.pm.ServiceInfo info = service.getPackageManager().getServiceInfo(
+                        new android.content.ComponentName(service, service.getClass()), 0);
+                if (info != null) {
+                    declared = info.getForegroundServiceType();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return NotificationHealthPolicy.candidateForegroundTypes(declared);
+    }
+
+    private static void logForegroundFailureOnce(Throwable t) {
+        long now = System.currentTimeMillis();
+        if (now - lastRepublishLogAt >= 300_000L) {
+            lastRepublishLogAt = now;
+            Log.i("NotificationUtil", "startForeground 被系统拒绝，退回普通通知，"
+                    + (foregroundRetryAt - now) / 60_000L + " 分钟后重试：" + t);
         }
     }
 
@@ -455,6 +582,7 @@ public class NotificationUtil {
         cancelStartupWatchdog();
         cancelSelfHealWatchdog();
         cancelDeferredStop();
+        serviceDestroyed = false;
         watchdogHandler.postDelayed(deferredStop, STOP_DEFER_MS);
     }
 
@@ -482,10 +610,32 @@ public class NotificationUtil {
             }
             mNotifyManager = null;
             foregroundMode = false;
+            foregroundRetryAt = 0L;
+            foregroundFailures = 0;
+            serviceDestroyed = false;
         } catch (Exception e) {
             Log.printStackTrace(e);
         }
     };
+
+    /**
+     * 宿主 Service 被销毁时只解绑前台资格，不取消自愈巡检、也不立刻移除通知。
+     * <p>此前 onDestroy 直接走 {@link #stop()}：先取消巡检，再延迟 15 秒移除通知；
+     * 若这期间重启失败或被切号状态挡住，通知和巡检一起消失，用户看到「通知栏挂不住」。
+     * 现在退回 Application 上下文继续维持普通常驻通知，等 Service 重建后再由 start() 升回前台。
+     */
+    public static void stopForServiceDestroy() {
+        cancelStartupWatchdog();
+        cancelDeferredStop();
+        serviceDestroyed = true;
+        if (context instanceof Service) {
+            context = ApplicationHook.getContext();
+        }
+        foregroundMode = false;
+        foregroundRetryAt = 0L;
+        foregroundFailures = 0;
+        scheduleSelfHealWatchdog();
+    }
 
     /** 取消上一次 stop() 排下的延迟移除（重载/切号重新发布通知时调用）。 */
     private static void cancelDeferredStop() {
@@ -871,6 +1021,56 @@ public class NotificationUtil {
                     .setGroupSummary(false);
             manager.notify(NOTIFICATION_TAG + ".member.seckill", SEC_KILL_NOTIFICATION_ID,
                     alertBuilder.build());
+        } catch (Exception e) {
+            Log.printStackTrace(e);
+        }
+    }
+
+    /**
+     * 发送可点击的恢复提醒（登录态失效等）。
+     * <p>后台启动 Activity 被系统拦截时，用户点击通知即可完成恢复，避免任务链长期停在「需登录」。
+     */
+    public static void notifyAlert(String tag, int id, String title, String content, Intent clickIntent) {
+        try {
+            Context notifyContext = context != null ? context : ApplicationHook.getContext();
+            if (notifyContext == null || clickIntent == null) {
+                return;
+            }
+            NotificationManager manager = mNotifyManager;
+            if (manager == null) {
+                manager = (NotificationManager) notifyContext.getSystemService(Context.NOTIFICATION_SERVICE);
+            }
+            if (manager == null) {
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                NotificationChannel channel = new NotificationChannel(RECOVERY_CHANNEL_ID,
+                        "芝麻粒-F 恢复提醒", NotificationManager.IMPORTANCE_HIGH);
+                channel.enableVibration(true);
+                channel.setShowBadge(true);
+                manager.createNotificationChannel(channel);
+            }
+            PendingIntent pi = PendingIntent.getActivity(notifyContext, id, clickIntent,
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            Notification.Builder alertBuilder;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                alertBuilder = new Notification.Builder(notifyContext, RECOVERY_CHANNEL_ID);
+            } else {
+                alertBuilder = new Notification.Builder(notifyContext)
+                        .setPriority(Notification.PRIORITY_HIGH);
+            }
+            alertBuilder.setSmallIcon(android.R.drawable.stat_notify_sync)
+                    .setContentTitle(title)
+                    .setContentText(content)
+                    .setStyle(new Notification.BigTextStyle().bigText(content))
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .setOnlyAlertOnce(true)
+                    .setTimeoutAfter(10 * 60 * 1000L)
+                    .setCategory(Notification.CATEGORY_REMINDER)
+                    .setWhen(System.currentTimeMillis())
+                    .setShowWhen(true);
+            manager.notify(tag == null ? "recovery" : tag, id, alertBuilder.build());
         } catch (Exception e) {
             Log.printStackTrace(e);
         }

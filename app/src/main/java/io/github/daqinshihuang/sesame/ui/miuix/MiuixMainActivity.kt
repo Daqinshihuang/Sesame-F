@@ -2255,10 +2255,47 @@ fun SettingsTab(activity: MiuixMainActivity) {
             summary = "管理芝麻粒-F 自身的通知权限",
             onClick = { activity.openNotificationSettings(activity.packageName) }
         )
+        // 通知权限/渠道被关或宿主前台服务受限时，直接在摘要里写明原因，点击即可跳系统通知设置
+        val noticeHealth = io.github.daqinshihuang.sesame.util.NotificationUtil.healthText() ?: ""
         ArrowPreference(
             title = "常驻通知",
-            summary = "管理支付宝通知；常驻与秒杀成功的铃声、震动均在这里设置",
+            summary = noticeHealth.ifBlank { "管理支付宝通知；常驻与秒杀成功的铃声、震动均在这里设置" },
             onClick = { activity.openNotificationSettings("com.eg.android.AlipayGphone") }
+        )
+        // 本地治理拦截（预算/熔断/单轮上限）按模块×分类×原因聚合，回答「今天为什么没领」
+        val governanceSummary = remember(activity.permissionRefreshKey) {
+            io.github.daqinshihuang.sesame.util.GovernanceDiagnostics.summary(5)
+        }
+        ArrowPreference(
+            title = "今日拦截统计",
+            summary = governanceSummary.ifBlank { "暂无本地预算/熔断拦截" },
+            onClick = { ToastUtil.show(context, governanceSummary.ifBlank { "今日暂无本地治理拦截" }) }
+        )
+        // 每日请求上限：无需开启「火力全开」（会同时关掉风控与接口冷却）即可安全放宽预算
+        var budgetScale by remember {
+            mutableStateOf(io.github.daqinshihuang.sesame.util.GovernancePolicy.budgetScalePercent())
+        }
+        ArrowPreference(
+            title = "每日请求上限",
+            summary = "当前 ${budgetScale}%（点击切换 100% / 150% / 200% / 300%，300% 后恢复默认）；"
+                    + "风控与节拍仍保留",
+            onClick = {
+                val options = io.github.daqinshihuang.sesame.util.GovernancePolicy.BUDGET_SCALE_OPTIONS
+                val prev = AppConfig.INSTANCE.governanceBudgetScale ?: 100
+                val idx = options.indexOf(prev)
+                val next = if (idx < 0 || idx >= options.size - 1) options[0] else options[idx + 1]
+                AppConfig.INSTANCE.governanceBudgetScale = next
+                if (saveAppConfigOrToast(context)) {
+                    io.github.daqinshihuang.sesame.util.GovernancePolicy.setBudgetScalePercent(next)
+                    budgetScale = next
+                    ToastUtil.show(
+                        context,
+                        if (next == 100) "已恢复默认每日请求上限" else "每日请求上限已调整为 ${next}%"
+                    )
+                } else {
+                    AppConfig.INSTANCE.governanceBudgetScale = prev
+                }
+            }
         )
         // 文件权限：常驻显示当前授权状态，未授权时点击直接跳到系统授权页；
         // 依赖 permissionRefreshKey，从系统设置页返回后（onResume）重新读取

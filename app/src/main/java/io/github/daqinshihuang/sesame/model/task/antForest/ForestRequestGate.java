@@ -108,7 +108,14 @@ public final class ForestRequestGate {
      * @param category {@code MemberActionBudget.CAT_FOREST_*} 分类
      */
     public static boolean allow(String key, String category) {
-        if (GATE.isStopped() || !GATE.tryRequest(key, maxAttemptsFor(category))) {
+        if (GATE.isStopped()) {
+            io.github.daqinshihuang.sesame.util.GovernanceDiagnostics.record(
+                    "森林", category, io.github.daqinshihuang.sesame.util.GovernancePolicy.Reason.CIRCUIT_BREAK);
+            return false;
+        }
+        if (!GATE.tryRequest(key, maxAttemptsFor(category))) {
+            io.github.daqinshihuang.sesame.util.GovernanceDiagnostics.record(
+                    "森林", category, io.github.daqinshihuang.sesame.util.GovernancePolicy.Reason.KEY_ATTEMPTS);
             return false;
         }
         if (isCoreApi(key)) {

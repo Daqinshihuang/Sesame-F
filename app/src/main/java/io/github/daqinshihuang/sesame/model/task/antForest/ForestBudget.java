@@ -62,6 +62,8 @@ public final class ForestBudget {
                         }
                     }
                 }, key, System.currentTimeMillis());
+                // 森林好友多时单轮上百次请求，合并落盘避免每次 consume 都整文件重写
+                budget.setPersistThrottle(true);
             }
             return budget;
         }
@@ -73,6 +75,8 @@ public final class ForestBudget {
         long now = System.currentTimeMillis();
         boolean ok = b.tryConsume(category, now);
         if (!ok) {
+            io.github.daqinshihuang.sesame.util.GovernanceDiagnostics.record(
+                    "森林", category, io.github.daqinshihuang.sesame.util.GovernancePolicy.Reason.BUDGET);
             String flag = MemberClock.dayScoped(BUDGET_FLAG_PREFIX + category, now);
             if (!Status.hasFlagToday(flag)) {
                 Status.flagToday(flag);
