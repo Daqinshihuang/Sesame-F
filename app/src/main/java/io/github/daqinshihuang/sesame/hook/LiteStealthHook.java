@@ -41,9 +41,12 @@ public final class LiteStealthHook {
                         protected void beforeHookedMethod(MethodHookParam param) {
                             try {
                                 Activity activity = (Activity) param.args[0];
-                                if (activity == null || !isContainer(activity)) {
+                                if (activity == null) {
                                     return;
                                 }
+                                // :lite* 是 Nebula 容器专用进程，里面 resume 的就是 H5/游戏页面。
+                                // 标记有效期间一律隐形，不再按类名判断：容器类名随支付宝版本变化，
+                                // 漏判就会「后台突然弹出游戏界面」（乐园真实试玩拉起容器后未挡住）。
                                 if (markerUntil(activity) <= System.currentTimeMillis()) {
                                     return;
                                 }
@@ -59,12 +62,6 @@ public final class LiteStealthHook {
                     });
         } catch (Throwable ignored) {
         }
-    }
-
-    private static boolean isContainer(Activity activity) {
-        String name = activity.getClass().getName();
-        return name.contains("XRiverActivity") || name.contains("H5Activity")
-                || name.contains("Nebula") || name.contains("nebulax");
     }
 
     private static long markerUntil(Activity activity) {

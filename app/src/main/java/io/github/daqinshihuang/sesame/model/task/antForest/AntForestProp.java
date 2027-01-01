@@ -81,6 +81,13 @@ final class AntForestProp {
         }
         //保护罩：自动续用为独立开关，不受「连续兑换使用道具卡片」选项限制
         if (host.autoUseShieldCard.getValue()) {
+            // 每次运行都记一条会把总记录刷满，改成每账号每天一条：
+            // 用户反馈「明明关了还在用」时，能据此确认到底是哪个账号的开关在运行期是开着的
+            if (!Status.hasFlagToday("forest::shieldAutoUseLogged")) {
+                Status.flagToday("forest::shieldAutoUseLogged");
+                Log.record("保护罩｜自动续用开关为开#账号[" + UserIdMap.getCurrentUid()
+                        + "]#续用阈值[" + host.continuousUseShieldHour.getValue() + "小时]");
+            }
             continuousUseAndExchangeCard("shield", "CR20230516000370");
         }
         //隐身卡
