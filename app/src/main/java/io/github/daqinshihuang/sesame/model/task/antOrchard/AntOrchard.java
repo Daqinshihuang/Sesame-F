@@ -4116,9 +4116,9 @@ public class AntOrchard extends ModelTask {
                 String groupId = child.optString("groupId");
                 String sceneCode = child.optString("sceneCode");
 
-                if ("GROUP_1_STEP_3_GAME_WZZT_30s".equals(groupId)) {
-                    continue;
-                }
+                // 原先这里把 GROUP_1_STEP_3_GAME_WZZT_30s 无条件 continue 掉：
+                // 第 1 轮三个子任务只做两个，轮次永远到不了 FINISHED，后面几轮也就卡住。
+                // 现在按 actionType 正常处理，能做就做，做不了由下面的 default 记一行。
 
                 Log.record("------ 开始处理子任务 " + i + " | ID=" + childTaskId + " ------");
 
@@ -4160,11 +4160,13 @@ public class AntOrchard extends ModelTask {
                         break;
 
                     case "VISIT":
-                        // 广告任务处理（简化为直接完成）
+                        // 广告/逛一逛任务：只做完成上报，不跳页面。
+                        // 这里原本要求必须有 taskDisplayConfig.targetUrl，没有就 continue 掉，
+                        // 结果「逛一逛芝麻黄金」这类子任务永远不做，整轮卡在 TODO、后面几轮解锁不了。
+                        // targetUrl 只用于跳转，上报走的是 finishTask(场景号, 子任务ID)，缺了也照常尝试。
                         JSONObject displayCfg = child.optJSONObject("taskDisplayConfig");
                         if (displayCfg == null || displayCfg.optString("targetUrl", "").isEmpty()) {
-                            Log.record("任务没有 taskDisplayConfig，无法继续");
-                            continue;
+                            Log.record("子任务无 targetUrl，仍按完成上报尝试：" + childTaskId);
                         }
 
                         // 走统一策略：完成后按列表核对；400000040 时由策略代为伪申报

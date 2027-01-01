@@ -159,6 +159,8 @@ public class MessageUtil {
                 case "DRAW_MACHINE01":                       // 抽奖次数不足
                 case "NPC_ANIMAL05":                         // 农场：NPC小鸡雇佣冷却中，下一轮再雇
                 case "BUSINESS_CONCURRENCE_INTERCEPT":       // 同一操作并发拦截，下一轮重试即可
+                case "391":                                  // 农场：今日帮喂次数已达上限（AntFarm 已按此跳过后续好友）
+                case "OWN_CAN_CLEAN_STATUS_CHANGE":          // 新村/农场清理：垃圾已被别人清走，retriable=false
                     return true;
                 default:
             }

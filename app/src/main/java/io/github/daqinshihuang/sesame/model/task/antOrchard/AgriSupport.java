@@ -36,6 +36,13 @@ public final class AgriSupport {
 
     private static final String FLAG_SUMMARY = "AgriSupport::summary";
 
+    /** 同一档位当天最多尝试领取次数：超过即视为服务端硬拒，当天不再打这个接口 */
+    private static final int MAX_CLAIM_FAIL = 3;
+
+    private static String claimFailKey(String stageId) {
+        return "AgriSupport::claimFail::" + stageId;
+    }
+
     private AgriSupport() {
     }
 
@@ -142,6 +149,11 @@ public final class AgriSupport {
                 if (stageId.isEmpty()) {
                     continue;
                 }
+                // 服务端连续硬拒（如 400000051「领取失败，请联系客服处理~」）的档位当天不再试：
+                // 阶段状态不刷新，每小时一轮会把同几个失败请求重复打十几次
+                if (Status.getIntFlagToday(claimFailKey(stageId)) >= MAX_CLAIM_FAIL) {
+                    continue;
+                }
                 if (claimOne(stageId, stageRewardName(stage))) {
                     claimed++;
                 }
@@ -161,7 +173,13 @@ public final class AgriSupport {
             }
             JSONObject jo = new JSONObject(res);
             if (!jo.optBoolean("success")) {
-                Log.i(TAG, "claim " + stageId + " 未成功：" + brief(res));
+                String failKey = claimFailKey(stageId);
+                int fails = Status.getIntFlagToday(failKey) + 1;
+                Status.setIntFlagToday(failKey, fails);
+                // 同一档只在本日第一次失败时留一条，后面由调用方按次数上限停掉
+                if (fails == 1) {
+                    Log.i(TAG, "claim " + stageId + " 未成功：" + brief(res));
+                }
                 return false;
             }
             boolean received = false;
