@@ -3136,6 +3136,8 @@ public class ApplicationHook {
 
     private static String requestStringWithRecovery(String method, String data, String relation,
                                                     int tryCount, int retryInterval) {
+        // 卡顿归因：所有子模块的 RPC 都从这里过，记下当前接口名即可定位到具体请求（关闭时是空方法）
+        JankTrace.rpc(method);
         RpcBridge bridge = rpcBridge;
         if (bridge == null) {
             return RPC_NOT_READY_RESPONSE;
@@ -3167,6 +3169,8 @@ public class ApplicationHook {
     }
 
     private static RpcEntity requestObjectWithRecovery(RpcEntity request, int tryCount, int retryInterval) {
+        // 卡顿归因：批量收取等走对象通道的请求同样记下接口名
+        JankTrace.rpc(request.getRequestMethod());
         RpcBridge bridge = rpcBridge;
         if (bridge == null) {
             return notReadyEntity(request);

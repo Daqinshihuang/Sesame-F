@@ -32,6 +32,12 @@ public final class JankTrace {
 
     /** 当前后台动作，由任务链路 mark/clear 维护；空串表示空闲 */
     private static volatile String action = "";
+    /**
+     * 最近一次在途接口名（只留最后一段，如 queryMiscInfo）。
+     * <p>所有子模块的 RPC 都从 ApplicationHook 的两个通道进来，在这里打点就覆盖了
+     * 全部模块，不必逐个模块改；与 {@link #action} 分开保存，互相不覆盖。
+     */
+    private static volatile String rpc = "";
     /** 当前前台页面简称，由 Activity 生命周期回调维护 */
     private static volatile String foreground = "";
     private static volatile long lastReportAtNs;
@@ -74,12 +80,27 @@ public final class JankTrace {
         action = what == null ? "" : what;
     }
 
+    /** 标记当前在途接口（全模块共用，覆盖所有子模块），供卡顿日志归因 */
+    public static void rpc(String api) {
+        if (!enabled) {
+            return;
+        }
+        if (api == null || api.isEmpty()) {
+            rpc = "";
+            return;
+        }
+        // 只留最后一段：alipay.antfarm.friendRankingQuery → friendRankingQuery，日志更短更好认
+        int dot = api.lastIndexOf('.');
+        rpc = dot >= 0 && dot + 1 < api.length() ? api.substring(dot + 1) : api;
+    }
+
     /** 清除后台动作标记，表示这一轮动作已结束 */
     public static void clear() {
         if (!enabled) {
             return;
         }
         action = "";
+        rpc = "";
     }
 
     private static Handler mainHandler() {
@@ -128,6 +149,7 @@ public final class JankTrace {
             }
             foreground = "";
             action = "";
+            rpc = "";
         } catch (Throwable ignored) {
             // 摘回调失败不影响功能，下次开启会覆盖
         }
@@ -159,7 +181,9 @@ public final class JankTrace {
         lastReportAtNs = now;
         String fg = foreground.isEmpty() ? "未知" : foreground;
         String bg = action.isEmpty() ? "空闲" : action;
-        Log.i("卡顿 " + elapsedMs + "ms | 前台=" + fg + " | 后台=" + bg);
+        String api = rpc;
+        Log.i("卡顿 " + elapsedMs + "ms | 前台=" + fg + " | 后台=" + bg
+                + (api.isEmpty() ? "" : " | 接口=" + api));
     }
 
     private static final Application.ActivityLifecycleCallbacks LIFECYCLE =
