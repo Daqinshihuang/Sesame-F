@@ -374,7 +374,15 @@ final class AntForestEnergy {
             JSONObject selfHomeObject = querySelfHome();
             // 空对象/缺 now 都是异常应答（闸门拦截、RPC 降级或网络错误包）：未熔断时重试一次，
             // 否则一个异常包就会让本轮自己能量静默漏收
-            if ((selfHomeObject == null || !selfHomeObject.has("now")) && !ForestRequestGate.isStopped()) {
+            if (!isUsableHome(selfHomeObject) && !ForestRequestGate.isStopped()) {
+                // 这次空值是「受限被拦下」而不是无响应：重试只会再撞一次限制，直接收口。
+                // 只看「是否受限」——判错（hasErrorWait）仍按原逻辑重试一次，
+                // 因为主页字段还要供打地鼠、受赠道具等其它森林任务使用，不能连带丢掉。
+                if (io.github.daqinshihuang.sesame.model.base.TaskCommon.isForestRestricted()) {
+                    io.github.daqinshihuang.sesame.model.base.TaskCommon.skipForestActionIfRestricted("收能量");
+                    noteSkipReason("森林封禁");
+                    return null;
+                }
                 Log.record("收取自己能量⚠️首页应答异常[" + describeHome(selfHomeObject) + "]#重试一次");
                 selfHomeObject = querySelfHome();
             }
@@ -405,6 +413,11 @@ final class AntForestEnergy {
         Log.record("收取自己能量⚠️未能拿到有效首页#本轮自己能量未收取");
         noteSkipReason("自己首页查询失败");
         return null;
+    }
+
+    /** 首页应答是否有效（可用于读取主页字段）：null 或缺少 now 都算异常应答。 */
+    static boolean isUsableHome(JSONObject home) {
+        return home != null && home.has("now");
     }
 
     /** 首页应答的简短描述：用于区分空响应（闸门/降级）、带错误码的业务失败与字段缺失。 */

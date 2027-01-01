@@ -586,7 +586,12 @@ public class AntForestV2 extends ModelTask {
                     Log.record("好友能量⚠️森林已封禁，本轮跳过好友能量");
                     AntForestEnergy.noteSkipReason("森林封禁");
                 }
-                selfHomeObject = energy.collectSelfEnergy();
+                // 好友榜之后再查一次主页是为了拿到最新气泡/道具字段，但这次查询可能因受限或闸门返回空值：
+                // 只有拿到有效主页才覆盖，否则保留第一次已取到的有效主页，避免后续依赖主页字段的任务漏处理
+                JSONObject refreshedHome = energy.collectSelfEnergy();
+                if (AntForestEnergy.isUsableHome(refreshedHome)) {
+                    selfHomeObject = refreshedHome;
+                }
             } catch (Throwable t) {
                 Log.err(TAG, "queryEnergyRanking err:", t);
             }
@@ -1004,10 +1009,12 @@ public class AntForestV2 extends ModelTask {
             // 本轮收能量小结：收没收、收了多少、没收到为什么，必须在本轮结束前落一条明确结论，
             // 否则「静默跳过 + 本轮完成」会让用户以为能量已经收过了
             int collectedThisRound = roundCollected;
+            String why = AntForestEnergy.skipReason();
             if (collectedThisRound > 0) {
-                Log.record("本轮收能量✅合计" + collectedThisRound + "g（自己+好友+PK+金球+倍卡）");
+                // 收到了也要把「哪些操作因受限被跳过」写清楚：否则用户看到合计克数会以为整轮都跑完了
+                Log.record("本轮收能量✅合计" + collectedThisRound + "g（自己+好友+PK+金球+倍卡）"
+                        + (why.isEmpty() ? "" : "；跳过：" + why));
             } else {
-                String why = AntForestEnergy.skipReason();
                 Log.record("本轮收能量⚠️0g" + (why.isEmpty()
                         ? "#首页与好友榜都没有可收气泡（可能真的没有能量或已收完）"
                         : "#原因：" + why));

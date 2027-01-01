@@ -47,6 +47,8 @@ public class TaskCommon {
         MODULE_LABELS.put("AntOcean", "神奇海洋");
         MODULE_LABELS.put("AntStall", "蚂蚁新村");
         MODULE_LABELS.put("AntSports", "运动");
+        // 森林走单独的精确文案检测，但统计口径必须与模块任务名（AntForestV2#getName）一致
+        MODULE_LABELS.put("AntForest", "森林");
     }
 
     /** 本轮是否检测到蚂蚁森林封禁；收能量、蹲点收取、好友浇水、返水需按轮次跳过。 */
@@ -221,6 +223,9 @@ public class TaskCommon {
         }
         forestRestricted = true;
         forestRestrictTip = resultDesc;
+        // 与其它模块的受限分支口径一致：森林受限也要计入 ModuleStats，
+        // 否则「本轮汇总」「今日概览」里受限轮数永远是 0。本方法首行已挡重复，同一轮只计一次。
+        ModuleStats.noteRestricted(statModuleKey("AntForest"));
         // 记录页只留一句结论：模块名 + 状态图标 + 剩余天数；
         // 服务器原文、跳过范围与重测说明都属于过程信息，不再往记录里堆。
         StringBuilder msg = new StringBuilder("蚂蚁森林⛔已被封禁");
