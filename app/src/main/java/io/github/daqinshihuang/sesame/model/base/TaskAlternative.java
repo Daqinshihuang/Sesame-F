@@ -12,6 +12,7 @@ import io.github.daqinshihuang.sesame.hook.ApplicationHook;
 import io.github.daqinshihuang.sesame.model.task.antGame.TaskAlternative.GameTask;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.MessageUtil;
+import io.github.daqinshihuang.sesame.util.ServerGuard;
 import io.github.daqinshihuang.sesame.util.Status;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
 
@@ -278,11 +279,16 @@ public final class TaskAlternative {
                 return null;
             }
             JSONObject doFarmJo = doFarmTask(bizKey, taskSceneCode, version, sceneCode, source);
-            if (pending != null && taskId != null && !taskId.isEmpty()) {
+            // 本地冷却回放：请求根本没发出去，没有任何服务端结论。
+            // 这时登记进同轮核对，核对必然「仍未完成」，任务就会被自动拉黑——这是误伤。
+            boolean replayed = ServerGuard.isReplay(doFarmJo);
+            if (!replayed && pending != null && taskId != null && !taskId.isEmpty()) {
                 pending.put(taskId, taskTitle);
             }
-            String message = logPrefix + "🕓已触发[" + taskTitle + "]#响应=" + describe(doFarmJo)
-                    + "，结果以任务列表为准";
+            String message = replayed
+                    ? logPrefix + "⏸未发送[" + taskTitle + "]#接口仍在验证/限流冷却中，本轮不判定，下一轮重试"
+                    : logPrefix + "🕓已触发[" + taskTitle + "]#响应=" + describe(doFarmJo)
+                            + "，结果以任务列表为准";
             if (sink != null) {
                 sink.log(message);
             } else {

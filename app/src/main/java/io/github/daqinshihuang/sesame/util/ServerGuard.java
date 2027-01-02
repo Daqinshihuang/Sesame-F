@@ -141,7 +141,33 @@ public final class ServerGuard {
     private static final Map<String, String> INTERFACE_BODY = new ConcurrentHashMap<>();
     private static volatile boolean interfaceLoaded;
 
+    /**
+     * 自动过验证的当前能力状态：只记录**有证据**的结果，未观察过保持 {@link CaptchaAuto#UNKNOWN}。
+     * <p>验证冷却文案据此选择：确认不可用就提示用户去支付宝手动完成，
+     * 只知道接口在冷却就只说冷却，不再一律写成「验证弹窗自动处理」。
+     */
+    private static volatile CaptchaAuto captchaAuto = CaptchaAuto.UNKNOWN;
+    /** 最近一次能力判定的证据（写进日志，便于对着实机排查） */
+    private static volatile String captchaAutoReason = "";
+
     private ServerGuard() {
+    }
+
+    /** 自动过验证的能力状态；{@code UNKNOWN} 表示本次没有观察到任何结果。 */
+    public enum CaptchaAuto {
+        UNKNOWN, READY, UNAVAILABLE
+    }
+
+    /**
+     * 记录一次自动过验证的实际结果。
+     * <p>由验证钩子在**确有证据**时调用：自动提交成功/失败、后台验证不可用、
+     * 拿不到可构造的验证入口、验证页结果非成功等。
+     *
+     * @param available true=自动验证已成功过；false=当前版本/当前弹窗无法自动完成
+     */
+    public static void noteCaptchaAuto(boolean available, String reason) {
+        captchaAuto = available ? CaptchaAuto.READY : CaptchaAuto.UNAVAILABLE;
+        captchaAutoReason = reason == null ? "" : reason;
     }
 
     /** 应答分类：只按错误码和固定文案，不看调用方上下文。 */
@@ -263,7 +289,7 @@ public final class ServerGuard {
                 if (shouldLog("verify:" + name, VERIFY_LOG_GAP_MS)) {
                     String tip = "⛔风控验证：" + name + " 需要二次验证，该接口自动降频 "
                             + (cool / 60_000L) + " 分钟（连续第 " + level
-                            + " 次），其他任务与收能量继续；验证弹窗自动处理，到期自动重试";
+                            + " 次），其他任务与收能量继续；" + verifyFollowUpTip();
                     Log.record(tip);
                     Log.other(tip);
                 }
@@ -426,6 +452,40 @@ public final class ServerGuard {
         String body = INTERFACE_BODY.get(key);
         return replayBody(body == null || body.isEmpty()
                 ? defaultBody(classify(INTERFACE_BODY.get(key))) : body);
+    }
+
+    /**
+     * 验证命中的后续处理说明：只说**已经知道的事实**。
+     * <p>早先这里固定写「验证弹窗自动处理，到期自动重试」，但实机上 CaptchaDialogUtil 无可构造方式、
+     * waitPageResult 未成功、rdsCaptchaHandle 返回 6 都出现过——自动处理并没有发生，
+     * 用户只看到一行「自动处理」，却不知道要自己去支付宝点一下。
+     */
+    private static String verifyFollowUpTip() {
+        switch (captchaAuto) {
+            case UNAVAILABLE:
+                return "自动过验证当前不可用（" + captchaAutoReason
+                        + "），请在支付宝内手动完成验证，完成后自动恢复";
+            case READY:
+                return "验证已在支付宝内自动完成，到期自动重试";
+            default:
+                return "该接口到期自动重试";
+        }
+    }
+
+    /**
+     * 该接口当前是否被「非网络类」冷却拦着（验证 / 限流 / 繁忙 / 不支持 rpc）。
+     * <p>网络恢复重试前用它判断：这些冷却与断网无关，唤醒网络再发一次照样会被回放拦下，
+     * 日志里就会出现「网络已恢复，重试请求」紧跟「接口冷却…本次不发请求」的误导序列。
+     */
+    public static boolean hasNonNetworkCooldown(String method, String requestData) {
+        loadPersistedInterfaces();
+        String name = normalize(method);
+        long now = System.currentTimeMillis();
+        String key = activeKey(name, requestData, now);
+        if (key == null) {
+            return false;
+        }
+        return classify(INTERFACE_BODY.get(key)) != Kind.NETWORK;
     }
 
     /**

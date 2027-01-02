@@ -3396,11 +3396,26 @@ public class AntOrchard extends ModelTask {
                 TaskAlternative.markVerifiedToday(taskId);
                 return "finishTask";
             }
+            // 兜底只针对「首选接口被拒」（不支持调用 / 任务未配置）这一种预期形态：
+            // 其余结果（验证、限流、繁忙、断网、本地冷却回放）说明这次请求根本没被服务端正常处理，
+            // 再打一遍兜底接口只会让请求量翻倍、抬高风控概率，也容易把冷却中的任务错误拉黑。
+            if (!expectedFail) {
+                Log.i("肥料任务⏸[" + taskTitle + "]#首选=" + finishCode
+                        + (ServerGuard.isReplay(finishResponse) ? "#本地冷却回放" : "#非预期拒绝")
+                        + "，本轮不打兜底、不判定");
+                return null;
+            }
             JSONObject doFarmResponse = new JSONObject(AntOrchardRpcCall.doFarmTask(taskId, sceneCode));
             if (MessageUtil.checkSuccess(TAG, doFarmResponse)) {
                 // 兜底直接成功：同样打当日标记
                 TaskAlternative.markVerifiedToday(taskId);
                 return "doFarmTask";
+            }
+            if (ServerGuard.isReplay(doFarmResponse)) {
+                // 兜底被本地冷却拦下：请求没有发到服务端，没有任何服务端结论，
+                // 既不能当成功，也不能交给同轮核对去拉黑（否则冷却期的任务会被永久拉黑）
+                Log.i("肥料任务⏸[" + taskTitle + "]#首选=" + finishCode + "#兜底被本地冷却拦截，本轮不判定");
+                return null;
             }
             // 400000040 可能已被另一种实现方案做成，不拉黑、记 pending 交给列表核对；其它错误码=真做不了，照常拉黑
             if (!MessageUtil.isUnsupportedRpc(finishResponse)) {

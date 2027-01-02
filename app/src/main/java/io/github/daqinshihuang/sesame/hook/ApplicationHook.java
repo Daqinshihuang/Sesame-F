@@ -3166,16 +3166,23 @@ public class ApplicationHook {
             Log.err(TAG, "RPC请求异常#已降级为失败响应:" + method, t);
             return RPC_BRIDGE_ERROR_RESPONSE;
         }
-        if (isNetworkUnavailableResponse(response) && recoverNetworkDuringRun(method)) {
-            bridge = rpcBridge;
-            if (bridge == null) {
-                return RPC_NOT_READY_RESPONSE;
-            }
-            try {
-                response = bridge.requestString(method, data, relation, tryCount, retryInterval);
-            } catch (Throwable t) {
-                Log.err(TAG, "RPC重试异常#已降级为失败响应:" + method, t);
-                return RPC_BRIDGE_ERROR_RESPONSE;
+        if (isNetworkUnavailableResponse(response)) {
+            // 该接口仍在验证/限流/繁忙冷却里时，这条「网络不可用」只是本地冷却回放：
+            // 唤醒网络再发一次照样被回放拦下，日志会出现「网络已恢复，重试请求」紧跟
+            // 「接口冷却…本次不发请求」的误导序列，这里直接交给调用方按失败处理。
+            if (io.github.daqinshihuang.sesame.util.ServerGuard.hasNonNetworkCooldown(method, data)) {
+                Log.i("网络不可用，但该接口仍在验证/限流冷却中，本次不做网络恢复重试：" + method);
+            } else if (recoverNetworkDuringRun(method)) {
+                bridge = rpcBridge;
+                if (bridge == null) {
+                    return RPC_NOT_READY_RESPONSE;
+                }
+                try {
+                    response = bridge.requestString(method, data, relation, tryCount, retryInterval);
+                } catch (Throwable t) {
+                    Log.err(TAG, "RPC重试异常#已降级为失败响应:" + method, t);
+                    return RPC_BRIDGE_ERROR_RESPONSE;
+                }
             }
         }
         if (response == null || response.trim().isEmpty()) {

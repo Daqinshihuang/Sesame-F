@@ -760,6 +760,9 @@ public final class PuzzleCaptchaHook {
                         Object result = param.getResult();
                         if (param.getThrowable() != null || !Boolean.TRUE.equals(result)) {
                             Log.i(TAG, "waitPageResult 未成功，执行解锁恢复");
+                            // 验证页最终没有回报成功：自动过验证在当前环境没跑通，
+                            // 冷却文案据此提示用户手动完成，而不是继续写「自动处理」
+                            ServerGuard.noteCaptchaAuto(false, "验证页结果未成功");
                             recoverCaptchaState();
                         }
                     }
@@ -821,6 +824,7 @@ public final class PuzzleCaptchaHook {
                     int code = result instanceof Number ? ((Number) result).intValue() : -1;
                     if (param.getThrowable() != null || code == 5 || code == 6) {
                         Log.i(TAG, "rdsCaptchaHandle 返回 " + code + "，执行解锁恢复");
+                        ServerGuard.noteCaptchaAuto(false, "rdsCaptchaHandle=" + code);
                         recoverCaptchaState();
                     }
                 }
@@ -863,6 +867,7 @@ public final class PuzzleCaptchaHook {
                     if (!hasUsableCreation(sDialogUtilClass)) {
                         // 保留原验证页面时同样不能提前回报失败。
                         Log.i(TAG, "CaptchaDialogUtil 无可构造方式，保留原验证页面");
+                        ServerGuard.noteCaptchaAuto(false, "CaptchaDialogUtil 无可构造方式");
                         return;
                     }
                     param.setResult(null);
@@ -1276,6 +1281,7 @@ public final class PuzzleCaptchaHook {
         }
         Log.i(TAG, "自动验证不支持当前弹窗结构，保留弹窗等待手动验证: " + tips);
         Log.record("拼图验证⚠️ 无自动验证能力，需手动完成");
+        ServerGuard.noteCaptchaAuto(false, "当前弹窗无自动验证能力");
         Toast.show("自动验证不支持此验证类型，请手动完成", true);
     }
 
@@ -1831,6 +1837,7 @@ public final class PuzzleCaptchaHook {
         Log.i(TAG, message);
         Log.record("拼图验证" + (success ? "✅成功" : "❌失败"));
         Log.record("拼图验证" + (success ? "✅成功" : "❌失败"));
+        ServerGuard.noteCaptchaAuto(success, success ? "自动验证成功" : "自动验证失败");
         Toast.show(message, true);
     }
 
