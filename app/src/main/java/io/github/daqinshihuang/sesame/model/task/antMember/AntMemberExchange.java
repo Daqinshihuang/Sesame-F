@@ -1245,8 +1245,12 @@ public class AntMemberExchange {
             }
             String skuId = pickSkuId(jo);
             if (skuId.isEmpty()) {
-                Log.i(TAG, "[" + name + "] 未取到 skuId，详情响应=" + (jo.toString().length() > 800 ? jo.toString().substring(0, 800) + "..." : jo.toString()));
-                return 0;
+                // 详情接口只按 benefitId 查询，多数混合支付商品回包里根本没有 sku 列表
+                // （实测只有 benefitDetail 主体，甚至回 PARAM_ILLEGAL），
+                // 此时不再直接放弃：LinkMall 商品页允许只带 itemId，规格在收银台里选。
+                Log.i(TAG, "[" + name + "] 详情未给 skuId，改按 itemId 打开商品页；详情键=" + keyTree(jo));
+            } else {
+                Log.i(TAG, "[" + name + "] 混合支付 skuId=" + skuId);
             }
             if (!launchScheme(createAliyunLink(itemId, skuId, point))) {
                 Log.i(TAG, "[" + name + "] 混合支付收银台调起失败");
@@ -1304,10 +1308,50 @@ public class AntMemberExchange {
         return "";
     }
 
-    /** 构造官方 LinkMall 混合支付链接。 */
+    /**
+     * 把响应压成「键路径」串写日志：只列键名与容器类型，不带具体值。
+     * 之前的做法是截断前 800 字原文，sku 段在后面反而永远看不到。
+     */
+    private static String keyTree(Object node) {
+        StringBuilder sb = new StringBuilder();
+        appendKeys(node, "", sb, 0);
+        return sb.length() > 600 ? sb.substring(0, 600) + "..." : sb.toString();
+    }
+
+    private static void appendKeys(Object node, String prefix, StringBuilder sb, int depth) {
+        if (node == null || depth > 2 || sb.length() > 600) {
+            return;
+        }
+        if (node instanceof org.json.JSONObject) {
+            org.json.JSONObject jo = (org.json.JSONObject) node;
+            for (java.util.Iterator<String> it = jo.keys(); it.hasNext(); ) {
+                String key = it.next();
+                Object value = jo.opt(key);
+                if (value instanceof org.json.JSONObject) {
+                    sb.append(prefix).append(key).append("{} ");
+                    appendKeys(value, prefix + key + ".", sb, depth + 1);
+                } else if (value instanceof org.json.JSONArray) {
+                    org.json.JSONArray arr = (org.json.JSONArray) value;
+                    sb.append(prefix).append(key).append("[").append(arr.length()).append("] ");
+                    if (arr.length() > 0) {
+                        appendKeys(arr.opt(0), prefix + key + "[0].", sb, depth + 1);
+                    }
+                } else {
+                    sb.append(prefix).append(key).append(" ");
+                }
+            }
+        }
+    }
+
+    /** 构造官方 LinkMall 混合支付链接。skuId 为空时只带 itemId，规格交给收银台选。 */
     private static String createAliyunLink(String itemId, String skuId, int point) {
         try {
-            String orderItems = URLEncoder.encode("[{\"itemId\":\"" + itemId.trim() + "\",\"skuId\":\"" + skuId.trim() + "\",\"number\":1}]", "UTF-8");
+            String id = itemId.trim();
+            String sku = skuId == null ? "" : skuId.trim();
+            String orderItem = "{\"itemId\":\"" + id + "\""
+                    + (sku.isEmpty() ? "" : ",\"skuId\":\"" + sku + "\"")
+                    + ",\"number\":1}";
+            String orderItems = URLEncoder.encode("[" + orderItem + "]", "UTF-8");
             String lmPages = "https://pages.tmall.com/wow/wt/act/lm-pages?" + ("wh_page=buy&orderItems=" + orderItems + "&verifyPoint=" + point + "&env=");
             String goToUrl = "https://pages.tmall.com/wow/z/wt/act/alipay-login?goToUrl=" + URLEncoder.encode(lmPages, "UTF-8");
             return "alipays://platformapi/startapp?appId=20000067&backBehavior=back&showOptionMenu=NO&url=" + URLEncoder.encode(goToUrl, "UTF-8");
