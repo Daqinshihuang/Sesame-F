@@ -86,6 +86,42 @@ public class MemberBenefitIdMap {
         return parseGrabHour(old) > 0 ? old : grabHour;
     }
 
+    /**
+     * 把从活动/商品文案里识别到的开抢整点合并进详情行，不覆盖已有场次。
+     *
+     * <p>服务端已不再稳定返回 grabHour，限时抢购入口的名称/标题里往往还带着「10点 / 20点」。
+     * 合并后 UI 的 10/20 点筛选、预热候选的场次匹配都能正确使用这些新抓到的商品。
+     */
+    public static void mergeGrabHours(String benefitId, String detectedHours) {
+        if (benefitId == null || benefitId.isEmpty()
+                || detectedHours == null || detectedHours.trim().isEmpty()) {
+            return;
+        }
+        String detail = DETAIL_STORE.get(benefitId);
+        if (detail == null || detail.isEmpty()) {
+            return;
+        }
+        String[] parts = detail.split("\\|", -1);
+        String[] full = new String[6];
+        for (int i = 0; i < full.length; i++) {
+            full[i] = i < parts.length ? parts[i] : "";
+        }
+        String merged = io.github.daqinshihuang.sesame.model.task.antMember.MemberCrawlPolicy
+                .mergeHours(full[4], detectedHours);
+        if (merged.isEmpty() || merged.equals(full[4])) {
+            return;
+        }
+        full[4] = merged;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < full.length; i++) {
+            if (i > 0) {
+                sb.append(SEP);
+            }
+            sb.append(safe(full[i]));
+        }
+        DETAIL_STORE.add(benefitId, sb.toString());
+    }
+
     private static int parseGrabHour(String raw) {
         try {
             return Integer.parseInt(String.valueOf(raw).trim());

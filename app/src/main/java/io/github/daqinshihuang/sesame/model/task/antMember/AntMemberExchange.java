@@ -52,7 +52,16 @@ public class AntMemberExchange {
      * 跨入口不共享残留的熔断状态。
      */
     private static final MemberRequestGate GATE = new MemberRequestGate("memberExchange",
-            new MemberActionPacer(240, 350L, 250L, 5), new MemberLoopGuard(240, 12, 6, 5, 5),
+            new MemberActionPacer(240, 350L, 250L, 12), new MemberLoopGuard(240, 12, 6, 12, 5),
+            BaseAntMember::consumeBudget);
+
+    /**
+     * 限时抢购定向抓取专用闸门：与兑换/库存刷新隔离，节拍更轻、连续失败阈值更宽。
+     * <p>原普通闸门连续 5 次空响应就熔断，一次拉库还没走到「限时抢购补充 / 搜索补充」
+     * 就提前收手，是 10/20 点活动商品刷不出来的原因之一。
+     */
+    private static final MemberRequestGate CRAWL_GATE = new MemberRequestGate("memberExchangeCrawl",
+            new MemberActionPacer(600, 80L, 40L, 15), new MemberLoopGuard(600, 20, 8, 15, 8),
             BaseAntMember::consumeBudget);
 
     /**
@@ -272,6 +281,29 @@ public class AntMemberExchange {
     }
 
     /**
+     * 限时抢购定向抓取专用门控：只受 CRAWL_GATE 的节拍、轮内上限、熔断与每日预算约束，
+     * 不让普通兑换路径的熔断状态把活动商品抓取一起停掉。
+     */
+    private static String crawlRpc(String category, String key, int maxAttempts, Supplier<String> call) {
+        if (CRAWL_GATE.isStopped() || !CRAWL_GATE.tryRequest(key, maxAttempts)
+                || !CRAWL_GATE.consumeBudget(category)) {
+            return null;
+        }
+        String raw;
+        try {
+            raw = call.get();
+        } catch (Throwable t) {
+            Log.err(TAG, "crawlRpc[" + key + "] err:", t);
+            CRAWL_GATE.record(MemberResultPolicy.Outcome.RETRYABLE);
+            CRAWL_GATE.sleep();
+            return null;
+        }
+        CRAWL_GATE.record(parse(raw));
+        CRAWL_GATE.sleep();
+        return raw;
+    }
+
+    /**
      * 兑换/秒杀类单品动作的结果登记：无货 / 下架 / 上限按「该商品已结束」处理（不记失败、
      * 不熔断整轮），风控与繁忙照常熔断，瞬时失败计连续失败。
      */
@@ -368,6 +400,7 @@ public class AntMemberExchange {
     public static void fetchDynamicBenefits() {
         try {
             GATE.beginRound();
+            CRAWL_GATE.beginRound();
             String userId = UserIdMap.getCurrentUid();
             Set<String> crawled = new LinkedHashSet<>();
             crawlSeen.clear();
@@ -399,6 +432,15 @@ public class AntMemberExchange {
                     JSONArray deliveryIdList = navi.optJSONArray("deliveryIdList");
                     JSONArray customFilters = navi.optJSONObject("filterConfig") != null
                             ? navi.optJSONObject("filterConfig").optJSONArray("customFilters") : null;
+                    String naviTitle = navi.optString("naviName",
+                            navi.optString("name", navi.optString("title", "")));
+                    boolean limitedChannel = MemberCrawlPolicy.isLimitedSaleText(naviTitle)
+                            || MemberCrawlPolicy.isLimitedSaleText(naviCode);
+                    String naviHours = MemberCrawlPolicy.parseHoursFromText(naviTitle);
+                    if (limitedChannel) {
+                        Log.i(TAG, "发现限时抢购导航[" + naviTitle + "] naviCode=" + naviCode
+                                + (naviHours.isEmpty() ? "" : " 场次=" + naviHours));
+                    }
 
                     // 1.1 专区 + 闪蝶
                     if (deliveryIdList != null) {
@@ -431,8 +473,43 @@ public class AntMemberExchange {
                             if (GATE.isStopped()) {
                                 break;
                             }
-                            int shandieAdded = crawlShandieZoneByDeliveryId(deliveryId, 5);
+                            int shandieAdded = crawlShandieZoneByDeliveryId(deliveryId,
+                                    MemberCrawlPolicy.crawlPages("shandie"));
                             Log.i(TAG, "专区 deliveryId=" + deliveryId + " 收录 " + (zoneAdded + shandieAdded) + " 件");
+                        }
+                    }
+
+                    // 1.1b 导航里的 topIds 活动位：限时抢购商品常挂在顶位而非普通分类流
+                    JSONArray topIds = navi.optJSONArray("topIds");
+                    if (topIds != null && topIds.length() > 0 && !CRAWL_GATE.isStopped()) {
+                        List<String> topIdList = new ArrayList<>();
+                        for (int t = 0; t < topIds.length(); t++) {
+                            String topId = topIds.optString(t);
+                            if (!topId.isEmpty()) {
+                                topIdList.add(topId);
+                            }
+                        }
+                        if (!topIdList.isEmpty()) {
+                            try {
+                                JSONObject jo = parse(crawlRpc(MemberActionBudget.CAT_EXCHANGE_BROWSE,
+                                        "topIds:" + naviCode, 4,
+                                        () -> AntMemberRpcCall.queryShandieEntityList(
+                                                null, null, topIdList, 1, 50)));
+                                if (jo != null) {
+                                    JSONArray benefits = jo.optJSONArray("benefits");
+                                    if (benefits != null) {
+                                        for (int b = 0; b < benefits.length(); b++) {
+                                            JSONObject item = benefits.optJSONObject(b);
+                                            parseAndAddBenefitObject(item);
+                                            if (!naviHours.isEmpty() && item != null) {
+                                                stampActivityHours(item, naviHours);
+                                            }
+                                        }
+                                    }
+                                }
+                            } catch (Throwable t) {
+                                Log.err(TAG, "导航 topIds 活动位 err naviCode=" + naviCode, t);
+                            }
                         }
                     }
 
@@ -455,19 +532,34 @@ public class AntMemberExchange {
                             final int minPoint = pointMin;
                             final int maxPoint = pointMax;
                             try {
-                                JSONObject jo = parse(rpc(MemberActionBudget.CAT_EXCHANGE_BROWSE,
-                                        "filter:" + naviCodeValue + ":" + minPoint + ":" + maxPoint, 4,
-                                        () -> AntMemberRpcCall.queryIndexNaviBenefitFlowV2(
-                                                naviCodeValue, true, minPoint, maxPoint, 1, 30)));
-                                if (jo != null) {
+                                int maxPages = MemberCrawlPolicy.crawlPages("filter");
+                                for (int page = 1; page <= maxPages; page++) {
+                                    if (GATE.isStopped()) {
+                                        break;
+                                    }
+                                    final int pageNum = page;
+                                    JSONObject jo = parse(rpc(MemberActionBudget.CAT_EXCHANGE_BROWSE,
+                                            "filter:" + naviCodeValue + ":" + minPoint + ":" + maxPoint
+                                                    + ":" + pageNum, 4,
+                                            () -> AntMemberRpcCall.queryIndexNaviBenefitFlowV2(
+                                                    naviCodeValue, true, minPoint, maxPoint, pageNum, 30)));
+                                    if (jo == null) {
+                                        break;
+                                    }
                                     JSONArray list = jo.optJSONArray("entityInfoList");
                                     if (list != null) {
                                         for (int e = 0; e < list.length(); e++) {
                                             JSONObject entity = list.optJSONObject(e);
                                             if (entity != null) {
                                                 parseAndAddBenefitObject(entity);
+                                                if (!naviHours.isEmpty()) {
+                                                    stampActivityHours(entity, naviHours);
+                                                }
                                             }
                                         }
+                                    }
+                                    if (jo.optInt("nextPageNum", 0) <= pageNum) {
+                                        break;
                                     }
                                 }
                             } catch (Throwable t) {
@@ -476,8 +568,8 @@ public class AntMemberExchange {
                         }
                     }
 
-                    // 1.3 各分类全积分流（前 2 页）
-                    for (int page = 1; page <= 2; page++) {
+                    // 1.3 各分类全积分流：翻深到 5 页，限量商品常被推荐排序挤到后面
+                    for (int page = 1; page <= MemberCrawlPolicy.crawlPages("flow"); page++) {
                         if (GATE.isStopped()) {
                             break;
                         }
@@ -497,10 +589,14 @@ public class AntMemberExchange {
                                     JSONObject entity = list.optJSONObject(e);
                                     if (entity != null) {
                                         parseAndAddBenefitObject(entity);
+                                        if (!naviHours.isEmpty()) {
+                                            stampActivityHours(entity, naviHours);
+                                        }
                                     }
                                 }
                             }
-                            if (jo.optInt("nextPageNum", 0) == 0) {
+                            int next = jo.optInt("nextPageNum", 0);
+                            if (next <= pageNum || next == 0) {
                                 break;
                             }
                         } catch (Throwable t) {
@@ -543,7 +639,8 @@ public class AntMemberExchange {
                     break;
                 }
                 try {
-                    int added = crawlShandieZoneByDeliveryId(deliveryId, 5);
+                    int added = crawlShandieZoneByDeliveryId(deliveryId,
+                            MemberCrawlPolicy.crawlPages("shandie"));
                     if (added > 0) {
                         Log.i(TAG, "天天兑宝贝专区 " + deliveryId + " 收录 " + added + " 件");
                     }
@@ -644,9 +741,51 @@ public class AntMemberExchange {
                 Log.i(TAG, "搜索频道补充收录 " + searchAdded + " 件");
             }
 
+            // 7) 限时抢购定向搜索：10/20 点活动商品常只在活动频道或搜索里出现，
+            //    不在常规推荐流前几页，更不能依赖写死的历史 ID
+            int limitedAdded = 0;
+            for (String keyword : MemberCrawlPolicy.limitedSaleKeywords()) {
+                if (CRAWL_GATE.isStopped()) {
+                    break;
+                }
+                try {
+                    JSONObject jo = parse(crawlRpc(MemberActionBudget.CAT_EXCHANGE_SEARCH,
+                            "limitedSearch:" + keyword, 4,
+                            () -> AntMemberRpcCall.searchMemberBenefit(keyword, 1, 40)));
+                    JSONArray list = jo == null ? null : jo.optJSONArray("entityInfoList");
+                    if (list != null) {
+                        for (int i = 0; i < list.length(); i++) {
+                            JSONObject entity = list.optJSONObject(i);
+                            JSONObject benefitInfo = entity == null ? null : entity.optJSONObject("benefitInfo");
+                            if (benefitInfo == null) {
+                                benefitInfo = entity;
+                            }
+                            if (benefitInfo == null) {
+                                continue;
+                            }
+                            int before = MemberBenefitIdMap.getMap().size();
+                            parseAndAddBenefitObject(benefitInfo);
+                            limitedAdded += MemberBenefitIdMap.getMap().size() - before;
+                            String name = benefitInfo.optString("name",
+                                    benefitInfo.optString("displayName", ""));
+                            String hours = MemberCrawlPolicy.parseHoursFromText(name);
+                            if (!hours.isEmpty()) {
+                                MemberBenefitIdMap.mergeGrabHours(
+                                        benefitInfo.optString("benefitId"), hours);
+                            }
+                        }
+                    }
+                } catch (Throwable t) {
+                    Log.err(TAG, "限时抢购搜索补充 err " + keyword, t);
+                }
+            }
+            if (limitedAdded > 0) {
+                Log.i(TAG, "限时抢购定向搜索收录 " + limitedAdded + " 件");
+            }
+
             MemberBenefitIdMap.save(userId);
             persistOnlineSnapshot();
-            Log.i(TAG, (GATE.isStopped() ? "拉库提前结束（闸门熔断），累计权益 "
+            Log.i(TAG, (GATE.isStopped() || CRAWL_GATE.isStopped() ? "拉库提前结束（闸门熔断），累计权益 "
                     : "拉库完成，累计权益 ") + MemberBenefitIdMap.getMap().size());
         } catch (Throwable t) {
             Log.err(TAG, "fetchDynamicBenefits err:", t);
@@ -949,8 +1088,28 @@ public class AntMemberExchange {
                 yuan = benefitInfo.optString("yuan", benefitInfo.optString("cash", benefitInfo.optString("price", "")));
             }
             MemberBenefitIdMap.addBenefitDetail(benefitId, name, itemId, strategyType, point, yuan, grabHour, extractPicUrl(benefitInfo));
+            // 服务端已不再稳定返回 grabHour，展示名里的「10点 / 20点」是识别场次的重要线索
+            String hours = MemberCrawlPolicy.parseHoursFromText(name);
+            if (!hours.isEmpty()) {
+                MemberBenefitIdMap.mergeGrabHours(benefitId, hours);
+            }
         } catch (Throwable t) {
             Log.err(TAG, "addBenefitFromInfo err:", t);
+        }
+    }
+
+    /** 把活动入口识别到的开抢整点合并进商品详情，供 10/20 点筛选与秒杀候选使用。 */
+    private static void stampActivityHours(JSONObject obj, String hours) {
+        if (obj == null || hours == null || hours.isEmpty()) {
+            return;
+        }
+        JSONObject info = obj.optJSONObject("benefitInfo");
+        if (info == null) {
+            info = obj;
+        }
+        String benefitId = info.optString("benefitId", "");
+        if (!benefitId.isEmpty()) {
+            MemberBenefitIdMap.mergeGrabHours(benefitId, hours);
         }
     }
 
@@ -1614,9 +1773,12 @@ public class AntMemberExchange {
     /** 「10点/20点开抢」页点拉取：全量刷新权益库，App 侧随后从 MemberBenefitIdMap 重新渲染列表。 */
     public static void refreshGrabList() {
         try {
+            int before = MemberBenefitIdMap.getMap().size();
             fetchDynamicBenefits();
             MemberBenefitIdMap.save(UserIdMap.getCurrentUid());
-            Log.record("会员兑换📋商品列表已刷新#" + MemberBenefitIdMap.getMap().size() + "件权益");
+            int added = Math.max(0, MemberBenefitIdMap.getMap().size() - before);
+            Log.record("会员兑换📋商品列表已刷新#新增" + added + "件#累计"
+                    + MemberBenefitIdMap.getMap().size() + "件权益");
         } catch (Throwable t) {
             Log.err(TAG, "refreshGrabList err:", t);
         }

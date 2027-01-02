@@ -379,6 +379,12 @@ public class AntMember extends BaseAntMember {
                     flagDay("MemberTask::memberPointExchangeBenefitDone");
                 }
             }
+            // 10/20 点限量商品往往在活动开始前才投放：场次前 1 小时与本小时各补拉一次，
+            // 避免「每天只拉一次、活动还没上架就整天错过」
+            if (memberPointExchangeSecKill.getValue()) {
+                refreshLimitedSaleLibraryBeforeHour(10);
+                refreshLimitedSaleLibraryBeforeHour(20);
+            }
             AntMemberExchange.scheduleSecKill(this, AntMemberExchange.secKillTimesFor(this), memberPointExchangeSecKill.getValue());
             if (collectSesame.getValue()) {
                 CheckInTaskRpcManager();
@@ -2983,6 +2989,22 @@ public class AntMember extends BaseAntMember {
         catch (Throwable t) {
             Log.err(TAG, "refreshPointBenefitLibrary err:", t);
             return false;
+        }
+    }
+
+    /** 10/20 点限量场次前补拉一次权益库：每个场次每天只补一次，不在窗口内不产生任何 RPC。 */
+    private void refreshLimitedSaleLibraryBeforeHour(int hour) {
+        String flag = "MemberTask::memberPointExchangeLimitedCrawl:" + hour;
+        if (hasFlag(flag)) {
+            return;
+        }
+        int nowHour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
+        if (!MemberCrawlPolicy.inRefreshWindow(nowHour, hour)) {
+            return;
+        }
+        if (refreshPointBenefitLibrary()) {
+            flagDay(flag);
+            Log.record("会员兑换📋" + hour + "点限量场次补拉完成");
         }
     }
 

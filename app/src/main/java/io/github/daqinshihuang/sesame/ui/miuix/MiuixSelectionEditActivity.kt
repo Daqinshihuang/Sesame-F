@@ -252,17 +252,27 @@ fun SelectionEditContent(
         val previous = withContext(Dispatchers.IO) {
             FileUtil.getMemberBenefitIdMapFile(userId ?: "")?.lastModified()
         }
+        val beforeSize = MemberBenefitIdMap.getMap().size
         repeat(12) {
             delay(1000)
-            val updated = withContext(Dispatchers.IO) {
+            val snapshot = withContext(Dispatchers.IO) {
                 val stamp = FileUtil.getMemberBenefitIdMapFile(userId ?: "")?.lastModified()
-                if (stamp == previous && it != 11) null else {
+                val changed = stamp != previous
+                if (!changed && it != 11) {
+                    null
+                } else {
                     MemberBenefitIdMap.load(userId ?: "")
-                    MemberBenefit.getAllList()
+                    changed to MemberBenefit.getAllList()
                 }
             }
-            if (updated != null) {
-                refreshed = updated
+            if (snapshot != null) {
+                refreshed = snapshot.second
+                val added = (MemberBenefitIdMap.getMap().size - beforeSize).coerceAtLeast(0)
+                ToastUtil.show(
+                    activity,
+                    if (snapshot.first) "权益库已更新：新增 $added 件，共 ${MemberBenefitIdMap.getMap().size} 件"
+                    else "本轮未拉到新权益（可能限流或未到活动放量时间）"
+                )
                 return@LaunchedEffect
             }
         }
