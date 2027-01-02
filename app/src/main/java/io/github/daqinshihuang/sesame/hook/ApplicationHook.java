@@ -94,6 +94,7 @@ import io.github.daqinshihuang.sesame.util.NetworkUtil;
 import io.github.daqinshihuang.sesame.util.NotificationUtil;
 import io.github.daqinshihuang.sesame.util.PermissionUtil;
 import io.github.daqinshihuang.sesame.util.RunGeneration;
+import io.github.daqinshihuang.sesame.util.ServerGuard;
 import io.github.daqinshihuang.sesame.util.Statistics;
 import io.github.daqinshihuang.sesame.util.Status;
 import io.github.daqinshihuang.sesame.util.StringUtil;
@@ -3141,6 +3142,20 @@ public class ApplicationHook {
         }
     }
 
+    /**
+     * 网络不可用后的恢复判断，字符串/对象/原样信封三个入口共用。
+     * <p>该接口仍在验证/限流/繁忙/不支持 rpc 冷却里时，这条「网络不可用」只是本地冷却回放：
+     * 唤醒网络再发一次照样被回放拦下，日志会出现「网络已恢复，重试请求」紧跟
+     * 「接口冷却…本次不发请求」的误导序列，这里直接交给调用方按失败处理。
+     */
+    private static boolean recoverNetworkAfterGuard(String method, String requestData) {
+        if (ServerGuard.hasNonNetworkCooldown(method, requestData)) {
+            Log.i("网络不可用，但该接口仍在验证/限流冷却中，本次不做网络恢复重试：" + method);
+            return false;
+        }
+        return recoverNetworkDuringRun(method);
+    }
+
     private static final String RPC_NOT_READY_RESPONSE = "{\"success\":false,\"code\":\"RPC_NOT_READY\","
             + "\"resultCode\":\"RPC_NOT_READY\",\"resultDesc\":\"RPC尚未就绪，已跳过本次请求\","
             + "\"errorMessage\":\"RPC尚未就绪，已跳过本次请求\",\"retryable\":true}";
@@ -3167,12 +3182,7 @@ public class ApplicationHook {
             return RPC_BRIDGE_ERROR_RESPONSE;
         }
         if (isNetworkUnavailableResponse(response)) {
-            // 该接口仍在验证/限流/繁忙冷却里时，这条「网络不可用」只是本地冷却回放：
-            // 唤醒网络再发一次照样被回放拦下，日志会出现「网络已恢复，重试请求」紧跟
-            // 「接口冷却…本次不发请求」的误导序列，这里直接交给调用方按失败处理。
-            if (io.github.daqinshihuang.sesame.util.ServerGuard.hasNonNetworkCooldown(method, data)) {
-                Log.i("网络不可用，但该接口仍在验证/限流冷却中，本次不做网络恢复重试：" + method);
-            } else if (recoverNetworkDuringRun(method)) {
+            if (recoverNetworkAfterGuard(method, data)) {
                 bridge = rpcBridge;
                 if (bridge == null) {
                     return RPC_NOT_READY_RESPONSE;
@@ -3209,7 +3219,7 @@ public class ApplicationHook {
             return bridgeErrorEntity(request);
         }
         if (entity != null && isNetworkUnavailableResponse(entity.getResponseString())
-                && recoverNetworkDuringRun(request.getRequestMethod())) {
+                && recoverNetworkAfterGuard(request.getRequestMethod(), request.getRequestData())) {
             // 使用新实体重试，避免首次失败的 hasError/response 残留污染成功结果。
             bridge = rpcBridge;
             if (bridge == null) {
@@ -3316,7 +3326,7 @@ public class ApplicationHook {
             return RPC_NOT_READY_RESPONSE;
         }
         String response = bridge.requestRawEnvelope(method, envelopeJson);
-        if (isNetworkUnavailableResponse(response) && recoverNetworkDuringRun(method)) {
+        if (isNetworkUnavailableResponse(response) && recoverNetworkAfterGuard(method, envelopeJson)) {
             bridge = rpcBridge;
             return bridge == null ? RPC_NOT_READY_RESPONSE : bridge.requestRawEnvelope(method, envelopeJson);
         }

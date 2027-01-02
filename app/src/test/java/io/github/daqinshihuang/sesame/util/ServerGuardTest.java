@@ -37,6 +37,16 @@ public class ServerGuardTest {
         bodies = (Map<String, String>) staticField("INTERFACE_BODY");
         until.clear();
         bodies.clear();
+        // 验证事件的进程级状态：保证用例之间不互相带证据
+        Field episode = ServerGuard.class.getDeclaredField("captchaEpisode");
+        episode.setAccessible(true);
+        episode.set(null, "");
+        Field auto = ServerGuard.class.getDeclaredField("captchaAuto");
+        auto.setAccessible(true);
+        auto.set(null, ServerGuard.CaptchaAuto.UNKNOWN);
+        Field reason = ServerGuard.class.getDeclaredField("captchaAutoReason");
+        reason.setAccessible(true);
+        reason.set(null, "");
     }
 
     @After
@@ -80,6 +90,37 @@ public class ServerGuardTest {
         assertTrue(ServerGuard.isReplay(new JSONObject(replay)));
         assertFalse(ServerGuard.isReplay(new JSONObject(BUSY)));
         assertFalse(BUSY.contains("serverGuardReplay"));
+    }
+
+    /**
+     * #54 追加复验：自动验证结果只能用在它自己那次验证上。
+     * <p>离线复现顺序：接口 A 记录自动验证成功 → 同一进程内接口 B 首次要求验证 →
+     * B 的文案却写「验证已在支付宝内自动完成」。
+     */
+    @Test
+    public void captchaResultDoesNotLeakToAnotherInterface() {
+        ServerGuard.beginVerifyEpisode("com.alipay.antfarm.finishTask");
+        ServerGuard.noteCaptchaAuto(true, "自动验证成功");
+
+        // 同一接口的下一次验证提示消费这次证据
+        assertTrue(ServerGuard.verifyFollowUpTip().contains("验证已在支付宝内自动完成"));
+        // 只消费一次：之后没有新证据就只说冷却
+        assertTrue(ServerGuard.verifyFollowUpTip().contains("该接口到期自动重试"));
+
+        // 换接口的首次验证：不得沿用 A 的成功结果，也不得沿用 A 的失败原因
+        ServerGuard.noteCaptchaAuto(false, "CaptchaDialogUtil 无可构造方式");
+        ServerGuard.beginVerifyEpisode("com.alipay.antfarm.doFarmTask");
+        String tip = ServerGuard.verifyFollowUpTip();
+        assertFalse(tip.contains("已在支付宝内自动完成"));
+        assertFalse(tip.contains("自动过验证当前不可用"));
+        assertTrue(tip.contains("该接口到期自动重试"));
+    }
+
+    /** 没有可关联的验证事件时，自动验证结果不写进文案（属于上一次验证，张冠李戴）。 */
+    @Test
+    public void captchaResultWithoutVerifyEpisodeIsIgnored() {
+        ServerGuard.noteCaptchaAuto(true, "自动验证成功");
+        assertFalse(ServerGuard.verifyFollowUpTip().contains("自动完成"));
     }
 
     private String activeKey(String requestData, long now) throws Exception {

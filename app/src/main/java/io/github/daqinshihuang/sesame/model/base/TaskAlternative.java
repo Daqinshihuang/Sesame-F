@@ -279,16 +279,26 @@ public final class TaskAlternative {
                 return null;
             }
             JSONObject doFarmJo = doFarmTask(bizKey, taskSceneCode, version, sceneCode, source);
-            // 本地冷却回放：请求根本没发出去，没有任何服务端结论。
-            // 这时登记进同轮核对，核对必然「仍未完成」，任务就会被自动拉黑——这是误伤。
+            // 以下三种都没有服务端结论，登记进同轮核对必然「仍未完成」→ 任务被自动拉黑，属于误伤：
+            // ① 本地冷却回放（请求根本没发出去）；② 本地请求闸门拒发/调用异常降级返回的空对象；
+            // ③ 接口首次就要求二次验证（风控挡住了请求，没有任何成败信息）。
             boolean replayed = ServerGuard.isReplay(doFarmJo);
-            if (!replayed && pending != null && taskId != null && !taskId.isEmpty()) {
+            boolean notSent = replayed || doFarmJo == null || doFarmJo.length() == 0;
+            boolean verifyBlocked = !notSent && ServerGuard.classify(doFarmJo) == ServerGuard.Kind.VERIFY;
+            if (!notSent && !verifyBlocked && pending != null && taskId != null && !taskId.isEmpty()) {
                 pending.put(taskId, taskTitle);
             }
-            String message = replayed
-                    ? logPrefix + "⏸未发送[" + taskTitle + "]#接口仍在验证/限流冷却中，本轮不判定，下一轮重试"
-                    : logPrefix + "🕓已触发[" + taskTitle + "]#响应=" + describe(doFarmJo)
-                            + "，结果以任务列表为准";
+            String message;
+            if (replayed) {
+                message = logPrefix + "⏸未发送[" + taskTitle + "]#接口仍在验证/限流冷却中，本轮不判定，下一轮重试";
+            } else if (notSent) {
+                message = logPrefix + "⏸未发送[" + taskTitle + "]#本地请求闸门未放行，本轮不判定，下一轮重试";
+            } else if (verifyBlocked) {
+                message = logPrefix + "⏸验证受阻[" + taskTitle + "]#接口要求二次验证，本轮跳过、保留冷却，不拉黑";
+            } else {
+                message = logPrefix + "🕓已触发[" + taskTitle + "]#响应=" + describe(doFarmJo)
+                        + "，结果以任务列表为准";
+            }
             if (sink != null) {
                 sink.log(message);
             } else {

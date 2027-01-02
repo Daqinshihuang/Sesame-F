@@ -3390,6 +3390,13 @@ public class AntOrchard extends ModelTask {
             // 首选接口对多数任务必然回错（400000040 不支持调用、400000001 任务未配置），属预期：
             // 静默判定，交给 doFarmTask 与列表核对；其它错误仍照常记录
             String finishCode = finishResponse.optString("code", "").trim();
+            // 本地冷却回放必须先判：回放会保留原错误码（含 400000040），按码判定就会被当成
+            // 「首选被拒」去打兜底接口，可这次请求根本没发出去，兜底同样会被冷却拦下
+            if (ServerGuard.isReplay(finishResponse)) {
+                Log.i("肥料任务⏸[" + taskTitle + "]#首选接口仍在冷却（本地回放 " + finishCode
+                        + "），本轮不打兜底、不判定");
+                return null;
+            }
             boolean expectedFail = MessageUtil.isUnsupportedRpc(finishResponse) || "400000001".equals(finishCode);
             if (!expectedFail && MessageUtil.checkSuccess(TAG, finishResponse)) {
                 // 首选直接成功：打当日标记，后续轮次不再重复上报（本轮连发在循环内照常进行）
@@ -3400,9 +3407,7 @@ public class AntOrchard extends ModelTask {
             // 其余结果（验证、限流、繁忙、断网、本地冷却回放）说明这次请求根本没被服务端正常处理，
             // 再打一遍兜底接口只会让请求量翻倍、抬高风控概率，也容易把冷却中的任务错误拉黑。
             if (!expectedFail) {
-                Log.i("肥料任务⏸[" + taskTitle + "]#首选=" + finishCode
-                        + (ServerGuard.isReplay(finishResponse) ? "#本地冷却回放" : "#非预期拒绝")
-                        + "，本轮不打兜底、不判定");
+                Log.i("肥料任务⏸[" + taskTitle + "]#首选=" + finishCode + "#非预期拒绝，本轮不打兜底、不判定");
                 return null;
             }
             JSONObject doFarmResponse = new JSONObject(AntOrchardRpcCall.doFarmTask(taskId, sceneCode));
@@ -3415,6 +3420,19 @@ public class AntOrchard extends ModelTask {
                 // 兜底被本地冷却拦下：请求没有发到服务端，没有任何服务端结论，
                 // 既不能当成功，也不能交给同轮核对去拉黑（否则冷却期的任务会被永久拉黑）
                 Log.i("肥料任务⏸[" + taskTitle + "]#首选=" + finishCode + "#兜底被本地冷却拦截，本轮不判定");
+                return null;
+            }
+            if (doFarmResponse.length() == 0) {
+                // 本地请求闸门拒发（或调用异常降级）时返回空对象：同样没有服务端结论
+                Log.i("肥料任务⏸[" + taskTitle + "]#首选=" + finishCode
+                        + "#兜底被本地请求闸门拦下（空应答），本轮不判定、不拉黑");
+                return null;
+            }
+            if (ServerGuard.classify(doFarmResponse) == ServerGuard.Kind.VERIFY) {
+                // 兜底首次就要求二次验证（如 errorNo=3 的混合样例）：请求被风控挡住，
+                // 登记 pending 会让同轮核对必然「仍未完成」→ 自动拉黑，属于误伤
+                Log.i("肥料任务⏸[" + taskTitle + "]#首选=" + finishCode
+                        + "#兜底要求二次验证，本轮跳过、保留冷却，不拉黑");
                 return null;
             }
             // 400000040 可能已被另一种实现方案做成，不拉黑、记 pending 交给列表核对；其它错误码=真做不了，照常拉黑

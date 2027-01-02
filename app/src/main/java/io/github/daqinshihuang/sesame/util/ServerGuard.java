@@ -114,6 +114,12 @@ public final class ServerGuard {
             "alipay.antmember.forest.h5.pagingQueryEnergyRecord",
             "alipay.antmember.forest.h5.collectEnergy"));
 
+    /**
+     * 一次验证事件的有效窗口：超过这个时间还没换接口也没新证据，就当作上一轮遗留。
+     * 与验证类接口冷却同量级，冷却期结束还没有结果说明这次验证已经不了了之。
+     */
+    private static final long CAPTCHA_EPISODE_TTL_MS = VERIFY_INTERFACE_MS;
+
     private static final long VERIFY_LOG_GAP_MS = 30 * 60_000L;
     private static final long THROTTLE_LOG_GAP_MS = 10 * 60_000L;
     private static final long BUSY_LOG_GAP_MS = 10 * 60_000L;
@@ -149,6 +155,13 @@ public final class ServerGuard {
     private static volatile CaptchaAuto captchaAuto = CaptchaAuto.UNKNOWN;
     /** 最近一次能力判定的证据（写进日志，便于对着实机排查） */
     private static volatile String captchaAutoReason = "";
+    /**
+     * 当前这次验证事件对应的接口：验证结果只有能关联到它时才写进文案。
+     * <p>早先这里只有进程级的一份结果，接口 A 自动验证成功后，同一进程里接口 B 的**首次**验证
+     * 也会提示「验证已在支付宝内自动完成」（#54 追加复验离线复现），属于张冠李戴。
+     */
+    private static volatile String captchaEpisode = "";
+    private static volatile long captchaEpisodeAt;
 
     private ServerGuard() {
     }
@@ -166,8 +179,34 @@ public final class ServerGuard {
      * @param available true=自动验证已成功过；false=当前版本/当前弹窗无法自动完成
      */
     public static void noteCaptchaAuto(boolean available, String reason) {
+        if (!hasOpenVerifyEpisode()) {
+            // 没有正在进行的验证事件：这条结果属于上一次验证，写进文案会张冠李戴
+            return;
+        }
         captchaAuto = available ? CaptchaAuto.READY : CaptchaAuto.UNAVAILABLE;
         captchaAutoReason = reason == null ? "" : reason;
+    }
+
+    /** 是否有仍然有效、可以承接自动验证结果的验证事件。 */
+    private static boolean hasOpenVerifyEpisode() {
+        return !captchaEpisode.isEmpty()
+                && System.currentTimeMillis() - captchaEpisodeAt <= CAPTCHA_EPISODE_TTL_MS;
+    }
+
+    /**
+     * 标记一次验证事件：换接口（或上一条已过期）就清掉旧证据，
+     * 避免接口 B 的首次验证沿用接口 A 的自动验证结果。
+     * <p>包内可见，供回归用例按「A 成功 → B 首次验证」的顺序复现。
+     */
+    static void beginVerifyEpisode(String method) {
+        long now = System.currentTimeMillis();
+        boolean sameEpisode = method.equals(captchaEpisode) && hasOpenVerifyEpisode();
+        if (!sameEpisode) {
+            captchaAuto = CaptchaAuto.UNKNOWN;
+            captchaAutoReason = "";
+        }
+        captchaEpisode = method;
+        captchaEpisodeAt = now;
     }
 
     /** 应答分类：只按错误码和固定文案，不看调用方上下文。 */
@@ -281,6 +320,8 @@ public final class ServerGuard {
         String body = jo == null ? null : jo.toString();
         switch (kind) {
             case VERIFY: {
+                // 新的验证事件：换接口时先作废旧证据，文案只反映这一次验证
+                beginVerifyEpisode(name);
                 int level = incStreak(name);
                 // 只停这一个接口，不动全局：收能量、好友主页等主链路继续跑
                 long cool = escalate(VERIFY_INTERFACE_MS, level, VERIFY_COOLDOWN_MAX_MS);
@@ -455,15 +496,21 @@ public final class ServerGuard {
     }
 
     /**
-     * 验证命中的后续处理说明：只说**已经知道的事实**。
+     * 验证命中的后续处理说明：只说**本次验证已经知道的事实**。
      * <p>早先这里固定写「验证弹窗自动处理，到期自动重试」，但实机上 CaptchaDialogUtil 无可构造方式、
      * waitPageResult 未成功、rdsCaptchaHandle 返回 6 都出现过——自动处理并没有发生，
      * 用户只看到一行「自动处理」，却不知道要自己去支付宝点一下。
+     * <p>证据只消费一次：读过就回到 {@code UNKNOWN}，后续没有新证据的验证只提示冷却。
+     * 包内可见，供回归用例直接断言文案。
      */
-    private static String verifyFollowUpTip() {
-        switch (captchaAuto) {
+    static String verifyFollowUpTip() {
+        CaptchaAuto state = captchaAuto;
+        String reason = captchaAutoReason;
+        captchaAuto = CaptchaAuto.UNKNOWN;
+        captchaAutoReason = "";
+        switch (state) {
             case UNAVAILABLE:
-                return "自动过验证当前不可用（" + captchaAutoReason
+                return "自动过验证当前不可用（" + reason
                         + "），请在支付宝内手动完成验证，完成后自动恢复";
             case READY:
                 return "验证已在支付宝内自动完成，到期自动重试";
