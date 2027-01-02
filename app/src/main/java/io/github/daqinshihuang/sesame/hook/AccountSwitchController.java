@@ -1463,7 +1463,14 @@ public final class AccountSwitchController {
             }
 
             boolean windowActive = AccountSwitchConfig.isSwitchWindowActive();
-            if (!windowActive && !AccountSwitchPolicy.canSwitchOutsideWindow(
+            /*
+             * 只在「确实要换账号」时才用锁定时段拦。
+             * 轮次收尾时目标会被改成常态保持账号，若当前账号本来就是常态保持账号，
+             * 这里没有切号动作；早先不加这个判断，时段外会每 60 秒拦一次并 return，
+             * 轮次收尾永远走不到「轮次等待」，账号被反复执行同一批每日任务。
+             */
+            boolean needsSwitch = !target.getUid().equals(currentUid);
+            if (!windowActive && needsSwitch && !AccountSwitchPolicy.canSwitchOutsideWindow(
                     currentUid, target.getUid(), config.getAccountSwitchFinalAccountUid())) {
                 // 锁定时段外只保持当前账号：不切号，也不打断正在跑的任务
                 Log.record("自动切号🔄️ 当前不在切号锁定时段 "
@@ -1471,7 +1478,7 @@ public final class AccountSwitchController {
                 nextAttemptAt = System.currentTimeMillis() + FAILED_RETRY_MILLIS;
                 return;
             }
-            if (!windowActive) {
+            if (!windowActive && needsSwitch) {
                 Log.record("自动切号🔄️ 当前不在切号锁定时段 "
                         + AccountSwitchConfig.getAccountSwitchLockWindow()
                         + " 内，放行切回常态保持账号");
