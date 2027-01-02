@@ -562,6 +562,26 @@ public final class TaskAlternative {
     }
 
     /**
+     * 厂商未适配的任务每天最多试几次：首轮一次、之后留一次补试
+     * （游戏中心索引/权益列表当天可能学到映射），再往后就只是重复打组件接口。
+     */
+    private static final int UNSUPPORTED_ATTEMPT_LIMIT = 2;
+
+    /** 占用一次「厂商未适配」的尝试额度；返回 false 表示当天已经没有额度。 */
+    private static boolean consumeUnsupportedAttempt(GameTask task) {
+        String key = "GameUnsupported::"
+                + MiniGameTaskListMap.key(task.name(), task.listTitle);
+        for (int i = 1; i <= UNSUPPORTED_ATTEMPT_LIMIT; i++) {
+            String flag = key + "#" + i;
+            if (!Boolean.TRUE.equals(Status.hasFlagToday(flag))) {
+                Status.flagToday(flag);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * 跳转链接模拟完成。
      *
      * <p>链接带 {@code appId} 时走游戏中心「无 UI 进入游戏」：
@@ -574,8 +594,9 @@ public final class TaskAlternative {
      * <p>注意第三方链接也可能带 {@code appId}（支付宝的跳转容器 {@code 20002133}），
      * 所以不能只看 appId 判断。
      *
-     * @return true 表示本次已实际进入游戏/第三方跳转（用于占用一次每日执行次数），
-     *         无论阶梯是否推进、厂商是否可上报；false 表示链接不完整、无法进入
+     * @return true 表示本次已实际发出厂商上报（黑名单任务按既定口径只做链接模拟也算），
+     *         需要占用一次每日执行次数；false 表示链接不完整、无法进入，
+     *         或厂商未适配因而根本没上报（不占次数，留给当天补做）
      */
     public static boolean completeByLink(GameTask task) {
         if (TaskAlternativeRequestGate.isStopped()) {
@@ -588,6 +609,19 @@ public final class TaskAlternative {
             String appId = urlParam(task.targetUrl, "appId");
             if (appId.isEmpty()) {
                 Log.i("游戏任务⏭️[" + task.name() + "]#跳转链接无 appId，无法模拟完成");
+                return false;
+            }
+            boolean vendorSupported = !task.skipVendorReport && MiniGameVendorReporter.supports(appId);
+            /*
+             * 厂商未适配：平台侧链接模拟只会进入游戏、不会上报任何行为，
+             * 重复进入纯粹是白打组件接口。当天最多试 {@link #UNSUPPORTED_ATTEMPT_LIMIT} 次
+             * （首轮一次 + 一次补试，等游戏中心索引当天学到映射后还能补），
+             * 超出的轮次直接跳过，也不占用每日执行次数。
+             */
+            if (!vendorSupported && !task.skipVendorReport && !consumeUnsupportedAttempt(task)) {
+                Log.i("游戏任务⏭️[" + task.name() + "]场景["
+                        + MessageUtil.getTaskListName(task.listTitle) + "]#厂商未适配[appId=" + appId
+                        + "]，今日已试 " + UNSUPPORTED_ATTEMPT_LIMIT + " 次，不再重复进入");
                 return false;
             }
             if (task.beforeGameLink != null && !isThirdPartyJumpTask(task)) {
@@ -657,7 +691,6 @@ public final class TaskAlternative {
             TaskAlternativeRequestGate.pause(500L);
             //4. 厂商侧登录+行为上报：游戏中心只记录「进入游戏」，游戏内进度必须由厂商服务器接收
             //    skipVendorReport=true（黑名单任务）时跳过，仅保留平台侧链接模拟+领奖+补量
-            boolean vendorSupported = !task.skipVendorReport && MiniGameVendorReporter.supports(appId);
             boolean vendorOk = false;
             if (vendorSupported) {
                 if (ladderActions == null) {
@@ -752,7 +785,9 @@ public final class TaskAlternative {
             //6. 游戏中心补量：首屏浏览任务 / 推荐游戏（每个场景每天一次）
             completeGameCenterExtras(sceneId, chInfo, task.listTitle);
             //进一次就计 1 次：推满、没进度可推、厂商未适配不能上报，都算一次执行
-            return true;
+            //厂商未适配（本期没有对应协议）时只有「进入游戏」、没有上报，
+            //计次会让该任务当天彻底失去补做机会，所以这种情形不占用每日执行次数。
+            return vendorSupported || task.skipVendorReport;
         } catch (Throwable t) {
             Log.i(TAG, "completeByLink err:");
             Log.printStackTrace(TAG, t);
