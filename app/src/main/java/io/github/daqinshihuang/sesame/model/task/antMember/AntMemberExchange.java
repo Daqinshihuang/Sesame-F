@@ -1047,6 +1047,20 @@ public class AntMemberExchange {
             }
             if (benefitId == null) {
                 Log.i(TAG, "[" + name + "] 搜索后仍未收录，跳过");
+                MemberExchangeStatusStore.record("name:" + name, name,
+                        MemberExchangeStatusStore.STATE_SKIPPED, "权益库未收录", "");
+                return 0;
+            }
+            String displayName = MemberBenefitIdMap.getRealName(benefitId);
+            if (displayName == null || displayName.isEmpty()) {
+                displayName = name;
+            }
+            // 与秒杀共用「每商品每日一次」的兑换结果：已确认兑换过的商品不再重复发请求，
+            // 既避免白占当天名额，也让用户点「兑换」时立刻看到明确原因而不是等待一串失败日志
+            if (!Status.canMemberPointExchangeBenefitToday(benefitId)) {
+                MemberExchangeStatusStore.record(benefitId, displayName,
+                        MemberExchangeStatusStore.STATE_SKIPPED, "今日已兑换", "");
+                Log.i(TAG, "[" + name + "] 今日已兑换，跳过");
                 return 0;
             }
 
@@ -1056,6 +1070,9 @@ public class AntMemberExchange {
             String grabHourText = MemberGrabRules.effectiveHour(
                     MemberBenefitIdMap.getChosenHours(benefitId), MemberBenefitIdMap.getGrabHour(benefitId));
             if (MemberGrabRules.notStartedYet(grabHourText, nowHour)) {
+                MemberExchangeStatusStore.record(benefitId, displayName,
+                        MemberExchangeStatusStore.STATE_SKIPPED,
+                        MemberGrabRules.grabHour(grabHourText) + "点开抢，未到时间", "");
                 Log.record("会员兑换[" + name + "]#限定"
                         + MemberGrabRules.grabHour(grabHourText)
                         + "点开抢，现在" + nowHour + "点还没开始，已跳过（到点会自动参与）");
@@ -1076,6 +1093,8 @@ public class AntMemberExchange {
             String strategyType = MemberGrabRules.exchangeType(
                     MemberBenefitIdMap.getStrategyType(benefitId), MemberBenefitIdMap.getYuan(benefitId));
             if (itemId.isEmpty()) {
+                MemberExchangeStatusStore.record(benefitId, displayName,
+                        MemberExchangeStatusStore.STATE_SKIPPED, "详情不足（缺少 itemId）", "");
                 Log.i(TAG, "[" + name + "] 详情不足（itemId 为空），跳过");
                 return 0;
             }
@@ -1087,6 +1106,9 @@ public class AntMemberExchange {
                 return startMixedPayment(name, benefitId, itemId, point, pointBalance);
             }
             if (point > 0 && pointBalance > 0 && point > pointBalance) {
+                MemberExchangeStatusStore.record(benefitId, displayName,
+                        MemberExchangeStatusStore.STATE_FAILED,
+                        "积分不足：需" + point + "，现有" + pointBalance, "");
                 TodayLedger.failure("兑换[" + name + "]积分不足：需" + point + "，现有" + pointBalance);
                 Log.i(TAG, "[" + name + "] 积分不足 need=" + point + " have=" + pointBalance);
                 return 0;
@@ -1101,15 +1123,22 @@ public class AntMemberExchange {
                     () -> AntMemberRpcCall.exchangeMemberBenefit(
                             exchangeBenefitId, exchangeItemId, exchangeStrategy, exchangeYuan)));
             if (jo == null) {
+                MemberExchangeStatusStore.record(benefitId, displayName,
+                        MemberExchangeStatusStore.STATE_FAILED, "本地门控拦截或空回包", "");
                 Log.i(TAG, "[" + name + "] 兑换请求被门控拒绝或空回包，跳过");
                 return 0;
             }
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 if (!confirmGranted(name, point, pointBalance > 0 ? pointBalance : queryPointBalance(), jo)) {
+                    MemberExchangeStatusStore.record(benefitId, displayName,
+                            MemberExchangeStatusStore.STATE_FAILED, "回执成功但未核实到账", "");
                     TodayLedger.failure("兑换[" + name + "]回执成功但未核实到账，请在支付宝兑换记录确认");
                     return 0;
                 }
                 Status.memberPointExchangeBenefitToday(benefitId);
+                MemberExchangeStatusStore.record(benefitId, displayName,
+                        MemberExchangeStatusStore.STATE_SUCCESS, "消耗 " + point + " 积分",
+                        MemberExchangeStatusStore.extractTradeNo(jo));
                 TodayLedger.actual("积分兑换商品", 1, "件", "[" + name + "]纯积分兑换成功，实耗"
                         + point + "积分");
                 TodayLedger.actual("兑换消耗积分", point, "积分", null);
@@ -1127,12 +1156,18 @@ public class AntMemberExchange {
                                 exchangeBenefitId, exchangeItemId, "POINT_CASH_PAY", exchangeYuan)));
                 if (jo2 != null && MessageUtil.checkResultCode(TAG, jo2)) {
                     Status.memberPointExchangeBenefitToday(benefitId);
+                    MemberExchangeStatusStore.record(benefitId, displayName,
+                            MemberExchangeStatusStore.STATE_PENDING, "已转混合支付，待付款", "");
                     TodayLedger.pending("[" + name + "]已切换混合支付并待付款，需" + point
                             + "积分；未计为实际消耗");
                     Log.other("会员积分兑换[" + name + "]#切换混合支付成功，需人工完成支付");
                     return point;
                 }
             }
+            MemberExchangeStatusStore.record(benefitId, displayName,
+                    MemberExchangeStatusStore.STATE_FAILED,
+                    codeText(resultCode) + (jo.optString("desc").isEmpty() ? "" : "：" + jo.optString("desc")),
+                    "");
             TodayLedger.failure("兑换[" + name + "]：" + resultCode + " " + jo.optString("desc"));
             Log.i(TAG, "[" + name + "] 兑换失败 " + resultCode + " " + jo.optString("desc"));
         } catch (Throwable t) {
@@ -1215,6 +1250,9 @@ public class AntMemberExchange {
         try {
             String yuan = MemberBenefitIdMap.getYuan(benefitId);
             if (point > 0 && pointBalance > 0 && point > pointBalance) {
+                MemberExchangeStatusStore.record(benefitId, name,
+                        MemberExchangeStatusStore.STATE_FAILED,
+                        "积分不足：需" + point + "，现有" + pointBalance, "");
                 TodayLedger.failure("混合支付[" + name + "]积分不足：需" + point + "，现有" + pointBalance);
                 Log.i(TAG, "[" + name + "] 积分不足 need=" + point + " have=" + pointBalance);
                 return 0;
@@ -1225,12 +1263,16 @@ public class AntMemberExchange {
             // 只靠 30 分钟窗口仍会重复弹，所以同一天同一商品只调起一次。
             String checkoutFlag = "member::checkout::" + benefitId;
             if (Status.hasFlagToday(checkoutFlag)) {
+                MemberExchangeStatusStore.record(benefitId, name,
+                        MemberExchangeStatusStore.STATE_PENDING, "收银台已调起，待人工付款", "");
                 Log.i(TAG, "[" + name + "] 今日已调起过收银台，等人工确认，不再重复拉起");
                 return 0;
             }
             Long openedAt = mixedCheckoutOpened.get(benefitId);
             long now = System.currentTimeMillis();
             if (openedAt != null && now - openedAt < MIXED_CHECKOUT_REOPEN_MS) {
+                MemberExchangeStatusStore.record(benefitId, name,
+                        MemberExchangeStatusStore.STATE_PENDING, "收银台已调起，待人工付款", "");
                 Log.i(TAG, "[" + name + "] 本场已调起过收银台，等人工确认，不重复拉起");
                 return 0;
             }
@@ -1240,6 +1282,8 @@ public class AntMemberExchange {
                     "mixedDetail:" + benefitId, 3,
                     () -> AntMemberRpcCall.querySingleBenefitDetail(benefitId)));
             if (jo == null) {
+                MemberExchangeStatusStore.record(benefitId, name,
+                        MemberExchangeStatusStore.STATE_FAILED, "混合支付详情获取失败", "");
                 Log.i(TAG, "[" + name + "] 混合支付详情被门控拒绝或空回包，跳过");
                 return 0;
             }
@@ -1253,11 +1297,15 @@ public class AntMemberExchange {
                 Log.i(TAG, "[" + name + "] 混合支付 skuId=" + skuId);
             }
             if (!launchScheme(createAliyunLink(itemId, skuId, point))) {
+                MemberExchangeStatusStore.record(benefitId, name,
+                        MemberExchangeStatusStore.STATE_FAILED, "收银台调起失败", "");
                 Log.i(TAG, "[" + name + "] 混合支付收银台调起失败");
                 return 0;
             }
             mixedCheckoutOpened.put(benefitId, now);
             Status.flagToday(checkoutFlag);
+            MemberExchangeStatusStore.record(benefitId, name,
+                    MemberExchangeStatusStore.STATE_PENDING, "收银台已调起，待付款", "");
             TodayLedger.pending("[" + name + "]收银台已调起，待人工确认支付" + point + "积分"
                     + (yuan != null && !yuan.isEmpty() ? " + " + yuan + "元" : "")
                     + "；未确认前不计成功");
@@ -1515,11 +1563,14 @@ public class AntMemberExchange {
             if (name == null || name.isEmpty()) {
                 name = benefitId;
             }
+            MemberExchangeStatusStore.record(benefitId, name,
+                    MemberExchangeStatusStore.STATE_QUEUED, "正在提交兑换", "");
             int pointBalance = queryPointBalance();
             int consumed = exchangeSingleTarget(name, pointBalance, 100);
             if (consumed <= 0) {
                 Log.record("会员兑换⚡[" + name + "]立即兑换未成功#详见会员日志");
             }
+            MemberExchangeStatusStore.flush();
         } catch (Throwable t) {
             Log.err(TAG, "grabNow err:", t);
         }
@@ -2372,6 +2423,8 @@ public class AntMemberExchange {
                 if (!codes.isEmpty()) {
                     TodayLedger.failure("秒杀[" + hour + "点]结束：" + describeCodes(codes));
                 }
+                // 整点窗口结束，把节流中的最终状态立刻落盘，App 权益页刷新能看到本轮结果
+                MemberExchangeStatusStore.flush();
             }
         } catch (Throwable t) {
             Log.err(TAG, "doBurstExchange err:", t);
@@ -2584,14 +2637,21 @@ public class AntMemberExchange {
             }
             JSONObject jo = secKillRpc(candidate, candidate.strategyType);
             if (jo == null) {
+                MemberExchangeStatusStore.record(candidate.benefitId, candidate.name,
+                        MemberExchangeStatusStore.STATE_FAILED, "本地门控拦截或空回包", "");
                 return 0;
             }
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 if (!confirmGranted(candidate.name, candidate.point, secKillPointBalance, jo)) {
+                    MemberExchangeStatusStore.record(candidate.benefitId, candidate.name,
+                            MemberExchangeStatusStore.STATE_FAILED, "回执成功但未核实到账", "");
                     TodayLedger.failure("秒杀[" + candidate.name + "]回执成功但未核实到账，请在支付宝兑换记录确认");
                     return 0;
                 }
                 Status.memberPointExchangeBenefitToday(candidate.benefitId);
+                MemberExchangeStatusStore.record(candidate.benefitId, candidate.name,
+                        MemberExchangeStatusStore.STATE_SUCCESS, "秒杀消耗 " + candidate.point + " 积分",
+                        MemberExchangeStatusStore.extractTradeNo(jo));
                 TodayLedger.actual("积分兑换商品", 1, "件", "秒杀[" + candidate.name + "]纯积分兑换成功，实耗"
                         + candidate.point + "积分，耗时" + (System.currentTimeMillis() - startedAt) + "ms");
                 TodayLedger.actual("兑换消耗积分", candidate.point, "积分", null);
@@ -2601,6 +2661,8 @@ public class AntMemberExchange {
                 return candidate.point;
             }
             if (MessageUtil.isRiskControl(jo)) {
+                MemberExchangeStatusStore.record(candidate.benefitId, candidate.name,
+                        MemberExchangeStatusStore.STATE_FAILED, "命中风控验证", "");
                 if (secKillRiskHour != hour) {
                     secKillRiskHour = hour;
                     Log.record("会员积分秒杀[" + hour + "点]#命中风控验证，本整点停止尝试");
@@ -2616,10 +2678,16 @@ public class AntMemberExchange {
                 }
                 if (MessageUtil.checkResultCode(TAG, joRetry)) {
                     if (!confirmGranted(candidate.name, candidate.point, secKillPointBalance, joRetry)) {
+                        MemberExchangeStatusStore.record(candidate.benefitId, candidate.name,
+                                MemberExchangeStatusStore.STATE_FAILED, "回执成功但未核实到账", "");
                         TodayLedger.failure("秒杀[" + candidate.name + "]重试回执成功但未核实到账，请在支付宝兑换记录确认");
                         return 0;
                     }
                     Status.memberPointExchangeBenefitToday(candidate.benefitId);
+                    MemberExchangeStatusStore.record(candidate.benefitId, candidate.name,
+                            MemberExchangeStatusStore.STATE_SUCCESS,
+                            "秒杀消耗 " + candidate.point + " 积分",
+                            MemberExchangeStatusStore.extractTradeNo(joRetry));
                     TodayLedger.actual("积分兑换商品", 1, "件", "秒杀[" + candidate.name + "]重试兑换成功，实耗"
                             + candidate.point + "积分");
                     TodayLedger.actual("兑换消耗积分", candidate.point, "积分", null);
@@ -2635,6 +2703,8 @@ public class AntMemberExchange {
                 JSONObject jo2 = secKillRpc(candidate, "POINT_CASH_PAY");
                 if (jo2 != null && MessageUtil.checkResultCode(TAG, jo2)) {
                     Status.memberPointExchangeBenefitToday(candidate.benefitId);
+                    MemberExchangeStatusStore.record(candidate.benefitId, candidate.name,
+                            MemberExchangeStatusStore.STATE_PENDING, "秒杀已转混合支付，待付款", "");
                     TodayLedger.pending("秒杀[" + candidate.name + "]已切换混合支付并待付款，需"
                             + candidate.point + "积分；未计为实际消耗");
                     notifySecKillSuccess(candidate, true);
@@ -2647,8 +2717,12 @@ public class AntMemberExchange {
                 }
             }
             String code = resultCode.isEmpty() ? "UNKNOWN" : resultCode;
+            String failDesc = jo.optString("desc");
+            MemberExchangeStatusStore.record(candidate.benefitId, candidate.name,
+                    MemberExchangeStatusStore.STATE_FAILED,
+                    codeText(code) + (failDesc.isEmpty() ? "" : "：" + failDesc), "");
             Log.i(TAG, "秒杀[" + candidate.name + "]未抢到 " + code + "(" + codeText(code) + ") "
-                    + jo.optString("desc") + " 用时" + (System.currentTimeMillis() - startedAt) + "ms");
+                    + failDesc + " 用时" + (System.currentTimeMillis() - startedAt) + "ms");
             // 失败码汇总：区分「已抢光 / 已下架 / 限购 / 风控」，决定下一枪还要不要打
             if (isTerminalFailure(jo, code)) {
                 markDead(candidate, jo, code);
@@ -2691,6 +2765,10 @@ public class AntMemberExchange {
     private static void markDead(SecKillCandidate candidate, JSONObject jo, String code) {
         if (secKillDeadIds.add(candidate.benefitId)) {
             saveSecKillState();
+            MemberExchangeStatusStore.record(candidate.benefitId, candidate.name,
+                    MemberExchangeStatusStore.STATE_FAILED,
+                    codeText(code) + (jo == null || jo.optString("desc").isEmpty()
+                            ? "" : "：" + jo.optString("desc")), "");
             TodayLedger.failure("秒杀[" + candidate.name + "]：" + codeText(code)
                     + (jo == null || jo.optString("desc").isEmpty() ? "" : "，" + jo.optString("desc")));
             Log.other("会员积分秒杀[" + candidate.name + "]#本次抢不到（"

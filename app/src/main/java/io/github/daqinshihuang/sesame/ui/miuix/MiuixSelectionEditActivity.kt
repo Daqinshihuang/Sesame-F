@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -78,6 +79,7 @@ import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectOneModelField
 import io.github.daqinshihuang.sesame.entity.IdAndName
 import io.github.daqinshihuang.sesame.entity.KVNode
 import io.github.daqinshihuang.sesame.entity.MemberBenefit
+import io.github.daqinshihuang.sesame.model.task.antMember.MemberExchangeStatusStore
 import io.github.daqinshihuang.sesame.model.task.antMember.MemberGrabRules
 import io.github.daqinshihuang.sesame.util.Log
 import io.github.daqinshihuang.sesame.util.MessageUtil
@@ -308,19 +310,81 @@ fun SelectionEditContent(
     val exchangeGuard = remember { mutableMapOf<String, Long>() }
 
     var category by rememberSaveable { mutableStateOf("全部") }
-    val categories = remember(options, isMemberBenefitList) {
-        if (!isMemberBenefitList) emptyMap() else options.associate { opt ->
-            opt.id to benefitCategory(MemberBenefitIdMap.getPoint(opt.id),
-                MemberBenefitIdMap.getYuan(opt.id), MemberBenefitIdMap.getStrategyType(opt.id))
+    // 兑换结果：宿主进程写状态文件，本页读盘后显示在商品卡片与「实时记录」面板上。
+    // 轮询只在「刚点过兑换」与「面板展开」时开启，其余时候进页读一次即可。
+    var exchangeStatus by remember {
+        mutableStateOf<Map<String, MemberExchangeStatusStore.Status>>(emptyMap())
+    }
+    var exchangeRecords by remember { mutableStateOf<List<MemberExchangeStatusStore.Status>>(emptyList()) }
+    var recordPanelExpanded by rememberSaveable { mutableStateOf(false) }
+    var exchangePulse by remember { mutableStateOf(0) }
+    LaunchedEffect(userId, exchangePulse, recordPanelExpanded) {
+        if (!isMemberBenefitList) return@LaunchedEffect
+        val rounds = when {
+            // 刚点过兑换：宿主另一进程在跑 RPC，1 秒一次把结果追回来
+            exchangePulse > 0 -> 12
+            // 面板展开：跟随宿主的兑换输出
+            recordPanelExpanded -> 60
+            else -> 1
+        }
+        repeat(rounds) { index ->
+            if (index > 0) delay(if (exchangePulse > 0) 1_000L else 2_000L)
+            // 状态文件在跨进程共享目录：读盘必须切到 IO 线程，否则会卡住列表滚动
+            val snapshot = withContext(Dispatchers.IO) {
+                MemberExchangeStatusStore.reload(userId ?: "")
+                MemberExchangeStatusStore.latestMap() to
+                    MemberExchangeStatusStore.recent(BENEFIT_RECORD_LIMIT)
+            }
+            // 本地刚置的「提交中」在宿主写回之前先留着，超过 1 分钟没有回音就不再显示
+            val merged = LinkedHashMap(snapshot.first)
+            val now = System.currentTimeMillis()
+            exchangeStatus.forEach { (id, local) ->
+                if (!merged.containsKey(id) && now - local.at < 60_000L) {
+                    merged[id] = local
+                }
+            }
+            exchangeStatus = merged
+            exchangeRecords = snapshot.second
         }
     }
-    val filteredOptions = remember(options, searchQuery, onlySelected, sel, category, categories) {
+    // 顶部筛选：10 点 / 20 点带当前商品数（按整库实时算，勾选场次后随之刷新）；
+    // 「纯积分」为不收现金的商品，「积分加钱」为积分+现金，「有货」为今天还没有兑完/抢光结论的商品。
+    val benefitFilters = remember(options, hoursVersion) {
+        var ten = 0
+        var twenty = 0
+        options.forEach { opt ->
+            val hours = MemberGrabRules.parseHours(benefitHoursRaw(opt.id))
+            if (hours.contains(10)) ten++
+            if (hours.contains(20)) twenty++
+        }
+        listOf(
+            "10点" to "10点($ten)",
+            "20点" to "20点($twenty)",
+            "纯积分" to "纯积分",
+            "积分加钱" to "积分加钱",
+            "有货" to "有货",
+            "全部" to "全部"
+        )
+    }
+    fun matchesBenefitFilter(id: String): Boolean {
+        val points = MemberBenefitIdMap.getPoint(id).trim().toBigDecimalOrNull()?.signum() ?: 0
+        val hasCash = MemberGrabRules.isPositiveAmount(MemberBenefitIdMap.getYuan(id))
+        return when (category) {
+            "10点" -> MemberGrabRules.parseHours(benefitHoursRaw(id)).contains(10)
+            "20点" -> MemberGrabRules.parseHours(benefitHoursRaw(id)).contains(20)
+            "纯积分" -> points > 0 && !hasCash
+            "积分加钱" -> points > 0 && hasCash
+            "有货" -> MemberExchangeStatusStore.looksAvailable(exchangeStatus[id])
+            else -> true
+        }
+    }
+    val filteredOptions = remember(
+        options, searchQuery, onlySelected, sel, category, exchangeStatus, hoursVersion
+    ) {
         val keyword = searchQuery.trim()
         options.filter { opt ->
-            if (isMemberBenefitList && category != "全部") {
-                if (category == "限时抢兑") {
-                    if (MemberGrabRules.parseHours(benefitHoursRaw(opt.id)).isEmpty()) return@filter false
-                } else if (categories[opt.id] != category) return@filter false
+            if (isMemberBenefitList && category != "全部" && !matchesBenefitFilter(opt.id)) {
+                return@filter false
             }
             if (onlySelected && opt.id !in sel) return@filter false
             if (keyword.isEmpty()) return@filter true
@@ -645,7 +709,7 @@ fun SelectionEditContent(
             }
             // 手动添加商品改名走右上角搜索弹窗（与 Xu 版一致），页面顶部不再放输入框
             if (isMemberBenefitList) {
-                BenefitChips(listOf("全部", "0元兑", "积分加钱", "现金兑", "限时抢兑", "待确认"), category) { category = it }
+                BenefitChips(benefitFilters, category) { category = it }
                 LaunchedEffect(category, onlySelected) { lazyListState.scrollToItem(0) }
                 // 权益卡片：左勾选 + 缩略图 + 名称/价格 + 右「兑换」，每行一张卡片
                 LazyColumn(
@@ -668,6 +732,7 @@ fun SelectionEditContent(
                         ) {
                             BenefitCardRow(
                                 option = opt,
+                                status = exchangeStatus[opt.id],
                                 checked = sel.contains(opt.id),
                                 onToggle = {
                                     if (sel.contains(opt.id)) {
@@ -684,16 +749,30 @@ fun SelectionEditContent(
                                         ?: opt.name.substringBefore("（")
                                     val now = System.currentTimeMillis()
                                     val lastAt = exchangeGuard[opt.id] ?: 0L
-                                    if (SelectionPagePolicy.isCoolingDown(lastAt, now)) {
+                                    if (MemberExchangeStatusStore.isSuccessToday(exchangeStatus[opt.id])) {
+                                        // 状态文件里已有今天的成功结果：不再发请求，直接说明原因
+                                        ToastUtil.show(activity, "今日已兑换「$displayName」，无需重复兑换")
+                                    } else if (SelectionPagePolicy.isCoolingDown(lastAt, now)) {
                                         ToastUtil.show(activity, SelectionPagePolicy.coolingToast(lastAt, now))
                                     } else if (!HostBridge.isPaired(activity)) {
                                         // 未配对时广播发不到宿主，先说明原因，避免用户以为点了没反应
                                         ToastUtil.show(activity, "尚未与支付宝配对：先打开支付宝让模块运行一次")
                                     } else {
                                         exchangeGuard[opt.id] = now
-                                        // 兑换要在宿主进程发 RPC，这里只投递请求，结果写会员日志
+                                        // 兑换要在宿主进程发 RPC，这里只投递请求，结果回写到卡片与实时记录
                                         HostBridge.send(activity, "memberExchange", userId, "grab", opt.id, false)
                                         ToastUtil.show(activity, SelectionPagePolicy.exchangeSentToast(displayName))
+                                        exchangeStatus = exchangeStatus + (opt.id to MemberExchangeStatusStore.Status(
+                                            opt.id,
+                                            displayName,
+                                            MemberExchangeStatusStore.STATE_QUEUED,
+                                            "正在提交兑换",
+                                            "",
+                                            MemberExchangeStatusStore.dayKey(now),
+                                            now
+                                        ))
+                                        // 触发一轮短轮询：宿主写回结果后同 key 被覆盖
+                                        exchangePulse++
                                     }
                                 }
                             )
@@ -714,6 +793,12 @@ fun SelectionEditContent(
                         }
                     }
                 }
+                // 实时记录：宿主进程的兑换结果落在状态文件里，展开时按秒级重读并逐条呈现
+                BenefitExchangePanel(
+                    expanded = recordPanelExpanded,
+                    records = exchangeRecords,
+                    onToggle = { recordPanelExpanded = !recordPanelExpanded }
+                )
             } else {
                 Column(
                     modifier = Modifier
@@ -1089,6 +1174,7 @@ private fun BenefitCheckMark(checked: Boolean) {
 @Composable
 private fun BenefitCardRow(
     option: IdAndName,
+    status: MemberExchangeStatusStore.Status?,
     checked: Boolean,
     onToggle: () -> Unit,
     onExchange: () -> Unit
@@ -1127,6 +1213,22 @@ private fun BenefitCardRow(
             if (price.isNotEmpty()) {
                 Spacer(Modifier.height(2.dp))
                 Text(text = price, fontSize = 12.sp, color = scheme.onSurfaceVariantSummary)
+            }
+            // 今日兑换结果直接写在卡片上：已兑换 / 失败原因 / 待付款 / 提交中，不用去翻会员日志
+            val statusText = MemberExchangeStatusStore.describeToday(status)
+            if (statusText.isNotEmpty()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = statusText,
+                    fontSize = 11.sp,
+                    color = when (status?.state) {
+                        MemberExchangeStatusStore.STATE_SUCCESS -> scheme.primary
+                        MemberExchangeStatusStore.STATE_FAILED -> scheme.error
+                        else -> scheme.onSurfaceVariantSummary
+                    },
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
         Spacer(Modifier.width(8.dp))
@@ -1252,17 +1354,110 @@ private fun MemberBenefitSearchDialog(
     }
 }
 
+/** 实时记录面板一次最多展示的条数（状态文件本身保留更多）。 */
+private const val BENEFIT_RECORD_LIMIT = 40
+
+/**
+ * 权益页底部的「实时记录」面板：宿主进程每次兑换都会写一条状态，
+ * 这里收起时只显示最近一条，展开后逐条列出最近 [BENEFIT_RECORD_LIMIT] 条（时间 / 商品 / 结果 / 单号后四位）。
+ * 配色沿用页面自身的玻璃卡片，不引入控制台风格的深色块。
+ */
 @Composable
-private fun BenefitChips(labels: List<String>, active: String, select: (String) -> Unit) {
+private fun BenefitExchangePanel(
+    expanded: Boolean,
+    records: List<MemberExchangeStatusStore.Status>,
+    onToggle: () -> Unit
+) {
+    val scheme = MiuixTheme.colorScheme
+    val shape = RoundedCornerShape(16.dp)
+    val latest = records.firstOrNull()
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp, bottom = 4.dp)
+            .clip(shape)
+            .background(liquidGlassCardBrush(), shape)
+            .border(1.dp, scheme.onSurface.copy(alpha = 0.08f), shape)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth().clickable(onClick = onToggle),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // 有一个小圆点表示记录通道的状态：空记录灰、已有结果用主题色
+            Box(
+                Modifier
+                    .size(7.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(if (latest == null) scheme.onSurfaceVariantSummary else scheme.primary)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = if (expanded) {
+                    "兑换记录 · 最近 ${records.size} 条"
+                } else {
+                    latest?.let { MemberExchangeStatusStore.describeRecord(it) } ?: "兑换记录：暂无结果"
+                },
+                fontSize = 12.sp,
+                color = scheme.onSurfaceVariantSummary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = if (expanded) "收起" else "展开",
+                fontSize = 12.sp,
+                color = scheme.primary
+            )
+        }
+        if (expanded) {
+            Spacer(Modifier.height(6.dp))
+            if (records.isEmpty()) {
+                Text(
+                    text = "暂无兑换记录：点商品右侧「兑换」后，宿主进程的结果会实时出现在这里",
+                    fontSize = 12.sp,
+                    color = scheme.onSurfaceVariantSummary
+                )
+            } else {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 168.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(scheme.onSurface.copy(alpha = 0.04f))
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    records.forEach { record ->
+                        Text(
+                            text = MemberExchangeStatusStore.describeRecord(record),
+                            fontSize = 11.sp,
+                            color = when (record.state) {
+                                MemberExchangeStatusStore.STATE_SUCCESS -> scheme.primary
+                                MemberExchangeStatusStore.STATE_FAILED -> scheme.error
+                                else -> scheme.onSurfaceVariantSummary
+                            },
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BenefitChips(labels: List<Pair<String, String>>, active: String, select: (String) -> Unit) {
     val scheme = MiuixTheme.colorScheme
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(10.dp, 5.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        labels.forEach { label ->
-            val selected = label == active
+        labels.forEach { (key, label) ->
+            val selected = key == active
             Text(label, fontSize = 14.sp, color = if (selected) scheme.onPrimary else scheme.onSurface,
                 modifier = Modifier.clip(RoundedCornerShape(50))
                     .background(if (selected) scheme.primary else scheme.onSurface.copy(alpha = .08f))
-                    .clickable { select(label) }.padding(14.dp, 9.dp))
+                    .clickable { select(key) }.padding(14.dp, 9.dp))
         }
     }
 }

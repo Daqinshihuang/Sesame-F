@@ -54,7 +54,7 @@ public final class SelectionPagePolicy {
 
     public static String exchangeSentToast(String displayName) {
         String name = displayName == null || displayName.isEmpty() ? "该商品" : displayName;
-        return "已请求兑换「" + name + "」，结果见会员日志";
+        return "已请求兑换「" + name + "」，结果显示在商品卡片上";
     }
 
     public static String countSummary(int selected, int total) {

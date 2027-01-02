@@ -926,6 +926,11 @@ public class FileUtil {
     public static File getMemberBenefitGrabHoursMapFile(String userId) {
         return getFile(getUserDataDirectoryFile(userId), "memberBenefitGrabHours.json");
     }
+
+    /** 会员商品最近一次兑换结果与兑换历史记录（跨进程共享：宿主写、App 权益页读）。 */
+    public static File getMemberExchangeStatusFile(String userId) {
+        return getFile(getUserDataDirectoryFile(userId), "memberExchangeStatus.json");
+    }
     
     public static File getPromiseSimpleTemplateIdMapFile(String userId) {
         return getFile(getUserDataDirectoryFile(userId), "promiseSimpleTemplate.json");
