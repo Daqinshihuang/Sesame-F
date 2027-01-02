@@ -36,6 +36,7 @@ public final class MemberExchangeFeedbackAudit {
     private static final String EXCHANGE = J + "model/task/antMember/AntMemberExchange.java";
     private static final String SELECTION = J + "ui/miuix/MiuixSelectionEditActivity.kt";
     private static final String POLICY = J + "ui/settings/SelectionPagePolicy.java";
+    private static final String BUDGET = J + "model/task/antMember/MemberActionBudget.java";
     private static final String FILEUTIL = J + "util/FileUtil.java";
 
     private static String read(Path root, String rel) {
@@ -53,6 +54,7 @@ public final class MemberExchangeFeedbackAudit {
         String selection = read(root, SELECTION);
         String policy = read(root, POLICY);
         String fileUtil = read(root, FILEUTIL);
+        String budget = read(root, BUDGET);
         List<Check> out = new ArrayList<>();
 
         out.add(new Check("兑换状态存储：商品级状态 + 100 条历史上限",
@@ -124,7 +126,7 @@ public final class MemberExchangeFeedbackAudit {
                 exchange.contains("STATE_SUCCESS, \"秒杀消耗 \" + candidate.point + \" 积分\"")
                         && exchange.contains("\"命中风控验证\"")
                         && exchange.contains("MemberExchangeStatusStore.flush()")
-                        && exchange.contains("\"本地门控拦截或空回包\""),
+                        && exchange.contains("\"本轮没抢到（请求被限流或空回包）\""),
                 "秒杀结果与手动兑换共用同一套卡片状态"));
 
         out.add(new Check("权益页卡片：展示今日状态并按结果着色",
@@ -168,6 +170,27 @@ public final class MemberExchangeFeedbackAudit {
                         && selection.contains("if (expanded) \"收起\" else \"展开\"")
                         && selection.contains("MemberExchangeStatusStore.describeRecord(record)"),
                 "沿用页面自身的卡片样式，不再引一套控制台外观"));
+
+        out.add(new Check("手动兑换独立预算：不再和后台任务抢 20 次额度",
+                budget.contains("public static final String CAT_EXCHANGE_MANUAL = \"exchange.manual\";")
+                        && budget.contains("m.put(CAT_EXCHANGE_MANUAL, 20);")
+                        && exchange.contains("MemberActionBudget.CAT_EXCHANGE_MANUAL")
+                        && exchange.contains("MANUAL_ROUND.set(Boolean.TRUE)")
+                        && exchange.contains("MANUAL_ROUND.remove()"),
+                "后台一轮批量兑换吃掉 exchange.action 后，用户手动点击仍能发出去"));
+
+        out.add(new Check("门控拒绝改为可读原因，不再把内部术语写进卡片",
+                exchange.contains("lastBlockReason = MemberActionBudget.label(category) + \"已达今日上限\"")
+                        && exchange.contains("reason.isEmpty() ? \"服务端未返回结果，稍后可重试\" : reason")
+                        && !exchange.contains("本地门控拦截或空回包"),
+                "预算用完 / 熔断 / 空回包分别有自己的说法"));
+
+        out.add(new Check("混合支付无规格：可打开商品页但不算「已调起」",
+                exchange.contains("boolean hasSku = !skuId.isEmpty();")
+                        && exchange.contains("已打开商品页（详情未给规格），请在页面内选规格下单")
+                        && exchange.indexOf("if (!hasSku) {")
+                        < exchange.indexOf("mixedCheckoutOpened.put(benefitId, now)"),
+                "空白商品页不再占用当日标记与 30 分钟静默，用户随时可再点"));
 
         out.add(new Check("兑换提示文案指向卡片状态",
                 policy.contains("结果显示在商品卡片上"),

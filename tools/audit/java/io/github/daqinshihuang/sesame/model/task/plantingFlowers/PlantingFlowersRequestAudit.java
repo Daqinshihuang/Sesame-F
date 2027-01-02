@@ -195,7 +195,7 @@ public final class PlantingFlowersRequestAudit {
         boolean hasTests = new File(repoRoot, BUDGET_TEST).isFile()
                 && new File(repoRoot, AUDIT_TEST).isFile()
                 && new File(repoRoot, GATE_TEST).isFile();
-        boolean coversCats = budgetTest.contains("assertEquals(242, m.size());");
+        boolean coversCats = budgetTest.contains("assertEquals(243, m.size());");
         for (String c : NEW_CATS) {
             if (!budgetTest.contains("MemberActionBudget." + c)) {
                 coversCats = false;
@@ -204,7 +204,7 @@ public final class PlantingFlowersRequestAudit {
         }
         out.add(new Check("预算测试覆盖 4 类新分类且具备种花大作战审计与闸门测试资产",
                 hasTests && coversCats,
-                "MemberActionBudgetTest 未覆盖新分类/分类数(242)，或缺少 PlantingFlowersRequestAuditTest / PlantingFlowersGateTest"));
+                "MemberActionBudgetTest 未覆盖新分类/分类数(243)，或缺少 PlantingFlowersRequestAuditTest / PlantingFlowersGateTest"));
 
         return out;
     }

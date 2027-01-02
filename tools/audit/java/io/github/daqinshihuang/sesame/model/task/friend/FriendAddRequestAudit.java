@@ -195,7 +195,7 @@ public final class FriendAddRequestAudit {
         boolean hasTests = new File(repoRoot, BUDGET_TEST).isFile()
                 && new File(repoRoot, AUDIT_TEST).isFile()
                 && new File(repoRoot, GATE_TEST).isFile();
-        boolean coversCats = budgetTest.contains("assertEquals(242, m.size());");
+        boolean coversCats = budgetTest.contains("assertEquals(243, m.size());");
         for (String c : NEW_CATS) {
             if (!budgetTest.contains("MemberActionBudget." + c)) {
                 coversCats = false;
@@ -205,7 +205,7 @@ public final class FriendAddRequestAudit {
         out.add(new Check("拒绝返回空串与调用方空安全，预算测试覆盖 4 类新分类且具备自动加好友审计与闸门测试资产",
                 rpcCode.contains("return \"\";")
                         && hasTests && coversCats,
-                "闸门拒绝未返回空串 / 调用方未空安全，或 MemberActionBudgetTest 未覆盖新分类/分类数(242)，或缺少 FriendAddRequestAuditTest / FriendAddGateTest"));
+                "闸门拒绝未返回空串 / 调用方未空安全，或 MemberActionBudgetTest 未覆盖新分类/分类数(243)，或缺少 FriendAddRequestAuditTest / FriendAddGateTest"));
 
         return out;
     }

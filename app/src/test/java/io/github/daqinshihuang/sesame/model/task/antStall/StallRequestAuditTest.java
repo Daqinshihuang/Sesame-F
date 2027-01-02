@@ -216,7 +216,7 @@ public class StallRequestAuditTest {
         write(T + "MemberActionBudgetTest.java",
                 "class MemberActionBudgetTest {\n"
                         + "    void t() {\n"
-                        + "        assertEquals(242, m.size());\n"
+                        + "        assertEquals(243, m.size());\n"
                         + "        MemberActionBudget.CAT_STALL_HOME.getClass();\n"
                         + "        MemberActionBudget.CAT_STALL_FRIEND.getClass();\n"
                         + "        MemberActionBudget.CAT_STALL_TASK.getClass();\n"

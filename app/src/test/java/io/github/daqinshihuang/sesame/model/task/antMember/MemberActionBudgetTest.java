@@ -36,7 +36,7 @@ public class MemberActionBudgetTest {
     @Test
     public void defaultLimitsCoverAllCategories() {
         Map<String, Integer> m = MemberActionBudget.defaultLimits();
-        assertEquals(242, m.size());
+        assertEquals(243, m.size());
         String[] added = {
                 MemberActionBudget.CAT_ALCHEMY_SIGN, MemberActionBudget.CAT_ALCHEMY_QUERY,
                 MemberActionBudget.CAT_ALCHEMY_ACTION, MemberActionBudget.CAT_POINT_BOX,
@@ -57,6 +57,7 @@ public class MemberActionBudgetTest {
                 MemberActionBudget.CAT_EXCHANGE_BROWSE, MemberActionBudget.CAT_EXCHANGE_DETAIL,
                 MemberActionBudget.CAT_EXCHANGE_SEARCH, MemberActionBudget.CAT_EXCHANGE_BALANCE,
                 MemberActionBudget.CAT_EXCHANGE_ACTION, MemberActionBudget.CAT_EXCHANGE_SECKILL,
+                MemberActionBudget.CAT_EXCHANGE_MANUAL,
                 MemberActionBudget.CAT_GB_HOME, MemberActionBudget.CAT_GB_SIGN,
                 MemberActionBudget.CAT_GB_POPUP, MemberActionBudget.CAT_GB_TASK,
                 MemberActionBudget.CAT_GB_GAME, MemberActionBudget.CAT_GB_MINER,

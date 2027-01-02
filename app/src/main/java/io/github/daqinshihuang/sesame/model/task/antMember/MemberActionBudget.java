@@ -138,6 +138,12 @@ public final class MemberActionBudget {
     public static final String CAT_EXCHANGE_BALANCE = "exchange.balance";
     /** 会员积分普通兑换动作（纯积分兑换 / 混合支付换算）。 */
     public static final String CAT_EXCHANGE_ACTION = "exchange.action";
+    /**
+     * 用户在权益页手动点「兑换」的动作（纯积分兑换 / 混合支付）。
+     * <p>与后台任务的 {@link #CAT_EXCHANGE_ACTION} 分开计数：后台一轮批量兑换就可能吃掉
+     * 20 次额度，用户再点只会被预算挡下、看起来像「点了没反应」。
+     */
+    public static final String CAT_EXCHANGE_MANUAL = "exchange.manual";
     /** 会员积分整点秒杀兑换（毫秒级连打，独立分类防误刷）。 */
     public static final String CAT_EXCHANGE_SECKILL = "exchange.seckill";
     /** 金豆夺宝主页 / 数据同步 / 任务列表拉取（index / sync / 两入口 pull）。 */
@@ -593,6 +599,7 @@ public final class MemberActionBudget {
         m.put(CAT_EXCHANGE_SEARCH, 120);
         m.put(CAT_EXCHANGE_BALANCE, 120);
         m.put(CAT_EXCHANGE_ACTION, 20);
+        m.put(CAT_EXCHANGE_MANUAL, 20);
         m.put(CAT_EXCHANGE_SECKILL, 360);
         m.put(CAT_GB_HOME, 300);
         m.put(CAT_GB_SIGN, 8);
@@ -948,6 +955,9 @@ public final class MemberActionBudget {
         }
         if (CAT_EXCHANGE_ACTION.equals(cat)) {
             return "会员积分兑换";
+        }
+        if (CAT_EXCHANGE_MANUAL.equals(cat)) {
+            return "会员手动兑换";
         }
         if (CAT_EXCHANGE_SECKILL.equals(cat)) {
             return "会员整点秒杀";

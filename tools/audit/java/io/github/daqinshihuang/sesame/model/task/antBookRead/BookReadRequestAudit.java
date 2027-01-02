@@ -213,7 +213,7 @@ public final class BookReadRequestAudit {
         boolean hasTests = new File(repoRoot, BUDGET_TEST).isFile()
                 && new File(repoRoot, AUDIT_TEST).isFile()
                 && new File(repoRoot, GATE_TEST).isFile();
-        boolean coversCats = budgetTest.contains("assertEquals(242, m.size());");
+        boolean coversCats = budgetTest.contains("assertEquals(243, m.size());");
         for (String c : NEW_CATS) {
             if (!budgetTest.contains("MemberActionBudget." + c)) {
                 coversCats = false;
@@ -222,7 +222,7 @@ public final class BookReadRequestAudit {
         }
         out.add(new Check("测试资产与分类数同步：MemberActionBudgetTest 覆盖 10 类读书听书分类且分类数 242，具备审计与闸门测试",
                 hasTests && coversCats,
-                "缺少 BookReadRequestAuditTest / BookReadGateTest，或 MemberActionBudgetTest 未覆盖新分类/分类数(242)"));
+                "缺少 BookReadRequestAuditTest / BookReadGateTest，或 MemberActionBudgetTest 未覆盖新分类/分类数(243)"));
 
         return out;
     }

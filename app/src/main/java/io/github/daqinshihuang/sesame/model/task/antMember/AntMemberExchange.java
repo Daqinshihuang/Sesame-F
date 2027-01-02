@@ -140,6 +140,14 @@ public class AntMemberExchange {
     private static final String SEC_KILL_STATE_FILE = "member-seckill-state.txt";
     /** 落盘状态是否已尝试读取（每次进程只读一次） */
     private static volatile boolean secKillStateLoaded = false;
+    /**
+     * 本次兑换是否为「用户在权益页手动点兑换」。
+     * <p>手动兑换用独立预算分类：后台任务一轮批量兑换就可能吃掉 {@code exchange.action}
+     * 的 20 次额度，用户再点只会被预算挡下，表现为「点了没反应」。
+     */
+    private static final ThreadLocal<Boolean> MANUAL_ROUND = new ThreadLocal<>();
+    /** 最近一次普通请求被门控 / 预算拦下的人话原因（空表示没被拦），用于卡片回写。 */
+    private static volatile String lastBlockReason = "";
 
     /* ==================== 请求闸门公共封装 ==================== */
 
@@ -209,17 +217,22 @@ public class AntMemberExchange {
 
     private static String rpc(String category, String key, int maxAttempts,
                               boolean pace, boolean itemAction, Supplier<String> call) {
+        lastBlockReason = "";
         if (GATE.isStopped()) {
+            lastBlockReason = "连续失败已暂停，稍后再试";
             return null;
         }
         if (key == null) {
             if (!GATE.tryRequest()) {
+                lastBlockReason = "本轮请求次数已到上限";
                 return null;
             }
         } else if (!GATE.tryRequest(key, maxAttempts)) {
+            lastBlockReason = "这件商品本轮尝试次数已到上限";
             return null;
         }
         if (!GATE.consumeBudget(category)) {
+            lastBlockReason = MemberActionBudget.label(category) + "已达今日上限";
             return null;
         }
         String raw = null;
@@ -1118,14 +1131,19 @@ public class AntMemberExchange {
             final String exchangeItemId = itemId;
             final String exchangeStrategy = strategyType;
             final String exchangeYuan = yuan;
-            JSONObject jo = parse(rpcItem(MemberActionBudget.CAT_EXCHANGE_ACTION,
+            // 手动点击走独立预算：不和后台任务抢 exchange.action 的 20 次额度
+            String actionCategory = Boolean.TRUE.equals(MANUAL_ROUND.get())
+                    ? MemberActionBudget.CAT_EXCHANGE_MANUAL : MemberActionBudget.CAT_EXCHANGE_ACTION;
+            JSONObject jo = parse(rpcItem(actionCategory,
                     "exchange:" + exchangeBenefitId, 3,
                     () -> AntMemberRpcCall.exchangeMemberBenefit(
                             exchangeBenefitId, exchangeItemId, exchangeStrategy, exchangeYuan)));
             if (jo == null) {
+                String reason = lastBlockReason;
                 MemberExchangeStatusStore.record(benefitId, displayName,
-                        MemberExchangeStatusStore.STATE_FAILED, "本地门控拦截或空回包", "");
-                Log.i(TAG, "[" + name + "] 兑换请求被门控拒绝或空回包，跳过");
+                        MemberExchangeStatusStore.STATE_FAILED,
+                        reason.isEmpty() ? "服务端未返回结果，稍后可重试" : reason, "");
+                Log.i(TAG, "[" + name + "] 兑换请求被拦下或空回包，跳过：" + reason);
                 return 0;
             }
             if (MessageUtil.checkResultCode(TAG, jo)) {
@@ -1288,10 +1306,11 @@ public class AntMemberExchange {
                 return 0;
             }
             String skuId = pickSkuId(jo);
-            if (skuId.isEmpty()) {
+            boolean hasSku = !skuId.isEmpty();
+            if (!hasSku) {
                 // 详情接口只按 benefitId 查询，多数混合支付商品回包里根本没有 sku 列表
                 // （实测只有 benefitDetail 主体，甚至回 PARAM_ILLEGAL），
-                // 此时不再直接放弃：LinkMall 商品页允许只带 itemId，规格在收银台里选。
+                // 此时不再直接放弃：LinkMall 商品页允许只带 itemId，规格在页面里选。
                 Log.i(TAG, "[" + name + "] 详情未给 skuId，改按 itemId 打开商品页；详情键=" + keyTree(jo));
             } else {
                 Log.i(TAG, "[" + name + "] 混合支付 skuId=" + skuId);
@@ -1300,6 +1319,15 @@ public class AntMemberExchange {
                 MemberExchangeStatusStore.record(benefitId, name,
                         MemberExchangeStatusStore.STATE_FAILED, "收银台调起失败", "");
                 Log.i(TAG, "[" + name + "] 混合支付收银台调起失败");
+                return 0;
+            }
+            if (!hasSku) {
+                // 裸商品页只是「把页面拉起来」，规格还得用户在页面里自己选，收银台也还没出现：
+                // 不能算「已调起」，否则当日标记 + 30 分钟静默会让这一次空白调起堵死这一整天。
+                MemberExchangeStatusStore.record(benefitId, name,
+                        MemberExchangeStatusStore.STATE_PENDING,
+                        "已打开商品页（详情未给规格），请在页面内选规格下单", "");
+                Log.record("会员兑换[" + name + "]详情未给规格，已打开商品页：请在页面里选规格后付款");
                 return 0;
             }
             mixedCheckoutOpened.put(benefitId, now);
@@ -1566,7 +1594,14 @@ public class AntMemberExchange {
             MemberExchangeStatusStore.record(benefitId, name,
                     MemberExchangeStatusStore.STATE_QUEUED, "正在提交兑换", "");
             int pointBalance = queryPointBalance();
-            int consumed = exchangeSingleTarget(name, pointBalance, 100);
+            // 标记为手动来源：兑换动作记在 exchange.manual 分类上，不被后台任务的预算挤掉
+            MANUAL_ROUND.set(Boolean.TRUE);
+            int consumed;
+            try {
+                consumed = exchangeSingleTarget(name, pointBalance, 100);
+            } finally {
+                MANUAL_ROUND.remove();
+            }
             if (consumed <= 0) {
                 Log.record("会员兑换⚡[" + name + "]立即兑换未成功#详见会员日志");
             }
@@ -2638,7 +2673,7 @@ public class AntMemberExchange {
             JSONObject jo = secKillRpc(candidate, candidate.strategyType);
             if (jo == null) {
                 MemberExchangeStatusStore.record(candidate.benefitId, candidate.name,
-                        MemberExchangeStatusStore.STATE_FAILED, "本地门控拦截或空回包", "");
+                        MemberExchangeStatusStore.STATE_FAILED, "本轮没抢到（请求被限流或空回包）", "");
                 return 0;
             }
             if (MessageUtil.checkResultCode(TAG, jo)) {

@@ -326,7 +326,7 @@ public final class ForestRequestAudit {
         boolean hasTests = new File(repoRoot, BUDGET_TEST).isFile()
                 && new File(repoRoot, AUDIT_TEST).isFile()
                 && new File(repoRoot, GATE_TEST).isFile();
-        boolean coversCats = budgetTest.contains("assertEquals(242, m.size());");
+        boolean coversCats = budgetTest.contains("assertEquals(243, m.size());");
         for (String c : NEW_CATS) {
             if (!budgetTest.contains("MemberActionBudget." + c)) {
                 coversCats = false;
@@ -335,7 +335,7 @@ public final class ForestRequestAudit {
         }
         out.add(new Check("预算测试覆盖 10 类新分类并具备森林审计与闸门测试资产（可进 CI）",
                 hasTests && coversCats,
-                "MemberActionBudgetTest 未覆盖新分类/分类数(242)，或缺少 ForestRequestAuditTest / ForestRequestGateTest"));
+                "MemberActionBudgetTest 未覆盖新分类/分类数(243)，或缺少 ForestRequestAuditTest / ForestRequestGateTest"));
 
         return out;
     }

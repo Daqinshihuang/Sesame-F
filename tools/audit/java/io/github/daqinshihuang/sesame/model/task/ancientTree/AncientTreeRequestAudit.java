@@ -206,7 +206,7 @@ public final class AncientTreeRequestAudit {
         boolean hasTests = new File(repoRoot, BUDGET_TEST).isFile()
                 && new File(repoRoot, AUDIT_TEST).isFile()
                 && new File(repoRoot, GATE_TEST).isFile();
-        boolean coversCats = budgetTest.contains("assertEquals(242, m.size());");
+        boolean coversCats = budgetTest.contains("assertEquals(243, m.size());");
         for (String c : NEW_CATS) {
             if (!budgetTest.contains("MemberActionBudget." + c)) {
                 coversCats = false;
@@ -217,7 +217,7 @@ public final class AncientTreeRequestAudit {
                 rpcCode.contains("return \"{}\";")
                         && mainCode.contains("new JSONObject(AncientTreeRpcCall.homePage(cityCode))")
                         && hasTests && coversCats,
-                "闸门拒绝未返回空对象 / 调用方未空安全解析，或 MemberActionBudgetTest 未覆盖新分类/分类数(242)，或缺少 AncientTreeRequestAuditTest / AncientTreeGateTest"));
+                "闸门拒绝未返回空对象 / 调用方未空安全解析，或 MemberActionBudgetTest 未覆盖新分类/分类数(243)，或缺少 AncientTreeRequestAuditTest / AncientTreeGateTest"));
 
         return out;
     }

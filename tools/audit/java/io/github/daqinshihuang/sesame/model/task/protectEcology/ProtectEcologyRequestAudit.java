@@ -229,7 +229,7 @@ public final class ProtectEcologyRequestAudit {
         boolean hasTests = new File(repoRoot, BUDGET_TEST).isFile()
                 && new File(repoRoot, AUDIT_TEST).isFile()
                 && new File(repoRoot, GATE_TEST).isFile();
-        boolean coversCats = budgetTest.contains("assertEquals(242, m.size());");
+        boolean coversCats = budgetTest.contains("assertEquals(243, m.size());");
         for (String c : NEW_CATS) {
             if (!budgetTest.contains("MemberActionBudget." + c)) {
                 coversCats = false;
@@ -240,7 +240,7 @@ public final class ProtectEcologyRequestAudit {
                 rpcCode.contains("return \"{}\";")
                         && mainCode.contains("\"{}\".equals(waterRes)")
                         && hasTests && coversCats,
-                "闸门拒绝未返回空对象 / PK 浇水未空安全跳过，或 MemberActionBudgetTest 未覆盖新分类/分类数(242)，或缺少 ProtectEcologyRequestAuditTest / ProtectEcologyGateTest"));
+                "闸门拒绝未返回空对象 / PK 浇水未空安全跳过，或 MemberActionBudgetTest 未覆盖新分类/分类数(243)，或缺少 ProtectEcologyRequestAuditTest / ProtectEcologyGateTest"));
 
         return out;
     }
