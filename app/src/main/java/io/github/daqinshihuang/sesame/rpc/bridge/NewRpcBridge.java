@@ -220,14 +220,29 @@ public class NewRpcBridge implements RpcBridge {
      * 不是 JSON，重试拿到的还是同一份内容，只会白等 600ms 再打两遍、把 error 日志刷成三条重复。
      */
     private static boolean isUnparsableJson(Throwable t) {
+        return findJsonError(t) != null;
+    }
+
+    /** 取最内层的 JSON 解析异常；不是这类异常返回 null。 */
+    private static Throwable findJsonError(Throwable t) {
         Throwable cur = t;
+        Throwable found = null;
         for (int depth = 0; cur != null && depth < 8; depth++, cur = cur.getCause()) {
             String name = cur.getClass().getName();
             if (name.endsWith("JSONException") || name.endsWith("JsonParseException")) {
-                return true;
+                found = cur;
             }
         }
-        return false;
+        return found;
+    }
+
+    /** 一行式的 JSON 解析异常描述（类名 + 文案），用于替代整段堆栈。 */
+    private static String describeJsonError(Throwable t) {
+        Throwable json = findJsonError(t);
+        if (json == null) {
+            return t.getClass().getSimpleName();
+        }
+        return json.getClass().getSimpleName() + ": " + json.getMessage();
     }
 
     private RpcEntity doRequestObject(RpcEntity rpcEntity, int tryCount, int retryInterval) {
@@ -341,14 +356,19 @@ if (innerMethod.getDeclaringClass() == Object.class) {
                     Thread.currentThread().interrupt();
                     return null;
                 } catch (Throwable t) {
-                    Log.error("new rpc request | id: " + id + " | method: " + method + " err:");
-                    Log.printStackTrace(t);
-                    // 请求/响应不是合法 JSON（fastjson 解析失败）是确定性错误：同一次请求重试 3 遍
-                    // 只在同一份坏数据上打转，日志里就是三条一模一样的 JSONException。
+                    // 请求体不是合法 JSON（fastjson 解析失败）是确定性错误：同一次请求重试 3 遍
+                    // 只在同一份坏数据上打转，日志里就是几条一模一样的 JSONException + 整段堆栈
+                    // （实机 2027-01-02 12:02 的 submitAnswer 即此形态）。这类失败只留一行可定位的
+                    // 记录：带上请求参数与最内层异常文案，下次复现能直接看出是哪一段拼坏的。
                     if (isUnparsableJson(t)) {
-                        Log.record("RPC数据非JSON，本次不再重试：" + method);
+                        Log.record("RPC数据非JSON，本次不再重试：" + method + "｜参数:"
+                                + io.github.daqinshihuang.sesame.util.StringUtil.truncate(
+                                        String.valueOf(data), 300)
+                                + "｜" + describeJsonError(t));
                         return null;
                     }
+                    Log.error("new rpc request | id: " + id + " | method: " + method + " err:");
+                    Log.printStackTrace(t);
                     if (retryInterval < 0) {
                         try {
                             Thread.sleep(600 + RandomUtil.delay());
@@ -493,14 +513,19 @@ if (innerMethod.getDeclaringClass() == Object.class) {
                     Thread.currentThread().interrupt();
                     return null;
                 } catch (Throwable t) {
-                    Log.error("new rpc request | id: " + id + " | method: " + method + " err:");
-                    Log.printStackTrace(t);
-                    // 请求/响应不是合法 JSON（fastjson 解析失败）是确定性错误：同一次请求重试 3 遍
-                    // 只在同一份坏数据上打转，日志里就是三条一模一样的 JSONException。
+                    // 请求体不是合法 JSON（fastjson 解析失败）是确定性错误：同一次请求重试 3 遍
+                    // 只在同一份坏数据上打转，日志里就是几条一模一样的 JSONException + 整段堆栈
+                    // （实机 2027-01-02 12:02 的 submitAnswer 即此形态）。这类失败只留一行可定位的
+                    // 记录：带上请求参数与最内层异常文案，下次复现能直接看出是哪一段拼坏的。
                     if (isUnparsableJson(t)) {
-                        Log.record("RPC数据非JSON，本次不再重试：" + method);
+                        Log.record("RPC数据非JSON，本次不再重试：" + method + "｜参数:"
+                                + io.github.daqinshihuang.sesame.util.StringUtil.truncate(
+                                        String.valueOf(args), 300)
+                                + "｜" + describeJsonError(t));
                         return null;
                     }
+                    Log.error("new rpc request | id: " + id + " | method: " + method + " err:");
+                    Log.printStackTrace(t);
                     if (retryInterval < 0) {
                         try {
                             Thread.sleep(600 + RandomUtil.delay());

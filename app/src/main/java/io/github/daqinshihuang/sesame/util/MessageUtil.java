@@ -161,6 +161,8 @@ public class MessageUtil {
                 case "BUSINESS_CONCURRENCE_INTERCEPT":       // 同一操作并发拦截，下一轮重试即可
                 case "391":                                  // 农场：今日帮喂次数已达上限（AntFarm 已按此跳过后续好友）
                 case "OWN_CAN_CLEAN_STATUS_CHANGE":          // 新村/农场清理：垃圾已被别人清走，retriable=false
+                case "400000051":                            // 助农/领取：服务端硬拒「领取失败，请联系客服处理」，重试无用
+                case "DONATION_COMPETITION02":               // 捐赠竞赛等公益玩法：该账号「功能未开启」，常态而非故障
                     return true;
                 default:
             }
