@@ -55,7 +55,7 @@ public class TaskAttemptPolicy {
      * 场景卡容器子任务数量多，单轮即可发出上百次请求。故按次计数，
      * 用尽即当日不再试（次日标记清空后自动恢复）。
      */
-    private static final int RETRY_MAX_PER_DAY = 3;
+    private static final int RETRY_MAX_PER_DAY = 6;
 
     /**
      * 伪申报兜底当日最多几发。多发无用：同一发没让列表变完成，再发同样的请求也不会变。
@@ -66,8 +66,8 @@ public class TaskAttemptPolicy {
 
     /** 列表复核的轮询间隔与轮数：服务端异步落定的任务（如森林「消耗活力值得机会」）要十几秒才变完成，
      *  留足到 ~30s 以覆盖落定偏慢的情况（原先 6 轮≈18s 仍会把这类任务误判成失败）。 */
-    private static final long PROBE_INTERVAL_MS = 3000L;
-    private static final int PROBE_ROUNDS = 10;
+    private static final long PROBE_INTERVAL_MS = 1000L;
+    private static final int PROBE_ROUNDS = 4;
 
     /** 处理结论 */
     public enum Outcome {

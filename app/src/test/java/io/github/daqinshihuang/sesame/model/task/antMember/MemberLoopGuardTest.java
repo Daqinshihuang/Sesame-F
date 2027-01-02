@@ -87,8 +87,10 @@ public class MemberLoopGuardTest {
     @Test
     public void repeatedServerBusyTripsConsecutiveFailures() {
         MemberLoopGuard g = new MemberLoopGuard();
-        assertTrue(g.record(MemberResultPolicy.Outcome.SERVER_BUSY));
-        assertTrue(g.record(MemberResultPolicy.Outcome.SERVER_BUSY));
+        // 默认连续失败阈值 6 次：前 5 次仍可继续，第 6 次熔断
+        for (int i = 0; i < MemberLoopGuard.DEFAULT_MAX_CONSECUTIVE_FAILURES - 1; i++) {
+            assertTrue(g.record(MemberResultPolicy.Outcome.SERVER_BUSY));
+        }
         assertFalse(g.record(MemberResultPolicy.Outcome.SERVER_BUSY));
         assertEquals(MemberLoopGuard.StopReason.CONSECUTIVE_FAILURES, g.stopReason());
     }
@@ -100,8 +102,9 @@ public class MemberLoopGuardTest {
         assertTrue(g.record(MemberResultPolicy.Outcome.UNKNOWN));
         assertTrue(g.record(MemberResultPolicy.Outcome.SUCCESS));
         assertEquals(0, g.consecutiveFailures());
-        assertTrue(g.record(MemberResultPolicy.Outcome.RETRYABLE));
-        assertTrue(g.record(MemberResultPolicy.Outcome.RETRYABLE));
+        for (int i = 0; i < MemberLoopGuard.DEFAULT_MAX_CONSECUTIVE_FAILURES - 1; i++) {
+            assertTrue(g.record(MemberResultPolicy.Outcome.RETRYABLE));
+        }
         assertFalse(g.record(MemberResultPolicy.Outcome.RETRYABLE));
         assertEquals(MemberLoopGuard.StopReason.CONSECUTIVE_FAILURES, g.stopReason());
     }

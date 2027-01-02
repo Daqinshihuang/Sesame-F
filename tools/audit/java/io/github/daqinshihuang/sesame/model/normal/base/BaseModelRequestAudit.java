@@ -84,11 +84,11 @@ public final class BaseModelRequestAudit {
                         && gate.contains("BaseModelBudget::consume"),
                 "基础配置预算未按 uid 落盘、未复用 MemberActionBudget 或闸门未注入 consume"));
 
-        out.add(new Check("统一请求闸门参数明确：单轮 100 次、800ms + 200ms 抖动、连续失败 3 次、同 key 限 3 次、60 秒自动开轮",
+        out.add(new Check("统一请求闸门参数明确：单轮 100 次、400ms + 100ms 抖动、连续失败 6 次、同 key 限 3 次、60 秒自动开轮",
                 gate.contains("MAX_ROUND_REQUESTS = 100")
-                        && gate.contains("MIN_INTERVAL_MS = 800L")
-                        && gate.contains("JITTER_MS = 200L")
-                        && gate.contains("MAX_CONSECUTIVE_FAILURES = 3")
+                        && gate.contains("MIN_INTERVAL_MS = 400L")
+                        && gate.contains("JITTER_MS = 100L")
+                        && gate.contains("MAX_CONSECUTIVE_FAILURES = 6")
                         && gate.contains("DEFAULT_MAX_ATTEMPTS_PER_KEY = 3")
                         && gate.contains("ROUND_IDLE_RESET_MS = 60_000L")
                         && gate.contains("new MemberActionPacer(MAX_ROUND_REQUESTS, MIN_INTERVAL_MS, JITTER_MS, MAX_CONSECUTIVE_FAILURES)")

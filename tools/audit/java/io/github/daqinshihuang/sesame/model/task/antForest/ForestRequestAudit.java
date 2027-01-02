@@ -147,11 +147,11 @@ public final class ForestRequestAudit {
                         && forestBudget.contains("public static void roll()"),
                 "森林预算未按 uid 落盘、未复用 MemberActionBudget 或闸门未注入 consume"));
 
-        out.add(new Check("统一请求闸门参数明确：单轮 1000 次、350ms + 250ms 抖动、连续失败 3 次、同 key 按分类限次",
+        out.add(new Check("统一请求闸门参数明确：单轮 1000 次、200ms + 250ms 抖动、连续失败 6 次、同 key 按分类限次",
                 gate.contains("MAX_ROUND_REQUESTS = 1000")
-                        && gate.contains("MIN_INTERVAL_MS = 350L")
+                        && gate.contains("MIN_INTERVAL_MS = 200L")
                         && gate.contains("JITTER_MS = 250L")
-                        && gate.contains("MAX_CONSECUTIVE_FAILURES = 3")
+                        && gate.contains("MAX_CONSECUTIVE_FAILURES = 6")
                         && gate.contains("DEFAULT_MAX_ATTEMPTS_PER_KEY = 6")
                         && gate.contains("new MemberActionPacer(MAX_ROUND_REQUESTS, MIN_INTERVAL_MS, JITTER_MS, MAX_CONSECUTIVE_FAILURES)")
                         && gate.contains("new MemberLoopGuard(MAX_ROUND_REQUESTS, 20, DEFAULT_MAX_ATTEMPTS_PER_KEY,")

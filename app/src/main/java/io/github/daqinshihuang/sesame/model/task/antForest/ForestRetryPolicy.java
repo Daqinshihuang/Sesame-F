@@ -17,8 +17,8 @@ import io.github.daqinshihuang.sesame.data.PerformanceMode;
 public final class ForestRetryPolicy {
 
     public static final int MAX_RETRY = 3;
-    private static final long[] BASE_DELAY_MS = {10_000L, 30_000L, 60_000L, 180_000L};
-    public static final long MAX_DELAY_MS = 240_000L;
+    private static final long[] BASE_DELAY_MS = {3_000L, 8_000L, 20_000L, 60_000L};
+    public static final long MAX_DELAY_MS = 90_000L;
     private static final long JITTER_MS = 2_000L;
 
     private ForestRetryPolicy() {

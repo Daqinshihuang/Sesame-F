@@ -24,8 +24,8 @@ public final class ThrottleRetry {
 
     /** 默认总尝试次数（含首次）。桥内又有一层重试，两层叠加会放大限流，这里只留一次。 */
     private static final int DEFAULT_ATTEMPTS = 2;
-    private static final long BASE_DELAY_MS = 4000L;
-    private static final long MAX_DELAY_MS = 20000L;
+    private static final long BASE_DELAY_MS = 1500L;
+    private static final long MAX_DELAY_MS = 8000L;
 
     private ThrottleRetry() {
     }

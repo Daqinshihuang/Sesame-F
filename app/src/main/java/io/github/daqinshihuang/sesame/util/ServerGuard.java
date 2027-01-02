@@ -58,9 +58,9 @@ public final class ServerGuard {
      * 森林收取也跟着停，能量到期没人收；实测 13:03–13:28 整段没收能量。
      */
     private static final long VERIFY_INTERFACE_MS = 10 * 60_000L;
-    private static final long THROTTLE_SUSPEND_MS = 10 * 60_000L;
+    private static final long THROTTLE_SUSPEND_MS = 3 * 60_000L;
     private static final long THROTTLE_WINDOW_MS = 5 * 60_000L;
-    private static final int THROTTLE_WINDOW_HITS = 3;
+    private static final int THROTTLE_WINDOW_HITS = 5;
 
     /**
      * 接口级冷却统一上限 60 分钟。
@@ -68,12 +68,12 @@ public final class ServerGuard {
      * 「不支持 rpc」原先 12 小时、验证逐级翻倍原先封顶 4 小时、限流翻倍原先封顶 2 小时，
      * 现在一律收敛到 60 分钟。既有的超长冷却在读取时同样截到这个上限。
      */
-    private static final long INTERFACE_COOLDOWN_MAX_MS = 60 * 60_000L;
+    private static final long INTERFACE_COOLDOWN_MAX_MS = 30 * 60_000L;
 
     /** 接口级冷却：命中一次就停这个接口，其他接口照常，避免整轮任务被一个接口拖停 */
-    private static final long THROTTLE_COOLDOWN_MS = 5 * 60_000L;
+    private static final long THROTTLE_COOLDOWN_MS = 2 * 60_000L;
     private static final long THROTTLE_COOLDOWN_MAX_MS = INTERFACE_COOLDOWN_MAX_MS;
-    private static final long BUSY_COOLDOWN_MS = 10 * 60_000L;
+    private static final long BUSY_COOLDOWN_MS = 3 * 60_000L;
     private static final long UNSUPPORTED_COOLDOWN_MS = INTERFACE_COOLDOWN_MAX_MS;
     /**
      * 请求里没有 source 时（无法按「接口 + 调用方」细分）的 400000040 冷却。
@@ -82,13 +82,13 @@ public final class ServerGuard {
      */
     private static final long UNSUPPORTED_UNSCOPED_COOLDOWN_MS = INTERFACE_COOLDOWN_MAX_MS;
     /** 验证态连续命中逐级翻倍，封顶 120 分钟（验证只能人工过，比其它接口多留一倍余量） */
-    private static final long VERIFY_COOLDOWN_MAX_MS = 120 * 60_000L;
+    private static final long VERIFY_COOLDOWN_MAX_MS = 45 * 60_000L;
     /** error 48 / 当前网络不可用：只停该接口 1 分钟，不参与升级，避免真断网被当成风控 */
     private static final long NETWORK_COOLDOWN_MS = 60_000L;
     private static final int INTERFACE_MAP_LIMIT = 200;
     private static final int STREAK_LIMIT = 200;
     /** 验证限停期间每 5 分钟放行一次真实探测，成功即恢复任务，不必等人 */
-    private static final long VERIFY_PROBE_INTERVAL_MS = 5 * 60_000L;
+    private static final long VERIFY_PROBE_INTERVAL_MS = 2 * 60_000L;
     /** 回放应答的最大长度；超长的列表类应答不缓存，改用同类最小应答 */
     private static final int BODY_MAX_LEN = 4096;
     /** 400000040 冷却键里的「接口与调用方」分隔符；只用于拼接，不参与接口名 */
@@ -302,8 +302,10 @@ public final class ServerGuard {
         }
         // 把分类结果同步给公共节流器：限流/繁忙等失败翻倍退避，恢复正常即复位
         ThrottleFeedback.onRiskControl(method, kind);
+        RoundTelemetry.recordRpc(isSuccess(jo));
         if (kind == Kind.NONE) {
             if (isSuccess(jo)) {
+                AdaptiveGovernance.record(AdaptiveGovernance.Feedback.SUCCESS, null);
                 // 探测请求成功：验证已解除，立刻恢复任务，不用等人
                 if (suspendKind == Kind.VERIFY) {
                     clearVerifySuspend();
@@ -318,6 +320,11 @@ public final class ServerGuard {
         long now = System.currentTimeMillis();
         String name = method == null || method.isEmpty() ? "未知接口" : method;
         String body = jo == null ? null : jo.toString();
+        AdaptiveGovernance.record(
+                kind == Kind.VERIFY ? AdaptiveGovernance.Feedback.HARD_RISK
+                        : kind == Kind.UNSUPPORTED ? AdaptiveGovernance.Feedback.TERMINAL
+                        : AdaptiveGovernance.Feedback.SOFT_REJECT,
+                null);
         switch (kind) {
             case VERIFY: {
                 // 新的验证事件：换接口时先作废旧证据，文案只反映这一次验证
@@ -428,8 +435,8 @@ public final class ServerGuard {
             return;
         }
         String name = method == null || method.isEmpty() ? "未知接口" : method;
-        // 收取主链路不受任何全局限停影响
-        if (CORE_INTERFACES.contains(name)) {
+        // 收取/做任务/领奖主链路不受任何全局限停影响
+        if (CORE_INTERFACES.contains(name) || AdaptiveGovernance.isCoreInterface(name)) {
             return;
         }
         if (!isSuspended()) {
@@ -447,6 +454,7 @@ public final class ServerGuard {
             }
             return;
         }
+        RoundTelemetry.recordGateDeny("SERVER_PAUSE");
         throw new TaskCancelledException(suspendTip() + "，跳过 " + name);
     }
 

@@ -26,9 +26,9 @@ import java.util.function.BooleanSupplier;
 public final class SesameHeartbeat {
 
     /** 有活动配置时的心跳间隔（毫秒），与原有定时精度一致。 */
-    public static final long BUSY_INTERVAL_MS = 3_000L;
+    public static final long BUSY_INTERVAL_MS = 1_500L;
     /** 无活动配置时的空闲心跳间隔（毫秒）；分钟级定时最多延迟这么多，且仍按区间判定不会漏触发。 */
-    public static final long IDLE_INTERVAL_MS = 12_000L;
+    public static final long IDLE_INTERVAL_MS = 6_000L;
 
     private static final List<Task> TASKS = new CopyOnWriteArrayList<>();
     private static volatile ScheduledExecutorService scheduler;

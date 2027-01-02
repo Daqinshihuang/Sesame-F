@@ -1177,7 +1177,11 @@ public class ApplicationHook {
                                     // 被停止/重载的旧代不能补排期，否则会在 stopHandler 清链后复活一条旧链
                                     if (!tickScheduled && !RunGeneration.isStale()
                                             && !Thread.currentThread().isInterrupted()) {
-                                        execDelayedHandler(checkInterval > 0 ? checkInterval : FALLBACK_INTERVAL);
+                                        // 任何跳过分支（切号中 / 登录态变动 / 启动保护等）最多 60 秒后自动补排，
+                                        // 不再按 20~50 分钟的执行间隔整段空等；与 execDelayedHandler 的节流去重配合
+                                        execDelayedHandler(Math.min(
+                                                checkInterval > 0 ? checkInterval : FALLBACK_INTERVAL,
+                                                FALLBACK_INTERVAL));
                                     }
                                 }
                             }
@@ -2940,7 +2944,7 @@ public class ApplicationHook {
     };
 
     /** 只收能量窗口内的重收间隔：好友能量 7:00 起陆续成熟，5 分钟一轮足够兜住 */
-    private static final long ENERGY_WINDOW_INTERVAL = 5 * 60 * 1000L;
+    private static final long ENERGY_WINDOW_INTERVAL = 2 * 60 * 1000L;
 
     /**
      * 计算下一轮的排期延迟。平日按执行间隔；「只收能量时间」窗口内压到 5 分钟一轮，

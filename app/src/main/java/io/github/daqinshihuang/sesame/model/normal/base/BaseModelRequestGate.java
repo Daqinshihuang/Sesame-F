@@ -42,11 +42,11 @@ public final class BaseModelRequestGate {
     /** 单轮最多请求次数（覆盖用户自定义 RPC 列表逐条执行）。 */
     private static final int MAX_ROUND_REQUESTS = 100;
     /** 最小请求间隔（毫秒）。 */
-    private static final long MIN_INTERVAL_MS = 800L;
+    private static final long MIN_INTERVAL_MS = 400L;
     /** 抖动幅度（毫秒）：稳定伪随机，避免机械固定节奏。 */
-    private static final long JITTER_MS = 200L;
+    private static final long JITTER_MS = 100L;
     /** 连续失败熔断阈值。 */
-    private static final int MAX_CONSECUTIVE_FAILURES = 3;
+    private static final int MAX_CONSECUTIVE_FAILURES = 6;
     /** 同 key 单轮最多尝试次数（默认值；分类放宽/收紧见 {@link #maxAttemptsFor(String)}）。 */
     private static final int DEFAULT_MAX_ATTEMPTS_PER_KEY = 3;
     /** 距上一次请求超过该间隔即视为新一轮（ModelTask 每轮启动时调用一次）。 */

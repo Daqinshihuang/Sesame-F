@@ -44,11 +44,11 @@ public final class MemberActionPacer {
     }
 
     /** 默认最小请求间隔：450ms。 */
-    public static final long DEFAULT_MIN_INTERVAL_MS = 450L;
+    public static final long DEFAULT_MIN_INTERVAL_MS = 250L;
     /** 默认抖动幅度：350ms（稳定伪随机，便于复现测试）。 */
     public static final long DEFAULT_JITTER_MS = 350L;
     /** 默认连续失败熔断阈值。 */
-    public static final int DEFAULT_MAX_CONSECUTIVE_FAILURES = 3;
+    public static final int DEFAULT_MAX_CONSECUTIVE_FAILURES = 6;
     /** 默认单轮最多请求数（节拍器自带兜底上限）。 */
     public static final int DEFAULT_MAX_PER_ROUND = 80;
 

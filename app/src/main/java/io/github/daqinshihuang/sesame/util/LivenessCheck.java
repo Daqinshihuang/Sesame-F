@@ -23,8 +23,8 @@ public final class LivenessCheck {
 
     public static final String ACTION = "io.github.daqinshihuang.sesame.keepalive.check";
 
-    /** 巡检间隔：15 分钟 */
-    public static final long INTERVAL_MS = 15 * 60_000L;
+    /** 巡检间隔：3 分钟；宿主被 ROM 清掉后最多 3 分钟即可拉回，避免整段「没动静」 */
+    public static final long INTERVAL_MS = 3 * 60_000L;
 
     /** 探活等待：宿主在线时回包通常在百毫秒内，1.5 秒足够覆盖冷启动边缘 */
     private static final long PING_TIMEOUT_MS = 1500L;

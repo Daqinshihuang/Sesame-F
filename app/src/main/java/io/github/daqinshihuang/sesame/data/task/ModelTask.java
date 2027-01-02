@@ -95,14 +95,18 @@ public abstract class ModelTask extends Model {
     private static final int CORE_THREAD_COUNT = Math.min(MODEL_COUNT,
             Math.max(2, Runtime.getRuntime().availableProcessors()));
 
-    /** 异步模型提交间隔：保留基础限流，不再每轮固定空转约 25 秒。 */
-    private static final long DISPATCH_INTERVAL_MS = 150L;
+    /** 异步模型提交间隔：由自适应档位动态给出（初始 60ms，加速档 40/25ms）。 */
+    private static long dispatchIntervalMs() {
+        return io.github.daqinshihuang.sesame.util.AdaptiveGovernance.dispatchIntervalMs();
+    }
     /**
-     * 派发抖动上限：固定 150ms 会让十几个模块以完全相同的节奏起跑，
-     * 秒级内形成一串同时到达的请求，既像脚本也更容易撞限流。
-     * 加 0~650ms 随机后，整轮起跑摊到十秒左右，节奏更接近人工。
+     * 派发抖动上限：由自适应档位动态给出（初始 150ms，加速档 100/60ms）。
+     * 保留小幅随机避免十几个模块以完全相同的节奏起跑形成请求尖峰，
+     * 同时不再把整轮起跑摊到十秒左右。
      */
-    private static final long DISPATCH_JITTER_MS = 650L;
+    private static long dispatchJitterMs() {
+        return io.github.daqinshihuang.sesame.util.AdaptiveGovernance.dispatchJitterMs();
+    }
 
     /**
      * 主任务线程池：上限为模型数，饱和后回退到调用线程执行。
@@ -152,7 +156,8 @@ public abstract class ModelTask extends Model {
      * 未就绪的 MTOP 模块还会被各自的短路闸门兜底。
      */
     private static void awaitRpcReadyBarrier() {
-        long deadline = System.currentTimeMillis() + 8_000L;
+        io.github.daqinshihuang.sesame.util.RoundTelemetry.beginRound(System.currentTimeMillis());
+        long deadline = System.currentTimeMillis() + 2_000L;
         boolean logged = false;
         while (!io.github.daqinshihuang.sesame.hook.ApplicationHook.isRpcBridgeReady()
                 && System.currentTimeMillis() < deadline && !RunGeneration.isStale()) {
@@ -572,6 +577,7 @@ public abstract class ModelTask extends Model {
                     throw t;
                 }
             }
+            io.github.daqinshihuang.sesame.util.RoundTelemetry.recordAction();
             return true;
         } catch (Exception e) {
             Log.printStackTrace(e);
@@ -682,8 +688,8 @@ public abstract class ModelTask extends Model {
                             if (started && !task.isSync()) {
                                 // 同步任务返回时已经跑完，不再追加等待；异步提交之间保留短暂限流
                                 try {
-                                    TimeUtil.sleep(DISPATCH_INTERVAL_MS
-                                            + (long) (Math.random() * DISPATCH_JITTER_MS));
+                                    TimeUtil.sleep(dispatchIntervalMs()
+                                            + (long) (Math.random() * dispatchJitterMs()));
                                 } catch (TaskCancelledException e) {
                                     return;
                                 }
@@ -702,6 +708,11 @@ public abstract class ModelTask extends Model {
             }
         } finally {
             roundDispatching.decrementAndGet();
+            String summary = io.github.daqinshihuang.sesame.util.RoundTelemetry.endRound(
+                    System.currentTimeMillis(), ConcurrencyGate.limit());
+            if (!summary.isEmpty()) {
+                Log.record(summary);
+            }
         }
     }
 

@@ -49,9 +49,10 @@ public class GovernancePolicyTest {
         try {
             GovernancePolicy.setBudgetScalePercent(100);
             assertEquals(100, GovernancePolicy.budgetScalePercent());
-            assertEquals(30, GovernancePolicy.effectiveLimit("forest.collect", 10, null));
+            // forest.collect 属 CORE 主链动作，自适应预算倍率为 5
+            assertEquals(50, GovernancePolicy.effectiveLimit("forest.collect", 10, null));
             GovernancePolicy.setBudgetScalePercent(200);
-            assertEquals(60, GovernancePolicy.effectiveLimit("forest.collect", 10, null));
+            assertEquals(100, GovernancePolicy.effectiveLimit("forest.collect", 10, null));
             assertEquals(20, GovernancePolicy.effectiveLimit("forest.visit", 10, null));
             assertEquals("显式覆盖优先于全局倍率",
                     15, GovernancePolicy.effectiveLimit("forest.collect", 10, 15));

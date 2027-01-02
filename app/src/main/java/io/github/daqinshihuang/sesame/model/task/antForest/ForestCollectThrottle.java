@@ -45,20 +45,20 @@ public final class ForestCollectThrottle {
     /** 同一批请求的重试不重复升级：两次命中至少间隔 20 秒 */
     private static final long MIN_HIT_GAP_MS = 20_000L;
     /** 10 分钟无命中降一级 */
-    private static final long DECAY_QUIET_MS = 10 * 60_000L;
+    private static final long DECAY_QUIET_MS = 5 * 60_000L;
     /** 30 分钟干净直接回满 */
-    private static final long RESET_QUIET_MS = 30 * 60_000L;
+    private static final long RESET_QUIET_MS = 15 * 60_000L;
     /** L3 冷却时长 */
-    private static final long HEAVY_PAUSE_MS = 12 * 60_000L;
+    private static final long HEAVY_PAUSE_MS = 5 * 60_000L;
     /** 连续多少次干净收取可降一级 */
-    private static final int CLEAN_HITS_PER_LEVEL = 25;
+    private static final int CLEAN_HITS_PER_LEVEL = 10;
     /** 命中后这段时间内不因干净收取降档，避免「降下去又被同一批请求顶回来」 */
     private static final long CLEAN_DECAY_GUARD_MS = 60_000L;
 
     /** 下标即档位：间隔倍数 */
     private static final double[] INTERVAL_FACTOR = {1.0d, 1.5d, 2.5d, 3.5d};
     /** 下标即档位：单次批量气泡上限（L0 沿用原来的 6 个） */
-    private static final int[] BATCH_LIMIT = {6, 3, 2, 1};
+    private static final int[] BATCH_LIMIT = {8, 4, 3, 2};
     /** 下标即档位：额外重试次数上限 */
     private static final int[] RETRY_LIMIT = {Integer.MAX_VALUE, 1, 0, 0};
     /**
@@ -70,7 +70,7 @@ public final class ForestCollectThrottle {
      * （23:59 命中 → 停到次日 00:59），早上 7 点那一波好友能量全程没有人收。
      * 1004 只是"这批先别点了"，不是账号被限制，不该按小时计。
      */
-    private static final long[] SOFT_REJECT_PAUSE_MS = {0L, 0L, 3 * 60_000L, HEAVY_PAUSE_MS};
+    private static final long[] SOFT_REJECT_PAUSE_MS = {0L, 0L, 60_000L, HEAVY_PAUSE_MS};
 
     private static final Map<String, State> STATES = new ConcurrentHashMap<>();
 
@@ -133,9 +133,10 @@ public final class ForestCollectThrottle {
         return result;
     }
 
-    /** 收取间隔倍数，1.0 表示不降档 */
+    /** 收取间隔倍数，1.0 表示不降档；叠加自适应反馈档，连续干净成功可进一步缩短间隔 */
     public static double intervalFactor(String uid) {
-        return INTERVAL_FACTOR[level(uid)];
+        return Math.max(0.35d, INTERVAL_FACTOR[level(uid)]
+                * io.github.daqinshihuang.sesame.util.AdaptiveGovernance.intervalFactor("forest.collect"));
     }
 
     /** 单次批量收取的气泡上限 */

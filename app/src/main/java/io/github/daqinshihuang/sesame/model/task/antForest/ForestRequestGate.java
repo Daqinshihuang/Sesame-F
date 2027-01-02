@@ -49,11 +49,11 @@ public final class ForestRequestGate {
     /** 单轮最多请求次数（覆盖好友收能量、能量雨/打地鼠、任务逐条、道具、大富翁、巡护）。 */
     private static final int MAX_ROUND_REQUESTS = 1000;
     /** 最小请求间隔（毫秒）。 */
-    private static final long MIN_INTERVAL_MS = 350L;
+    private static final long MIN_INTERVAL_MS = 200L;
     /** 抖动幅度（毫秒）：稳定伪随机，避免机械固定节奏。 */
     private static final long JITTER_MS = 250L;
     /** 连续失败熔断阈值。 */
-    private static final int MAX_CONSECUTIVE_FAILURES = 3;
+    private static final int MAX_CONSECUTIVE_FAILURES = 6;
     /** 同 key 单轮最多尝试次数（默认值；分类放宽/收紧见 {@link #maxAttemptsFor(String)}）。 */
     private static final int DEFAULT_MAX_ATTEMPTS_PER_KEY = 6;
 

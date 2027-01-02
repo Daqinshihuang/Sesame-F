@@ -60,7 +60,7 @@ public final class MemberLoopGuard {
     /** 默认单 key 尝试上限。 */
     public static final int DEFAULT_MAX_ATTEMPTS_PER_KEY = 3;
     /** 默认连续失败熔断阈值。 */
-    public static final int DEFAULT_MAX_CONSECUTIVE_FAILURES = 3;
+    public static final int DEFAULT_MAX_CONSECUTIVE_FAILURES = 6;
     /** 默认相同摘要连续出现多少次判定无进展。 */
     public static final int DEFAULT_MAX_REPEAT_SIGNATURES = 3;
 

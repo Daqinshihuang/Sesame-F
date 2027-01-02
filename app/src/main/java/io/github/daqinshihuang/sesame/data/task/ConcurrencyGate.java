@@ -18,8 +18,10 @@ public final class ConcurrencyGate {
 
     public static final int MIN = 2;
     public static final int MAX = 8;
-    /** 默认值：与 3.9.x 以来的固定并发一致，保证不改配置时行为不变。 */
-    public static final int DEFAULT = 2;
+    /** 旧版默认并发 2：用于识别「用户从未改过线程数」，此时交给自适应档位提升。 */
+    private static final int LEGACY_DEFAULT = 2;
+    /** 新默认并发：在自适应初始档即可达到 GR 级别的多业务并行。 */
+    public static final int DEFAULT = 4;
 
     private static final long CONFIG_REFRESH_MS = 1000L;
 
@@ -53,7 +55,13 @@ public final class ConcurrencyGate {
         }
         lastRefreshAt = now;
         try {
-            applyConfigured(AccountSwitchConfig.read().getThreadConcurrency());
+            int configured = AccountSwitchConfig.read().getThreadConcurrency();
+            // 未显式调整过线程数时按反馈自适应（4~6），上限仍受 MAX=8 约束；
+            // 用户手动设过 2/3/5/8 时完全尊重配置，不擅自放大。
+            if (configured == LEGACY_DEFAULT) {
+                configured = io.github.daqinshihuang.sesame.util.AdaptiveGovernance.maxConcurrency();
+            }
+            applyConfigured(configured);
         } catch (Throwable ignored) {
             // 读不到配置就维持现状
         }

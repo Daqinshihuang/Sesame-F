@@ -1,10 +1,5 @@
 package io.github.daqinshihuang.sesame.util;
 
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.HashSet;
-import java.util.Set;
-
 /**
  * 请求治理分层策略（纯逻辑、无 Android 依赖）。
  *
@@ -20,24 +15,12 @@ import java.util.Set;
 public final class GovernancePolicy {
 
     /** 必需分类的默认额度倍率：3 倍，避免领奖被前两轮耗尽，同时保留防刷上限。 */
-    public static final int ESSENTIAL_MULTIPLIER = 3;
+    public static final int ESSENTIAL_MULTIPLIER = 5;
     /** 用户可在设置页选择的每日请求上限倍率档位（百分比）。 */
     public static final int[] BUDGET_SCALE_OPTIONS = {100, 150, 200, 300};
     /** 全局额度倍率上限，防止填写过大值造成溢出或失控。 */
     public static final int MAX_BUDGET_SCALE_PERCENT = 500;
     private static volatile int budgetScalePercent = 100;
-
-    /**
-     * 必需分类（与 MemberActionBudget.CAT_* 对齐；直接写字符串避免循环依赖）。
-     * <ul>
-     *   <li>sesame.claim / cert.receive / game.prize / gold.collect：各类领奖；</li>
-     *   <li>forest.collect / forest.task：森林收取与任务领奖。</li>
-     * </ul>
-     */
-    private static final Set<String> ESSENTIAL_CATEGORIES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
-            "sesame.claim", "cert.receive", "game.prize", "gold.collect",
-            "forest.collect", "forest.task"
-    )));
 
     /** 治理层拦截原因，供诊断聚合与用户可见提示。 */
     public enum Reason {
@@ -63,7 +46,7 @@ public final class GovernancePolicy {
     }
 
     public static boolean isEssential(String category) {
-        return category != null && ESSENTIAL_CATEGORIES.contains(category.trim());
+        return AdaptiveGovernance.tier(category) != AdaptiveGovernance.Tier.OPTIONAL;
     }
 
     /** 当前全局每日请求上限倍率（百分比，默认 100）。 */
@@ -84,7 +67,7 @@ public final class GovernancePolicy {
         if (base == null || base <= 0) {
             return 0;
         }
-        long limit = isEssential(category) ? (long) base * ESSENTIAL_MULTIPLIER : base;
+        long limit = (long) base * AdaptiveGovernance.budgetMultiplier(category);
         limit = (limit * budgetScalePercent + 99L) / 100L;
         return (int) Math.min(limit, 100_000L);
     }

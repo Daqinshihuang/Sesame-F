@@ -43,9 +43,9 @@ public class ForestRetryPolicyTest {
     public void delayHasFloorAndCeiling() {
         for (int i = 0; i < 3; i++) {
             long d = ForestRetryPolicy.retryDelayMs(i, "网络异常");
-            assertTrue("网络延迟应 >= 基础值", d >= 10_000L);
+            assertTrue("网络延迟不低于基础值的 2 倍", d >= 3_000L * 2);
             long f = ForestRetryPolicy.retryDelayMs(i, "频繁");
-            assertTrue(f >= 10_000L);
+            assertTrue(f >= 3_000L * 3);
             assertTrue(f <= ForestRetryPolicy.MAX_DELAY_MS);
         }
     }
@@ -53,6 +53,6 @@ public class ForestRetryPolicyTest {
     @Test
     public void delayNeverNegative() {
         long d = ForestRetryPolicy.retryDelayMs(-5, null);
-        assertTrue(d >= 10_000L);
+        assertTrue(d >= 3_000L);
     }
 }

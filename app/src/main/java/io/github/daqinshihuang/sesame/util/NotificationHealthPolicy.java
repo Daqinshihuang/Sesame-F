@@ -28,8 +28,8 @@ public final class NotificationHealthPolicy {
     public static final long FOREGROUND_RETRY_BASE_MS = 30L * 60_000L;
     /** 权限/渠道被关时的巡检间隔：不再每 20 秒空转重发，5 分钟查一次用户是否重新开启。 */
     public static final long PERMISSION_BLOCKED_INTERVAL_MS = 5L * 60_000L;
-    public static final long SELF_HEAL_INTERVAL_MS = 20_000L;
-    public static final long SELF_HEAL_MAX_INTERVAL_MS = 300_000L;
+    public static final long SELF_HEAL_INTERVAL_MS = 10_000L;
+    public static final long SELF_HEAL_MAX_INTERVAL_MS = 60_000L;
 
     public static final int TYPE_DATA_SYNC = 1 << 3;
     public static final int TYPE_SPECIAL_USE = 1 << 30;
@@ -101,8 +101,10 @@ public final class NotificationHealthPolicy {
     public static long selfHealInterval(Problem visibility, boolean foregroundAvailable, int misses) {
         long delay;
         if (visibility == Problem.PERMISSION_DISABLED || visibility == Problem.CHANNEL_DISABLED) {
-            delay = PERMISSION_BLOCKED_INTERVAL_MS;
-        } else if (foregroundAvailable) {
+            // 这类只能等用户去设置里打开，维持 5 分钟一查，不受自愈退避上限（1 分钟）压缩
+            return PERMISSION_BLOCKED_INTERVAL_MS;
+        }
+        if (foregroundAvailable) {
             delay = SELF_HEAL_INTERVAL_MS;
         } else {
             delay = 60_000L;
