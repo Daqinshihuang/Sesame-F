@@ -1308,13 +1308,6 @@ public final class AccountSwitchController {
                 Log.record("自动切号🔄️ 自动切号登录已关闭，取消本次切号");
                 return;
             }
-            if (!AccountSwitchConfig.isSwitchWindowActive()) {
-                // 锁定时段外只保持当前账号：不切号，也不打断正在跑的任务
-                Log.record("自动切号🔄️ 当前不在切号锁定时段 "
-                        + AccountSwitchConfig.getAccountSwitchLockWindow() + " 内，保持当前账号");
-                nextAttemptAt = System.currentTimeMillis() + FAILED_RETRY_MILLIS;
-                return;
-            }
             if (scheduledSwitchAt > 0) {
                 // 定时切号已接管，当前任务已终止，直接交给定时流程
                 Log.record("自动切号🔄️ 定时切号已接管，取消本次切号");
@@ -1383,22 +1376,6 @@ public final class AccountSwitchController {
 
             AccountSwitchConfig.Account target = null;
             int targetIndex = -1;
-            // 诊断：dump 每个账号的 loginId 解析结果，定位「跳过账号2」的原因
-            StringBuilder diag = new StringBuilder("自动切号🔄️ 账号诊断: ");
-            for (AccountSwitchConfig.Account a : effective) {
-                if (a == null) {
-                    continue;
-                }
-                String uid = a.getUid();
-                AlipayAccountSwitchBridge.HostAccount ha = uid == null ? null : hostMap.get(uid);
-                String lid = resolveLoginId(a, hostMap);
-                diag.append(a.getUid())
-                        .append("(hasRec=").append(ha != null)
-                        .append(",loginId=").append(lid == null ? "null" : lid)
-                        .append(") ");
-            }
-            diag.append("currentUid=").append(currentUid);
-            Log.record(diag.toString());
             for (int step = 0; step < effective.size(); step++) {
                 int index = (start + step) % effective.size();
                 AccountSwitchConfig.Account candidate = effective.get(index);
@@ -1479,6 +1456,44 @@ public final class AccountSwitchController {
              */
             boolean roundEnd = roundEndAccount != null && allVisited;
 
+            // 切号目标改成轮次收尾账号（常态保持账号，或没配时列表里第一个可用账号）
+            if (roundEnd && roundEndIndex >= 0 && roundEndIndex != targetIndex) {
+                target = effective.get(roundEndIndex);
+                targetIndex = roundEndIndex;
+            }
+
+            boolean windowActive = AccountSwitchConfig.isSwitchWindowActive();
+            if (!windowActive && !AccountSwitchPolicy.canSwitchOutsideWindow(
+                    currentUid, target.getUid(), config.getAccountSwitchFinalAccountUid())) {
+                // 锁定时段外只保持当前账号：不切号，也不打断正在跑的任务
+                Log.record("自动切号🔄️ 当前不在切号锁定时段 "
+                        + AccountSwitchConfig.getAccountSwitchLockWindow() + " 内，保持当前账号");
+                nextAttemptAt = System.currentTimeMillis() + FAILED_RETRY_MILLIS;
+                return;
+            }
+            if (!windowActive) {
+                Log.record("自动切号🔄️ 当前不在切号锁定时段 "
+                        + AccountSwitchConfig.getAccountSwitchLockWindow()
+                        + " 内，放行切回常态保持账号");
+            }
+
+            // 诊断：dump 每个账号的 loginId 解析结果，定位「跳过账号2」的原因
+            StringBuilder diag = new StringBuilder("自动切号🔄️ 账号诊断: ");
+            for (AccountSwitchConfig.Account a : effective) {
+                if (a == null) {
+                    continue;
+                }
+                String uid = a.getUid();
+                AlipayAccountSwitchBridge.HostAccount ha = uid == null ? null : hostMap.get(uid);
+                String lid = resolveLoginId(a, hostMap);
+                diag.append(a.getUid())
+                        .append("(hasRec=").append(ha != null)
+                        .append(",loginId=").append(lid == null ? "null" : lid)
+                        .append(") ");
+            }
+            diag.append("currentUid=").append(currentUid);
+            Log.record(diag.toString());
+
             String loginId = resolveLoginId(target, hostMap);
             boolean sameAccount = target.getUid().equals(currentUid);
             if (!sameAccount && StringUtil.isEmpty(loginId)) {
@@ -1512,13 +1527,6 @@ public final class AccountSwitchController {
                 // 本轮刚走完：记下这个时刻作为轮次间隔的计时起点
                 if (roundFinishedAt <= 0) {
                     roundFinishedAt = System.currentTimeMillis();
-                }
-                // 切号目标改成轮次收尾账号（常态保持账号，或没配时列表里第一个可用账号）
-                if (roundEndIndex >= 0 && roundEndIndex != targetIndex) {
-                    target = effective.get(roundEndIndex);
-                    targetIndex = roundEndIndex;
-                    loginId = resolveLoginId(target, hostMap);
-                    sameAccount = target.getUid().equals(currentUid);
                 }
             }
             Log.record("自动切号🔄️ 开始切换: " + label(currentUid) + " -> " + label(target)
@@ -1606,6 +1614,14 @@ public final class AccountSwitchController {
                     }
                     target = next;
                     loginId = resolveLoginId(target, hostMap);
+                    // 时段外只放行回常态保持账号；跳过的账号不是保持账号时不能顺势切过去
+                    if (!windowActive && !AccountSwitchPolicy.canSwitchOutsideWindow(
+                            currentUid, target.getUid(),
+                            config.getAccountSwitchFinalAccountUid())) {
+                        Log.record("自动切号🔄️ 当前不在切号锁定时段 "
+                                + AccountSwitchConfig.getAccountSwitchLockWindow() + " 内，保持当前账号");
+                        return;
+                    }
                 }
                 // switchTo 返回 true 即信任切号已受理；uid 刷新可能慢于 20 秒，
                 // 不在此处超时恢复旧账号（否则切号被撤销、同一账号无限循环）。
@@ -1703,12 +1719,20 @@ public final class AccountSwitchController {
                 Log.record("自动切号🔄️ 自动切号登录已关闭，取消本次切号");
                 return;
             }
-            if (!AccountSwitchConfig.isSwitchWindowActive()) {
+            boolean windowActive = AccountSwitchConfig.isSwitchWindowActive();
+            if (!windowActive && !AccountSwitchPolicy.canSwitchOutsideWindow(
+                    currentHost.currentUid(), targetUid,
+                    config.getAccountSwitchFinalAccountUid())) {
                 // 锁定时段外只保持当前账号：不切号，也不打断正在跑的任务
                 Log.record("自动切号🔄️ 当前不在切号锁定时段 "
                         + AccountSwitchConfig.getAccountSwitchLockWindow() + " 内，保持当前账号");
                 nextAttemptAt = System.currentTimeMillis() + FAILED_RETRY_MILLIS;
                 return;
+            }
+            if (!windowActive) {
+                Log.record("自动切号🔄️ 当前不在切号锁定时段 "
+                        + AccountSwitchConfig.getAccountSwitchLockWindow()
+                        + " 内，放行切回常态保持账号");
             }
             if (scheduledSwitchAt > 0) {
                 Log.record("自动切号🔄️ 定时切号已接管，取消本次轮次切号");
@@ -1781,6 +1805,14 @@ public final class AccountSwitchController {
                 }
                 targetUid = next.getUid();
                 loginId = resolveLoginId(next, resumeHostMap);
+                // 时段外只放行回常态保持账号；跳过的账号不是保持账号时不能顺势切过去
+                if (!windowActive && !AccountSwitchPolicy.canSwitchOutsideWindow(
+                        currentHost.currentUid(), targetUid,
+                        freshConfig.getAccountSwitchFinalAccountUid())) {
+                    Log.record("自动切号🔄️ 当前不在切号锁定时段 "
+                            + AccountSwitchConfig.getAccountSwitchLockWindow() + " 内，保持当前账号");
+                    return;
+                }
             }
             // 同 doSwitch：switchTo 返回 true 即信任，不超时恢复旧账号
             if (scheduledSwitchAt <= 0) {

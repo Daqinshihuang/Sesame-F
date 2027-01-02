@@ -145,6 +145,26 @@ public final class AccountSwitchPolicy {
     }
 
     /**
+     * 锁定时段外是否放行本次切号：只允许从非常态保持账号切回常态保持账号，
+     * 去小号或其它账号仍拒绝。
+     * <p>未配置常态保持账号、当前账号或目标账号为空时一律不放行，
+     * 避免配置缺失时把锁定时段整体放开。
+     */
+    public static boolean canSwitchOutsideWindow(String currentUid, String targetUid,
+                                                 String finalAccountUid) {
+        if (!isValidFinalAccountUid(finalAccountUid)) {
+            return false;
+        }
+        String hold = finalAccountUid.trim();
+        String current = currentUid == null ? "" : currentUid.trim();
+        String target = targetUid == null ? "" : targetUid.trim();
+        if (current.isEmpty() || target.isEmpty()) {
+            return false;
+        }
+        return !current.equals(hold) && target.equals(hold);
+    }
+
+    /**
      * 把定时时间点（HH / HHmm / HHmmss）换算成当天分钟数（只看时、分，秒向下一分钟截断）；
      * 格式非法返回 -1。
      */
