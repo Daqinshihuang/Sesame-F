@@ -14,6 +14,9 @@ import io.github.daqinshihuang.sesame.data.AppConfig;
  * <p>打开后宿主主线程挂一个 Choreographer 帧回调，持续测量相邻两帧间隔，
  * 超过 200ms 就记一条日志，带上当时的前台页面与后台动作，形如：
  * <pre>卡顿 340ms | 前台=蚂蚁森林 | 后台=收取[第12好友]</pre>
+ * <p>只有在「宿主主进程 + 有 Activity 处于 resumed」时才计时：
+ * 子进程没有宿主界面，灭屏/切后台时 Choreographer 也不再发帧，这两种情况下量到的
+ * 都是整段静默时长（实机日志里出现过 1515114ms），不是掉帧。
  * <p>关闭时不注册生命周期回调、不挂帧回调、不创建 Handler，等于本类完全不存在，
  * 因此可以常驻调用 {@link #sync(Application)} 而不担心开销。
  * <p>只观测、不干预：不改任何执行节拍、不阻塞主线程、失败一律吞掉。
@@ -40,7 +43,22 @@ public final class JankTrace {
     private static volatile String rpc = "";
     /** 当前前台页面简称，由 Activity 生命周期回调维护 */
     private static volatile String foreground = "";
+    /** 当前是否有 Activity 处于 resumed：没有就不计时，见 {@link FrameWatcher} */
+    private static volatile boolean activityResumed;
+    /** 回到前台后的第一帧要丢掉：它距上次绘制可能是整段灭屏时间 */
+    private static volatile boolean resetPending;
     private static volatile long lastReportAtNs;
+
+    /**
+     * 超过这个间隔（5 秒）直接丢弃。
+     * <p>灭屏、进程被冻结、宿主把界面整个撤下时，Choreographer 会停发帧，
+     * 下一次回调的间隔就是整段静默时长——实机日志里出现过 25 分钟（1515114ms）的「卡顿」，
+     * 那不是掉帧，是根本没有帧。
+     */
+    private static final long MAX_GAP_NS = 5_000L * 1000L * 1000L;
+
+    /** 是否宿主主进程：0=未判定，1=主进程，2=子进程（子进程没有宿主界面，不参与计时） */
+    private static volatile int mainProcessState;
 
     private static Application application;
     /** 已注册生命周期回调的 Application，只在主线程读写 */
@@ -62,7 +80,7 @@ public final class JankTrace {
         if (appChanged) {
             application = app;
         }
-        boolean want = Boolean.TRUE.equals(AppConfig.INSTANCE.getJankTrace());
+        boolean want = Boolean.TRUE.equals(AppConfig.INSTANCE.getJankTrace()) && isHostMainProcess();
         boolean stateChanged = want != enabled;
         enabled = want;
         // 帧回调与生命周期回调都绑主线程，统一切到主线程执行。
@@ -107,6 +125,35 @@ public final class JankTrace {
         }
         action = "";
         rpc = "";
+    }
+
+    /**
+     * 是否宿主主进程。
+     * <p>卡顿归因量的是「宿主界面掉帧」，而 :push、:lite1-5、:tools、:gpu_process、
+     * :widgetProvider、:sandboxed_privilege_process0 这些子进程不绘制宿主页面：
+     * 实机日志 92 条「卡顿」全部 前台=未知、后台=空闲，就是这些进程在空转时段留下的。
+     * 拿不到进程名时按主进程处理（宁可多记一条，也不要漏掉真卡顿）。
+     */
+    private static boolean isHostMainProcess() {
+        int state = mainProcessState;
+        if (state != 0) {
+            return state == 1;
+        }
+        boolean main = true;
+        try {
+            Object name = Class.forName("android.app.ActivityThread")
+                    .getMethod("currentProcessName").invoke(null);
+            if (name instanceof String && !((String) name).isEmpty()) {
+                main = ((String) name).indexOf(':') < 0;
+            }
+        } catch (Throwable ignored) {
+            // 反射失败按主进程处理
+        }
+        mainProcessState = main ? 1 : 2;
+        if (!main) {
+            Log.i("卡顿归因跳过：当前不是宿主主进程");
+        }
+        return main;
     }
 
     private static Handler mainHandler() {
@@ -170,6 +217,8 @@ public final class JankTrace {
             foreground = "";
             action = "";
             rpc = "";
+            activityResumed = false;
+            resetPending = false;
             lastReportAtNs = 0L;
         } catch (Throwable ignored) {
             // 摘回调失败不影响功能，下次开启会覆盖
@@ -185,11 +234,22 @@ public final class JankTrace {
             long now = System.nanoTime();
             long delta = lastNs == 0 ? 0 : now - lastNs;
             lastNs = now;
-            if (installed) {
-                Choreographer.getInstance().postFrameCallback(this);
-                if (delta > JANK_THRESHOLD_NS) {
-                    report(delta / 1000000L);
-                }
+            if (!installed) {
+                return;
+            }
+            Choreographer.getInstance().postFrameCallback(this);
+            if (resetPending) {
+                // 刚回到前台：这一帧距上一次绘制可能是几分钟前的灭屏间隙
+                resetPending = false;
+                return;
+            }
+            if (delta > MAX_GAP_NS) {
+                // 灭屏/进程冻结后的首帧，不是掉帧
+                return;
+            }
+            // 没有 resumed 的 Activity 就不计时：此时根本没人在看这个界面
+            if (activityResumed && delta > JANK_THRESHOLD_NS) {
+                report(delta / 1000000L);
             }
         }
     }
@@ -220,14 +280,19 @@ public final class JankTrace {
                 @Override
                 public void onActivityResumed(Activity activity) {
                     foreground = pageName(activity);
+                    activityResumed = true;
+                    // 灭屏/切后台期间帧回调是停的，这里的重置保证恢复后第一帧不被当成卡顿
+                    resetPending = true;
                 }
 
                 @Override
                 public void onActivityPaused(Activity activity) {
+                    activityResumed = false;
                 }
 
                 @Override
                 public void onActivityStopped(Activity activity) {
+                    activityResumed = false;
                 }
 
                 @Override
