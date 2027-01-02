@@ -60,6 +60,19 @@ public class AntFarm extends ModelTask {
     private static final String FLAG_HIRE_NPC_DONE = "antFarm::hireNpcDone::";
     /** 未识别 NPC 的字段明细每天只打一次，避免每轮刷屏 */
     private static final String FLAG_NPC_UNKNOWN_LOGGED = "antFarm::npcUnknownLogged";
+    /** 「冷却期内不换雇」的说明每天只打一次 */
+    private static final String FLAG_NPC_HOLD_LOGGED = "antFarm::npcHoldLogged";
+    /**
+     * 上一次雇佣 NPC 被服务端拒绝（冷却中 / 小鸡太多）后，到该时间点前都不再遣返当前 NPC。
+     * <p>农场同时只能有一只 NPC：先遣返再雇佣，一旦雇佣被拒就落得「两边都没有」，
+     * 下一轮还得重新雇——实机日志里就是「遣返[大表鸽]」紧跟「[黄金鸡]雇佣失败#NPC小鸡雇佣冷却中」，
+     * 一天重复十几次。服务端不给冷却截止时间，按实机一小时一轮仍失败的观测取 90 分钟。
+     */
+    private static volatile long npcHireBlockUntil = 0L;
+    /** 雇佣被拒后的保持时长（毫秒） */
+    private static final long NPC_HIRE_BLOCK_MS = 90 * 60_000L;
+    /** 小鸡太多（鸡位已满）时更短一些：鸡被领走/回收后很快就能再雇 */
+    private static final long NPC_HIRE_BLOCK_BUSY_MS = 30 * 60_000L;
 
     /**
      * 喂鸡「使用美食」：当天被服务端判定"食谱未配置"的菜品标记前缀（后接 cuisineId）。
@@ -4765,7 +4778,19 @@ public class AntFarm extends ModelTask {
                     }
                 }
             }
+            // 已知服务端这段时间雇不了（冷却中 / 鸡位已满）
+            boolean hireBlocked = System.currentTimeMillis() < npcHireBlockUntil;
             if (current != null && !target.animalId.equals(current.animalId)) {
+                // 先遣返就只会让农场空着，下一轮还得重新雇；保持当前 NPC 不动，等冷却过去再换雇
+                if (hireBlocked) {
+                    if (!Status.hasFlagToday(FLAG_NPC_HOLD_LOGGED)) {
+                        Status.flagToday(FLAG_NPC_HOLD_LOGGED);
+                        HireNpc stay = HireNpc.of(current.animalId);
+                        Log.farm("雇佣NPC🐤保持[" + (stay == null ? "当前NPC" : stay.nickName)
+                                + "]#上次换雇[" + target.nickName + "]被服务端拒绝，冷却期内不换雇");
+                    }
+                    return;
+                }
                 if (!sendBackNpc(current)) {
                     return;
                 }
@@ -4773,6 +4798,10 @@ public class AntFarm extends ModelTask {
                 current = null;
             }
             if (current == null) {
+                // 冷却期内不发必失败的雇佣请求，等窗口过去下一轮再补
+                if (hireBlocked) {
+                    return;
+                }
                 if (!hireNpcAnimal(target)) {
                     return;
                 }
@@ -4846,6 +4875,7 @@ public class AntFarm extends ModelTask {
             JSONObject jo = new JSONObject(AntFarmRpcCall.hireNpcAnimal(npc.animalId, npc.source));
             String memo = jo.optString("memo");
             if ("SUCCESS".equals(memo)) {
+                npcHireBlockUntil = 0L;
                 Log.farm("雇佣NPC🐤[" + npc.nickName + "]");
                 return true;
             }
@@ -4855,6 +4885,12 @@ public class AntFarm extends ModelTask {
                 // 次数上限属正常业务态，用「跳过」而不是「失败」，免得运行日志里一天多条红记录
                 Log.record("雇佣NPC🐤[" + npc.nickName + "]跳过#当日雇佣次数已达上限");
                 return false;
+            }
+            // 冷却中 / 鸡位已满：记下保持窗口，期间不再遣返当前 NPC（换雇只会落得两边都没有）
+            if (memo.contains("冷却")) {
+                npcHireBlockUntil = System.currentTimeMillis() + NPC_HIRE_BLOCK_MS;
+            } else if (memo.contains("太多")) {
+                npcHireBlockUntil = System.currentTimeMillis() + NPC_HIRE_BLOCK_BUSY_MS;
             }
             Log.record("雇佣NPC🐤[" + npc.nickName + "]雇佣失败#" + memo);
         } catch (Throwable t) {
