@@ -1213,7 +1213,11 @@ public final class TaskAlternative {
                     }
                     Log.record("森林乐园🎮试玩任务[" + task.title + "]#拉起真实游戏容器 appId=" + appId
                             + " 场景=" + sceneId);
-                    SesameSportsWindow.beginStealth(LEYUAN_REAL_PLAY_HIDE_LIFETIME_MS);
+                    if (!SesameSportsWindow.beginStealth(LEYUAN_REAL_PLAY_HIDE_LIFETIME_MS)) {
+                        // 标记没能可靠落盘时子进程读不到隐形指令，拉起容器就会整屏弹到前台
+                        Log.record("森林乐园⏳试玩任务[" + task.title + "]#隐形标记写入失败，放弃拉起容器");
+                        return;
+                    }
                     boolean launched = false;
                     try {
                         Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(task.targetUrl));

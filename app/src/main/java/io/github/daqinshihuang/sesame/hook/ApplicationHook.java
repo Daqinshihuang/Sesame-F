@@ -607,6 +607,18 @@ public class ApplicationHook {
         }
     }
 
+    /** 可能承载 Nebula/小程序容器的子进程：隐形 hook 按这份名单安装。 */
+    private static boolean isStealthContainerProcess(String processName) {
+        if (processName == null) {
+            return false;
+        }
+        return processName.contains(":lite")
+                || processName.contains(":nebulax")
+                || processName.contains(":quinox")
+                || processName.contains(":miniapp")
+                || processName.contains(":sandbox");
+    }
+
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
         // 先提取进程名并赋值给全局变量
         processName = lpparam.processName; // 新增：将 Xposed 提供的进程名赋值给全局变量
@@ -618,12 +630,15 @@ public class ApplicationHook {
             // 主进程首次使用 WebView 就会抛出 RuntimeException 并被系统反复拉起
             isolateSubProcessWebViewData(lpparam.packageName, lpparam.processName);
             installSubProcessCapture(lpparam);
+            // 游戏容器不只在 :lite* 里跑，也可能落在 :nebulax / :quinox / :miniapp / :sandbox，
+            // 旧版只挂 :lite，容器换进程后整屏弹到前台。这里按「可能承载容器的进程」安装，
+            // hook 只读主进程写的标记文件，热路径几乎零开销。
+            if (isStealthContainerProcess(lpparam.processName)) {
+                LiteStealthHook.install(lpparam.classLoader);
+            }
             // 授权码跨进程代取：只有 :lite* 是 ariver 游戏容器，才有 Oauth2AuthCodeServiceImpl 的服务环境；
             // 其他子进程（:push/:tools/:gpu_process 等）调用会直接 NPE，不要起 worker
             if (lpparam.processName != null && lpparam.processName.contains(":lite")) {
-                // 游戏 H5 容器可能跑在 :lite1 等独立子进程：先挂轻量的跨进程隐形 hook，
-                // 只读主进程写的标记文件，不初始化主流程
-                LiteStealthHook.install(lpparam.classLoader);
                 try {
                     classLoader = lpparam.classLoader;
                     AuthCodeHelper.init(lpparam.classLoader);
