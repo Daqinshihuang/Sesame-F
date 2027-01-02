@@ -1,5 +1,7 @@
 package io.github.daqinshihuang.sesame.ui.settings;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -140,6 +142,57 @@ public final class AccountSwitchPolicy {
             return minuteOfDay >= start && minuteOfDay < end;
         }
         return minuteOfDay >= start || minuteOfDay < end;
+    }
+
+    /**
+     * 把定时时间点（HH / HHmm / HHmmss）换算成当天分钟数（只看时、分，秒向下一分钟截断）；
+     * 格式非法返回 -1。
+     */
+    public static int timePointMinuteOfDay(String timePoint) {
+        if (!isValidTimePoint(timePoint)) {
+            return -1;
+        }
+        int hour = Integer.parseInt(timePoint.substring(0, 2));
+        int minute = timePoint.length() >= 4 ? Integer.parseInt(timePoint.substring(2, 4)) : 0;
+        return hour * 60 + minute;
+    }
+
+    /**
+     * 找出不在切号锁定时段内的定时切号时间点（按原配置顺序返回原始写法）。
+     * <p>锁定时段未设置、格式非法或起止相同视为全天可切，返回空列表；非法时间点跳过。
+     * 边界与 {@link #isWithinWindow(int, int, int)} 一致：时段左闭右开，结束分钟本身算时段外。
+     */
+    public static List<String> scheduleTimesOutsideWindow(String lockWindow, List<String> times) {
+        List<String> outside = new ArrayList<>();
+        if (times == null || times.isEmpty()) {
+            return outside;
+        }
+        int[] window = parseLockWindowMinutes(lockWindow);
+        if (window == null || window[0] == window[1]) {
+            return outside;
+        }
+        for (String time : times) {
+            int minuteOfDay = timePointMinuteOfDay(time);
+            if (minuteOfDay < 0) {
+                continue;
+            }
+            if (!isWithinWindow(window[0], window[1], minuteOfDay)) {
+                outside.add(time);
+            }
+        }
+        return outside;
+    }
+
+    /** 定时切号时间点落在锁定时段外的提示文案；没有冲突返回空串 */
+    public static String scheduleOutsideWindowWarning(String lockWindow, List<String> times) {
+        List<String> outside = scheduleTimesOutsideWindow(lockWindow, times);
+        if (outside.isEmpty()) {
+            return "";
+        }
+        String normalized = normalizeLockWindow(lockWindow);
+        return "定时切号时间点 " + String.join("、", outside)
+                + " 不在切号锁定时段 " + (normalized.isEmpty() ? lockWindow : normalized)
+                + " 内，到点不会触发（时段结束分钟本身不算在时段内）";
     }
 
     /** 是否具备自动切号的最低账号条件 */

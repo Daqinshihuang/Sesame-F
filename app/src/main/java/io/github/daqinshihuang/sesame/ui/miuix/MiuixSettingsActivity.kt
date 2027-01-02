@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import io.github.daqinshihuang.sesame.data.AccountSwitchConfig
 import io.github.daqinshihuang.sesame.data.ConfigPreload
 import io.github.daqinshihuang.sesame.data.ConfigV2
 import io.github.daqinshihuang.sesame.data.config.ConfigSearchIndex
@@ -76,6 +77,7 @@ import io.github.daqinshihuang.sesame.util.ToastUtil
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap
 import io.github.daqinshihuang.sesame.ui.settings.ConfigDeletePolicy
 import io.github.daqinshihuang.sesame.ui.settings.AccountOrderPolicy
+import io.github.daqinshihuang.sesame.ui.settings.AccountSwitchPolicy
 import io.github.daqinshihuang.sesame.ui.settings.ConfigLoadPolicy
 import io.github.daqinshihuang.sesame.ui.settings.GlobalModeSwitchPolicy
 import io.github.daqinshihuang.sesame.ui.settings.HostDeliveryPolicy
@@ -996,6 +998,23 @@ fun FieldItem(
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 6.dp)
             )
+        }
+        // 定时切号时间点落在切号锁定时段外时给明确提示：到点不会触发，避免看起来像静默失效
+        if (field.code == "accountSwitchScheduleTimes") {
+            val warning = remember(field.code, refreshKey) {
+                val times = (field.value as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+                AccountSwitchPolicy.scheduleOutsideWindowWarning(
+                    AccountSwitchConfig.getAccountSwitchLockWindow(), times
+                )
+            }
+            if (warning.isNotEmpty()) {
+                Text(
+                    text = warning,
+                    style = MiuixTheme.textStyles.body2,
+                    color = Color(0xFFD32F2F),
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 6.dp)
+                )
+            }
         }
     }
 }

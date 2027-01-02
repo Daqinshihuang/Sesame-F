@@ -2,6 +2,7 @@ package io.github.daqinshihuang.sesame.hook;
 
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -18,6 +19,7 @@ import io.github.daqinshihuang.sesame.data.TokenConfig;
 import io.github.daqinshihuang.sesame.data.task.ModelTask;
 import io.github.daqinshihuang.sesame.model.normal.base.BaseModel;
 import io.github.daqinshihuang.sesame.model.task.antGame.MiniGameVendorReporter;
+import io.github.daqinshihuang.sesame.ui.settings.AccountSwitchPolicy;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.NetworkUtil;
 import io.github.daqinshihuang.sesame.util.NotificationUtil;
@@ -2319,15 +2321,13 @@ public final class AccountSwitchController {
         if (times.isEmpty() || previous <= 0 || now <= previous) {
             return false;
         }
-        if (!AccountSwitchConfig.isSwitchWindowActive()) {
-            // 锁定时段外不触发定时切号，保持当前账号继续跑
-            return false;
-        }
         long todayStart = TimeUtil.getToday().getTimeInMillis();
         if (todayStart != scheduleDayStart) {
             scheduleDayStart = todayStart;
             firedSchedulePoints.clear();
         }
+        boolean windowActive = AccountSwitchConfig.isSwitchWindowActive();
+        String lockWindow = config.getAccountSwitchLockWindow();
         for (String time : times) {
             Calendar calendar = TimeUtil.getCalendarByTimeStr(now, time);
             if (calendar == null) {
@@ -2337,7 +2337,16 @@ public final class AccountSwitchController {
             if (scheduledAt <= previous || scheduledAt > now) {
                 continue;
             }
-            if (firedSchedulePoints.add(todayStart + "|" + time)) {
+            String pointKey = todayStart + "|" + time;
+            if (!windowActive) {
+                // 锁定时段外不触发定时切号，但要留下日志，避免时间点静默失效让用户误以为功能没跑
+                if (firedSchedulePoints.add(pointKey)) {
+                    Log.record("自动切号🔄️ " + AccountSwitchPolicy.scheduleOutsideWindowWarning(
+                            lockWindow, Collections.singletonList(time)));
+                }
+                continue;
+            }
+            if (firedSchedulePoints.add(pointKey)) {
                 return true;
             }
         }
