@@ -123,6 +123,28 @@ public class AccountSwitchPolicyTest {
     }
 
     @Test
+    public void outsideWindowOnlyAllowsReturnToFinalAccount() {
+        String hold = "2088100000000001";
+        String small = "2088100000000002";
+        String other = "2088100000000003";
+
+        // 时段外：当前不是保持账号、目标就是保持账号 -> 放行
+        assertTrue(AccountSwitchPolicy.canSwitchOutsideWindow(small, hold, hold));
+        // 时段外：当前是保持账号、目标是小号 -> 拒绝
+        assertFalse(AccountSwitchPolicy.canSwitchOutsideWindow(hold, small, hold));
+        // 时段外：目标不是保持账号 -> 拒绝
+        assertFalse(AccountSwitchPolicy.canSwitchOutsideWindow(small, other, hold));
+        // 当前已经是保持账号 -> 不需要再切
+        assertFalse(AccountSwitchPolicy.canSwitchOutsideWindow(hold, hold, hold));
+
+        // 没配保持账号或 uid 缺失时不能放开切号
+        assertFalse(AccountSwitchPolicy.canSwitchOutsideWindow(small, hold, ""));
+        assertFalse(AccountSwitchPolicy.canSwitchOutsideWindow(small, hold, null));
+        assertFalse(AccountSwitchPolicy.canSwitchOutsideWindow(null, hold, hold));
+        assertFalse(AccountSwitchPolicy.canSwitchOutsideWindow(small, null, hold));
+    }
+
+    @Test
     public void timePointMinuteOfDayParsesHoursAndMinutesOnly() {
         assertEquals(0, AccountSwitchPolicy.timePointMinuteOfDay("00"));
         assertEquals(14 * 60 + 55, AccountSwitchPolicy.timePointMinuteOfDay("1455"));

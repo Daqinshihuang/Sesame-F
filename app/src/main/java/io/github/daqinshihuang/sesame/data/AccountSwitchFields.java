@@ -57,7 +57,7 @@ public final class AccountSwitchFields {
     @Getter
     private static final AccountSwitchLockWindowModelField accountSwitchLockWindow =
             new AccountSwitchLockWindowModelField("accountSwitchLockWindow", "切号锁定时段(如2200-0600)", "")
-                    .setDescription("只在设定时段内切换账号，其余时间常态保持当前账号不动；"
+                    .setDescription("时段内允许切号；时段外全部拦截，只放行从其它账号切回常态保持账号这一种切号；"
                             + "支持跨零点（如 2200-0600），留空表示全天都可切号");
 
     @Getter
