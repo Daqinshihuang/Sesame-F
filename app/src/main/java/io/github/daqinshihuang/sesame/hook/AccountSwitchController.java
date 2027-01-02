@@ -44,7 +44,8 @@ import io.github.daqinshihuang.sesame.util.TimeUtil;
  *          支付宝进程重启后接着上一轮继续，不会因为重启把正在等的轮次间隔作废、
  *          也不会让同一个账号连跑两轮任务。
  * 定时切号：config_common.json 中配置的「切换账号定时执行」到点后，立即终止当前账号任务，
- *          固定等待 20 秒后切换到常态保持账号并执行一轮（设置方式与定时执行相同：HH/HHmm/HHmmss，逗号分隔）。
+ *          固定等待 20 秒后从切号顺序列表第一个可用账号开始跑一轮，轮次收尾才切回常态保持账号
+ *          （设置方式与定时执行相同：HH/HHmm/HHmmss，逗号分隔）。
  *          「已触发但还没切完」这个状态也落在 config_common.json 里：
  *          切号本身要十几秒（等支付宝真正切过去），这期间进程被杀是常事，
  *          状态只在内存里的话这次定时切号就永久丢了 ——
@@ -213,7 +214,7 @@ public final class AccountSwitchController {
      * （那会把各账号自己跑任务的时间白白吃掉）。
      */
     private static volatile long roundFinishedAt;
-    /** 定时切号已触发并终止任务，到该时刻后切换到保持账号；0 表示没有待执行的定时切号 */
+    /** 定时切号已触发并终止任务，到该时刻后从切号顺序列表第一个可用账号开始新一轮；0 表示没有待执行的定时切号 */
     private static volatile long scheduledSwitchAt;
     /**
      * 有一次「定时切号」已触发但还没切完。
@@ -448,7 +449,7 @@ public final class AccountSwitchController {
     /**
      * 找出落在 {@code (from, to]} 区间内的最近一个「切换账号定时执行」时间点。
      * <p>状态栏的「下次执行」要用它：本轮执行结束到下次执行之间，
-     * 如果正好有一个定时切号时间点，那一刻就会终止当前任务并切到保持账号重跑一轮 ——
+     * 如果正好有一个定时切号时间点，那一刻就会终止当前任务并重启一轮（从切号顺序列表第一个可用账号开始） ——
      * 也就是说这一轮里不会有别的动作了，状态栏该显示那个定时点，
      * 而不是更晚的「下次执行」时刻。
      * <p>已经过去的时间点不参与：定时触发的判定要求时间点落在「上次检查之后」，
@@ -660,7 +661,7 @@ public final class AccountSwitchController {
                 Log.record("自动切号🔄️ 上次定时切号已过期，丢弃");
             } else {
                 /*
-                 * 抢占式语义：定时切号会打断当前轮次、从常态账号重新走一轮，
+                 * 抢占式语义：定时切号会打断当前轮次、从切号顺序列表第一个可用账号重新走一轮，
                  * 恢复时同样要把轮次状态清掉，再重新走一次 20 秒窗口
                  * （宿主刚起来可能还没就绪，不能立即切）。
                  */
@@ -671,7 +672,7 @@ public final class AccountSwitchController {
                 scheduledSwitchPending = true;
                 scheduledSwitchRestored = true;
                 persistScheduledSwitch(scheduledSwitchAt);
-                Log.record("自动切号🔄️ 恢复未完成的定时切号，20 秒后切到保持账号");
+                Log.record("自动切号🔄️ 恢复未完成的定时切号，20 秒后从切号顺序列表第一个可用账号开始新一轮");
             }
             return;
         }
@@ -1086,7 +1087,7 @@ public final class AccountSwitchController {
                 return;
             }
             long now = System.currentTimeMillis();
-            // 定时切号优先：不管当前处于什么状态，到点立即终止任务，20 秒后切到保持账号
+            // 定时切号优先：不管当前处于什么状态，到点立即终止任务，20 秒后从切号顺序列表第一个可用账号开始新一轮
             if (checkScheduleTrigger(config, now)) {
                 beginScheduledSwitch(currentHost);
                 return;
@@ -1103,7 +1104,7 @@ public final class AccountSwitchController {
             if (crossAccountBusy) {
                 return;
             }
-            // 定时切号：任务已终止，固定等待 20 秒后切到保持账号
+            // 定时切号：任务已终止，固定等待 20 秒后切到列表第一个可用账号并开始新一轮
             if (scheduledSwitchAt > 0) {
                 if (now < scheduledSwitchAt) {
                     return;
@@ -2104,7 +2105,7 @@ public final class AccountSwitchController {
         } finally {
             /*
              * 切回执行前的账号。
-             * <p>被定时切号抢占时不切回：定时切号自己会切到常态保持账号，
+             * <p>被定时切号抢占时不切回：定时切号自己会从切号顺序列表第一个可用账号重开一轮，
              * 这时再切回去会跟它打架。
              */
             if (switched && !isCrossAborted(seq) && !StringUtil.isEmpty(originUid)
@@ -2269,7 +2270,7 @@ public final class AccountSwitchController {
 
     /**
      * 定时切号第一步：不管当前处于什么状态，立即终止当前账号任务，
-     * 终止完成后固定等待 20 秒，再切到保持账号重新执行。
+     * 终止完成后固定等待 20 秒，再切到切号顺序列表第一个可用账号并重新执行一轮。
      */
     private static void beginScheduledSwitch(Host currentHost) {
         paused = true;
@@ -2283,7 +2284,7 @@ public final class AccountSwitchController {
          */
         crossAbort = true;
         /*
-         * 定时切号是抢占式的：它打断当前轮次、从常态账号重新走一轮。
+         * 定时切号是抢占式的：它打断当前轮次、从切号顺序列表第一个可用账号重新走一轮。
          * 轮次状态必须一起清掉，否则落盘里还留着被这一轮打断的访问进度，
          * 进程重启后会把它接回来，下一轮的收尾就会被误判。
          */
@@ -2307,7 +2308,7 @@ public final class AccountSwitchController {
          * 不落盘的话重启后这次定时切号就永久丢了（支付宝停在非常态保持账号上）。
          */
         persistScheduledSwitch(scheduledSwitchAt);
-        Log.record("自动切号🔄️ 定时切号时间到，已终止当前账号任务，20 秒后切换到保持账号");
+        Log.record("自动切号🔄️ 定时切号时间到，已终止当前账号任务，20 秒后从切号顺序列表第一个可用账号开始新一轮");
     }
 
     /**
@@ -2354,8 +2355,8 @@ public final class AccountSwitchController {
     }
 
     /**
-     * 定时切号：任务已终止且等待结束后，切换到常态保持账号并立即执行一轮；
-     * 未配置可用的保持账号时，退回列表第一个可用账号。
+     * 定时切号：任务已终止且等待结束后，从切号顺序列表第一个可用账号开始执行一轮，
+     * 轮次收尾才切回常态保持账号；保持账号不参与这里的起点选择。
      */
     private static void switchToHoldAndRun() {
         Host currentHost = host;
