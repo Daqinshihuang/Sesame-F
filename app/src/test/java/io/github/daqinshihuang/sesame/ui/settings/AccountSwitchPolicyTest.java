@@ -7,6 +7,9 @@ import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
+import java.util.Arrays;
+import java.util.Collections;
+
 /**
  * {@link AccountSwitchPolicy} 的单元测试。
  *
@@ -117,6 +120,44 @@ public class AccountSwitchPolicyTest {
 
         assertTrue(AccountSwitchPolicy.invalidFinalAccountText(null).contains("null"));
         assertTrue(AccountSwitchPolicy.invalidFinalAccountText("坏值").contains("坏值"));
+    }
+
+    @Test
+    public void timePointMinuteOfDayParsesHoursAndMinutesOnly() {
+        assertEquals(0, AccountSwitchPolicy.timePointMinuteOfDay("00"));
+        assertEquals(14 * 60 + 55, AccountSwitchPolicy.timePointMinuteOfDay("1455"));
+        assertEquals(14 * 60 + 59, AccountSwitchPolicy.timePointMinuteOfDay("145959"));
+        assertEquals(-1, AccountSwitchPolicy.timePointMinuteOfDay("2400"));
+        assertEquals(-1, AccountSwitchPolicy.timePointMinuteOfDay("12:00"));
+        assertEquals(-1, AccountSwitchPolicy.timePointMinuteOfDay(null));
+    }
+
+    @Test
+    public void scheduleTimesOutsideWindowRespectsHalfOpenBoundary() {
+        // 1400-1500 只覆盖 14:00:00~14:59:59，结束分钟 1500 本身就算时段外
+        assertEquals(Arrays.asList("1500", "1200"), AccountSwitchPolicy.scheduleTimesOutsideWindow(
+                "1400-1500", Arrays.asList("1459", "1500", "1200")));
+        assertEquals(Collections.emptyList(), AccountSwitchPolicy.scheduleTimesOutsideWindow(
+                "1400-1500", Arrays.asList("1400", "145959")));
+        // 跨零点 2200-0600：06:00 是结束分钟，算时段外
+        assertEquals(Arrays.asList("0600", "1200"), AccountSwitchPolicy.scheduleTimesOutsideWindow(
+                "2200-0600", Arrays.asList("2300", "0600", "1200")));
+        // 时段未设置 / 非法 / 起止相同 = 全天可切；非法时间点忽略
+        assertTrue(AccountSwitchPolicy.scheduleTimesOutsideWindow("", Arrays.asList("1500")).isEmpty());
+        assertTrue(AccountSwitchPolicy.scheduleTimesOutsideWindow("坏值", Arrays.asList("1500")).isEmpty());
+        assertTrue(AccountSwitchPolicy.scheduleTimesOutsideWindow("1400-1400", Arrays.asList("1500")).isEmpty());
+        assertTrue(AccountSwitchPolicy.scheduleTimesOutsideWindow("1400-1500", Arrays.asList("bad")).isEmpty());
+    }
+
+    @Test
+    public void outsideWindowWarningNamesTimesAndWindow() {
+        assertEquals("", AccountSwitchPolicy.scheduleOutsideWindowWarning(
+                "1400-1500", Arrays.asList("1459")));
+        String warning = AccountSwitchPolicy.scheduleOutsideWindowWarning(
+                "14:00-15:00", Arrays.asList("1500"));
+        assertTrue(warning.contains("1500"));
+        assertTrue(warning.contains("1400-1500"));
+        assertTrue(warning.contains("不会触发"));
     }
 
     private static void assertArrayEqualsMinutes(int start, int end, int[] actual) {
