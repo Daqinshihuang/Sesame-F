@@ -157,7 +157,7 @@ public final class MemberExchangeFeedbackAudit {
                 selection.contains("\"10点\" -> MemberGrabRules.parseHours(benefitHoursRaw(id)).contains(10)")
                         && selection.contains("\"20点\" -> MemberGrabRules.parseHours(benefitHoursRaw(id)).contains(20)")
                         && selection.contains("\"有货\" -> MemberExchangeStatusStore.looksAvailable(exchangeStatus[id])")
-                        && selection.contains("\"纯积分\" -> points > 0 && !hasCash"),
+                        && selection.contains("\"纯积分\" -> benefitPointsOf(id) > 0"),
                 "筛选口径集中在 matchesBenefitFilter，便于核对"));
 
         out.add(new Check("权益页实时记录面板：可展开收起且只展示最近 40 条",

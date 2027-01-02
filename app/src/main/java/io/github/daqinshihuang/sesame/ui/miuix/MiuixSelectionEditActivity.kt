@@ -366,17 +366,16 @@ fun SelectionEditContent(
             "全部" to "全部"
         )
     }
-    fun matchesBenefitFilter(id: String): Boolean {
-        val points = MemberBenefitIdMap.getPoint(id).trim().toBigDecimalOrNull()?.signum() ?: 0
-        val hasCash = MemberGrabRules.isPositiveAmount(MemberBenefitIdMap.getYuan(id))
-        return when (category) {
-            "10点" -> MemberGrabRules.parseHours(benefitHoursRaw(id)).contains(10)
-            "20点" -> MemberGrabRules.parseHours(benefitHoursRaw(id)).contains(20)
-            "纯积分" -> points > 0 && !hasCash
-            "积分加钱" -> points > 0 && hasCash
-            "有货" -> MemberExchangeStatusStore.looksAvailable(exchangeStatus[id])
-            else -> true
-        }
+    fun benefitPointsOf(id: String): Int =
+        MemberBenefitIdMap.getPoint(id).trim().toBigDecimalOrNull()?.signum() ?: 0
+    fun matchesBenefitFilter(id: String): Boolean = when (category) {
+        "10点" -> MemberGrabRules.parseHours(benefitHoursRaw(id)).contains(10)
+        "20点" -> MemberGrabRules.parseHours(benefitHoursRaw(id)).contains(20)
+        // 价格两条只在按计价筛选时解析：其余筛选（含全部）少一次明细取值
+        "纯积分" -> benefitPointsOf(id) > 0 && !MemberGrabRules.isPositiveAmount(MemberBenefitIdMap.getYuan(id))
+        "积分加钱" -> benefitPointsOf(id) > 0 && MemberGrabRules.isPositiveAmount(MemberBenefitIdMap.getYuan(id))
+        "有货" -> MemberExchangeStatusStore.looksAvailable(exchangeStatus[id])
+        else -> true
     }
     val filteredOptions = remember(
         options, searchQuery, onlySelected, sel, category, exchangeStatus, hoursVersion
