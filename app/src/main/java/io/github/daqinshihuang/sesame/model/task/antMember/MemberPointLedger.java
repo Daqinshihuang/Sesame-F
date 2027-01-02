@@ -35,8 +35,60 @@ public final class MemberPointLedger {
 
     private static final AtomicBoolean RUNNING = new AtomicBoolean(false);
     private static final ConcurrentHashMap<String, Long> LAST_SYNC = new ConcurrentHashMap<>();
+    /** 宿主查到最新余额后回写账本的最小间隔：避免手动兑换/秒杀连点反复写盘。 */
+    private static final long BALANCE_WRITE_MIN_INTERVAL_MS = 10_000L;
+    private static final ConcurrentHashMap<String, Long> LAST_BALANCE_WRITE = new ConcurrentHashMap<>();
+    private static final Object WRITE_LOCK = new Object();
 
     private MemberPointLedger() {
+    }
+
+    /**
+     * 读取账本里缓存的当前积分余额；没有或非法返回 -1。
+     *
+     * <p>权益页与手动兑换都优先用它，避免为了拿一个余额基线再多发一次 RPC
+     * （原来一次手动点击最多会变成「前置余额 + 兑换 + 回查余额」3 次请求）。
+     */
+    public static int cachedBalance(String userId) {
+        if (userId == null || userId.isEmpty()) {
+            return -1;
+        }
+        try {
+            JSONObject root = read(userId);
+            if (root == null || !root.has("pointBalance")) {
+                return -1;
+            }
+            int value = root.optInt("pointBalance", -1);
+            return value >= 0 ? value : -1;
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    /**
+     * 宿主侧查到最新余额后回写账本（供权益页与统计页即时读取）。
+     * 10 秒内重复调用只保留第一次，避免连点兑换时频繁写盘。
+     */
+    public static void updateBalance(String userId, int balance) {
+        if (userId == null || userId.isEmpty() || balance < 0) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        Long last = LAST_BALANCE_WRITE.get(userId);
+        if (last != null && now >= last && now - last < BALANCE_WRITE_MIN_INTERVAL_MS) {
+            return;
+        }
+        LAST_BALANCE_WRITE.put(userId, now);
+        synchronized (WRITE_LOCK) {
+            try {
+                JSONObject root = read(userId);
+                root.put("pointBalance", balance);
+                root.put("pointBalanceUpdatedAt", now);
+                write(userId, root);
+            } catch (Throwable t) {
+                Log.debug(TAG + " updateBalance failed: " + t);
+            }
+        }
     }
 
     private static String dateKey(long millis) {

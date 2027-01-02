@@ -238,13 +238,35 @@ public final class MemberResultPolicy {
                 || "SUCCESS".equalsIgnoreCase(jo.optString("resultCode", ""))
                 || "100000000".equals(jo.optString("code", ""));
         if (outcome == Outcome.SUCCESS || outcome == Outcome.ALREADY_DONE) {
-            return explicitSuccessCode || !looksLikeFailureText(descOf(jo));
+            return !hasNestedFailureText(jo) && (explicitSuccessCode || !looksLikeFailureText(descOf(jo)));
         }
         if (isOkLike(jo)) {
-            return explicitSuccessCode || !looksLikeFailureText(descOf(jo));
+            return !hasNestedFailureText(jo) && (explicitSuccessCode || !looksLikeFailureText(descOf(jo)));
         }
         JSONObject data = jo.optJSONObject("data");
-        return data != null && isOkLike(data) && !looksLikeFailureText(descOf(data));
+        return data != null && isOkLike(data) && !looksLikeFailureText(descOf(data))
+                && !hasNestedFailureText(jo);
+    }
+
+    /**
+     * 顶层之外（data / result 子对象）的失败文案兜底。
+     *
+     * <p>部分兑换失败回包顶层只给 {@code success:true}，真正原因放在
+     * {@code data.desc} / {@code result.desc}（如「兑换失败」「库存不足」）；
+     * 旧逻辑只扫顶层 {@link #descOf(JSONObject)}，这类回包会被误判成功，
+     * 进而走「回执成功但未核实到账」的错误分支。无论顶层是否给了成功码，
+     * 嵌套层明确写失败都按失败处理。
+     */
+    private static boolean hasNestedFailureText(JSONObject jo) {
+        if (jo == null) {
+            return false;
+        }
+        JSONObject data = jo.optJSONObject("data");
+        if (data != null && looksLikeFailureText(descOf(data))) {
+            return true;
+        }
+        JSONObject result = jo.optJSONObject("result");
+        return result != null && looksLikeFailureText(descOf(result));
     }
 
     /** 是否服务端明确回执「已兑换 / 已领取」这类幂等完成。 */
@@ -259,7 +281,9 @@ public final class MemberResultPolicy {
         String text = desc.toLowerCase(java.util.Locale.ROOT);
         return text.contains("失败") || text.contains("不足") || text.contains("错误")
                 || text.contains("异常") || text.contains("未开抢") || text.contains("未开始")
-                || text.contains("未到") || text.contains("抢光") || text.contains("售罄");
+                || text.contains("未到") || text.contains("抢光") || text.contains("售罄")
+                || text.contains("繁忙") || text.contains("拥挤")
+                || text.contains("稍后再试") || text.contains("稍后重试");
     }
 
     /**

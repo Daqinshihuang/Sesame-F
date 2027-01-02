@@ -147,7 +147,20 @@ public class AntMemberExchange {
      */
     private static final ThreadLocal<Boolean> MANUAL_ROUND = new ThreadLocal<>();
     /** 最近一次普通请求被门控 / 预算拦下的人话原因（空表示没被拦），用于卡片回写。 */
-    private static volatile String lastBlockReason = "";
+    /**
+     * 最近一次请求被闸门/预算拦下的原因。按线程隔离：手动兑换与整点秒杀并发时，
+     * A 商品的拦截原因不会被 B 商品的空回包读走（之前是类级静态字段会串台）。
+     */
+    private static final ThreadLocal<String> LAST_BLOCK_REASON = ThreadLocal.withInitial(() -> "");
+
+    private static void setBlockReason(String reason) {
+        LAST_BLOCK_REASON.set(reason == null ? "" : reason);
+    }
+
+    private static String blockReason() {
+        String reason = LAST_BLOCK_REASON.get();
+        return reason == null ? "" : reason;
+    }
 
     /* ==================== 请求闸门公共封装 ==================== */
 
@@ -217,22 +230,22 @@ public class AntMemberExchange {
 
     private static String rpc(String category, String key, int maxAttempts,
                               boolean pace, boolean itemAction, Supplier<String> call) {
-        lastBlockReason = "";
+        setBlockReason("");
         if (GATE.isStopped()) {
-            lastBlockReason = "连续失败已暂停，稍后再试";
+            setBlockReason("连续失败已暂停，稍后再试");
             return null;
         }
         if (key == null) {
             if (!GATE.tryRequest()) {
-                lastBlockReason = "本轮请求次数已到上限";
+                setBlockReason("本轮请求次数已到上限");
                 return null;
             }
         } else if (!GATE.tryRequest(key, maxAttempts)) {
-            lastBlockReason = "这件商品本轮尝试次数已到上限";
+            setBlockReason("这件商品本轮尝试次数已到上限");
             return null;
         }
         if (!GATE.consumeBudget(category)) {
-            lastBlockReason = MemberActionBudget.label(category) + "已达今日上限";
+            setBlockReason(MemberActionBudget.label(category) + "已达今日上限");
             return null;
         }
         String raw = null;
@@ -1041,6 +1054,8 @@ public class AntMemberExchange {
             }
             if (balance >= 0) {
                 TodayLedger.snapshot("积分余额", balance + "积分");
+                // 顺手回写跨进程账本，权益页/统计页无需再发 RPC 就能看到最新余额
+                MemberPointLedger.updateBalance(UserIdMap.getCurrentUid(), balance);
             }
             return balance;
         } catch (Throwable t) {
@@ -1169,7 +1184,7 @@ public class AntMemberExchange {
                     () -> AntMemberRpcCall.exchangeMemberBenefit(
                             exchangeBenefitId, exchangeItemId, exchangeStrategy, exchangeYuan)));
             if (jo == null) {
-                String reason = lastBlockReason;
+                String reason = blockReason();
                 MemberExchangeStatusStore.record(benefitId, displayName,
                         MemberExchangeStatusStore.STATE_FAILED,
                         reason.isEmpty() ? "服务端未返回结果，稍后可重试" : reason, "");
@@ -1647,7 +1662,10 @@ public class AntMemberExchange {
             }
             MemberExchangeStatusStore.record(benefitId, name,
                     MemberExchangeStatusStore.STATE_QUEUED, "正在提交兑换", "");
-            int pointBalance = queryPointBalance();
+            // 余额基线优先读账本缓存：原来为拿这个基线单独发一次 queryPointBalance，
+            // 一次点击变成「前置余额 + 兑换 + 回查余额」3 次 RPC 且吃 exchange.balance 预算。
+            // 缓存缺失时交给 verifyGrant 在回执成功需要核实时按需补查，不阻断主请求。
+            int pointBalance = MemberPointLedger.cachedBalance(UserIdMap.getCurrentUid());
             // 标记为手动来源：兑换动作记在 exchange.manual 分类上，不被后台任务的预算挤掉
             MANUAL_ROUND.set(Boolean.TRUE);
             int consumed;

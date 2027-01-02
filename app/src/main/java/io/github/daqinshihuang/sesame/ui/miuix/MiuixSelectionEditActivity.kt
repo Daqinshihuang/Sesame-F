@@ -82,6 +82,7 @@ import io.github.daqinshihuang.sesame.entity.KVNode
 import io.github.daqinshihuang.sesame.entity.MemberBenefit
 import io.github.daqinshihuang.sesame.model.task.antMember.MemberExchangeStatusStore
 import io.github.daqinshihuang.sesame.model.task.antMember.MemberGrabRules
+import io.github.daqinshihuang.sesame.model.task.antMember.MemberPointLedger
 import io.github.daqinshihuang.sesame.util.Log
 import io.github.daqinshihuang.sesame.util.MessageUtil
 import io.github.daqinshihuang.sesame.util.ToastUtil
@@ -321,6 +322,9 @@ fun SelectionEditContent(
     var exchangePulse by remember { mutableStateOf(0) }
     // 刚提交兑换的商品：全部出终态后立即停止轮询，省掉成功/失败后仍空转读盘的开销
     var trackedExchangeIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    // 跨进程账本里的最近积分余额：用于「缺积分 / 积分不足」前置拦截与页头展示，
+    // 值为 -1 表示还没有读到余额，此时对应拦截自动退化为不判断，不误拦
+    var pointBalance by remember { mutableStateOf(-1) }
     LaunchedEffect(userId, exchangePulse, recordPanelExpanded) {
         if (!isMemberBenefitList) return@LaunchedEffect
         val rounds = when {
@@ -335,11 +339,20 @@ fun SelectionEditContent(
             // 状态文件在跨进程共享目录：读盘必须切到 IO 线程，否则会卡住列表滚动
             val snapshot = withContext(Dispatchers.IO) {
                 MemberExchangeStatusStore.reload(userId ?: "")
-                MemberExchangeStatusStore.latestMap() to
-                    MemberExchangeStatusStore.recent(BENEFIT_RECORD_LIMIT)
+                val ledger = MemberPointLedger.read(userId ?: "")
+                val balance = if (ledger.has("pointBalance")) ledger.optInt("pointBalance", -1) else -1
+                Triple(
+                    MemberExchangeStatusStore.latestMap(),
+                    MemberExchangeStatusStore.recent(BENEFIT_RECORD_LIMIT),
+                    balance
+                )
             }
+            pointBalance = if (snapshot.third >= 0) snapshot.third else pointBalance
+            // 跨天残留的昨日状态不参与卡片按钮/拦截逻辑，否则昨天成功的商品今天仍显示「已兑换」
+            val today = MemberExchangeStatusStore.dayKey(System.currentTimeMillis())
+            val todayStatus = snapshot.first.filterValues { it.day == today }
             // 本地刚置的「提交中」在宿主写回之前先留着，超过 1 分钟没有回音就不再显示
-            val merged = LinkedHashMap(snapshot.first)
+            val merged = LinkedHashMap(todayStatus)
             val now = System.currentTimeMillis()
             exchangeStatus.forEach { (id, local) ->
                 if (!merged.containsKey(id) && now - local.at < 60_000L) {
@@ -688,7 +701,9 @@ fun SelectionEditContent(
                     SelectionPagePolicy.costSummary(points, cash)
                 }
             }
-            // 已选 / 总数计数 + 预计积分/现金 + 仅看已选但尚未勾选时的提示
+            // 页头余额：直接读跨进程账本缓存，让用户在点兑换前就知道自己有多少积分
+            val balanceText = if (!isMemberBenefitList) "" else SelectionPagePolicy.balanceSummary(pointBalance)
+            // 已选 / 总数计数 + 当前积分 + 预计积分/现金 + 仅看已选但尚未勾选时的提示
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -696,6 +711,7 @@ fun SelectionEditContent(
                 Text(
                     text = listOf(
                         SelectionPagePolicy.countSummary(sel.size, options.size),
+                        balanceText,
                         selectedCost
                     ).filter { it.isNotEmpty() }.joinToString(" · "),
                     fontSize = 12.sp,
@@ -760,6 +776,7 @@ fun SelectionEditContent(
                             BenefitCardRow(
                                 option = opt,
                                 status = exchangeStatus[opt.id],
+                                pointBalance = pointBalance,
                                 checked = sel.contains(opt.id),
                                 onToggle = {
                                     if (sel.contains(opt.id)) {
@@ -781,14 +798,17 @@ fun SelectionEditContent(
                                         MemberBenefitIdMap.getGrabHour(opt.id)
                                     )
                                     val point = benefitPointValue(opt.id)
+                                    val todayState = exchangeStatus[opt.id]?.state
+                                    val todayMessage = exchangeStatus[opt.id]?.message ?: ""
                                     // 可预见的失败在点击前就地拦下，不再先弹「已提交」、后端再跳过
                                     val blockReason = SelectionPagePolicy.exchangeBlockReason(
                                         displayName,
-                                        exchangeStatus[opt.id]?.state,
+                                        todayState,
+                                        todayMessage,
                                         effectiveHour,
                                         Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
                                         point,
-                                        -1,
+                                        pointBalance,
                                         lastAt,
                                         now
                                     )
@@ -1227,6 +1247,7 @@ private fun BenefitCheckMark(checked: Boolean) {
 private fun BenefitCardRow(
     option: IdAndName,
     status: MemberExchangeStatusStore.Status?,
+    pointBalance: Int,
     checked: Boolean,
     onToggle: () -> Unit,
     onExchange: () -> Unit
@@ -1290,8 +1311,12 @@ private fun BenefitCardRow(
         )
         val nowHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         val point = benefitPointValue(option.id)
-        val buttonText = SelectionPagePolicy.exchangeButtonText(status?.state, effectiveHour, nowHour, point, -1)
-        val buttonEnabled = buttonText == "兑换"
+        val buttonText = SelectionPagePolicy.exchangeButtonText(
+            status?.state, status?.message ?: "", effectiveHour, nowHour, point, pointBalance
+        )
+        val buttonEnabled = SelectionPagePolicy.isExchangeEnabled(
+            status?.state, status?.message ?: "", effectiveHour, nowHour, point, pointBalance
+        )
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(50))

@@ -180,7 +180,7 @@ public final class MemberExchangeFeedbackAudit {
                 "后台一轮批量兑换吃掉 exchange.action 后，用户手动点击仍能发出去"));
 
         out.add(new Check("门控拒绝改为可读原因，不再把内部术语写进卡片",
-                exchange.contains("lastBlockReason = MemberActionBudget.label(category) + \"已达今日上限\"")
+                exchange.contains("setBlockReason(MemberActionBudget.label(category) + \"已达今日上限\")")
                         && exchange.contains("reason.isEmpty() ? \"服务端未返回结果，稍后可重试\" : reason")
                         && !exchange.contains("本地门控拦截或空回包"),
                 "预算用完 / 熔断 / 空回包分别有自己的说法"));

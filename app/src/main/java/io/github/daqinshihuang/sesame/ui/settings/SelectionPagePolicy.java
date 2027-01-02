@@ -76,6 +76,18 @@ public final class SelectionPagePolicy {
                                              String effectiveHourRaw, int nowHour,
                                              int point, int pointBalance,
                                              long lastAt, long now) {
+        return exchangeBlockReason(displayName, state, "", effectiveHourRaw, nowHour,
+                point, pointBalance, lastAt, now);
+    }
+
+    /**
+     * 带失败原因的重载：能识别「今天再点也一样失败」的终态失败并直接拦下，
+     * 避免用户反复点「权益库未收录 / 积分不足 / 未到时间 / 今日已达上限」白耗手动兑换额度。
+     */
+    public static String exchangeBlockReason(String displayName, String state, String message,
+                                             String effectiveHourRaw, int nowHour,
+                                             int point, int pointBalance,
+                                             long lastAt, long now) {
         String name = displayName == null || displayName.isEmpty() ? "该商品" : displayName;
         if ("success".equals(state)) {
             return "今日已兑换「" + name + "」，无需重复兑换";
@@ -85,6 +97,10 @@ public final class SelectionPagePolicy {
         }
         if ("pending".equals(state)) {
             return "「" + name + "」待付款或待核实到账，请在支付宝兑换记录确认";
+        }
+        if ("failed".equals(state) && isTerminalFailure(message)) {
+            String reason = message == null || message.trim().isEmpty() ? "兑换条件不满足" : message.trim();
+            return "「" + name + "」今日不可再兑：" + reason;
         }
         int grabHour = parseHour(effectiveHourRaw);
         if (grabHour > 0 && nowHour >= 0 && nowHour < grabHour) {
@@ -102,19 +118,66 @@ public final class SelectionPagePolicy {
     /** 商品卡兑换按钮的动态文案：让不可兑状态在点击前就可见，减少无效点击 */
     public static String exchangeButtonText(String state, String effectiveHourRaw, int nowHour,
                                             int point, int pointBalance) {
+        return exchangeButtonText(state, "", effectiveHourRaw, nowHour, point, pointBalance);
+    }
+
+    /** 带失败原因的重载：终态失败显示「不可兑」，可重试失败显示「重试」 */
+    public static String exchangeButtonText(String state, String message, String effectiveHourRaw,
+                                            int nowHour, int point, int pointBalance) {
         if ("success".equals(state)) return "已兑换";
         if ("queued".equals(state)) return "提交中";
         if ("pending".equals(state)) return "待确认";
+        if ("failed".equals(state) && isTerminalFailure(message)) return BUTTON_BLOCKED;
         int grabHour = parseHour(effectiveHourRaw);
         if (grabHour > 0 && nowHour >= 0 && nowHour < grabHour) return "未到点";
         if (point > 0 && pointBalance > 0 && point > pointBalance) return "缺积分";
+        if ("failed".equals(state)) return BUTTON_RETRY;
         return "兑换";
     }
 
     /** 按钮是否处于可点击发起兑换的状态 */
     public static boolean isExchangeEnabled(String state, String effectiveHourRaw, int nowHour,
                                             int point, int pointBalance) {
-        return "兑换".equals(exchangeButtonText(state, effectiveHourRaw, nowHour, point, pointBalance));
+        return isExchangeEnabled(state, "", effectiveHourRaw, nowHour, point, pointBalance);
+    }
+
+    /** 带失败原因的重载：可重试失败同样允许点击 */
+    public static boolean isExchangeEnabled(String state, String message, String effectiveHourRaw,
+                                            int nowHour, int point, int pointBalance) {
+        String text = exchangeButtonText(state, message, effectiveHourRaw, nowHour, point, pointBalance);
+        return "兑换".equals(text) || BUTTON_RETRY.equals(text);
+    }
+
+    public static final String BUTTON_RETRY = "重试";
+    public static final String BUTTON_BLOCKED = "不可兑";
+
+    /**
+     * 失败原因是否属于「当日终态」：这类原因再点也不会成功，只会在宿主侧被同样跳过。
+     *
+     * <p>注意：只认明确的终态关键词，网络/繁忙/空回包/未核实等瞬时或待确认原因一律按可重试处理，
+     * 否则一次抖动就把商品整天锁死。
+     */
+    public static boolean isTerminalFailure(String message) {
+        if (message == null) {
+            return false;
+        }
+        String text = message.trim();
+        if (text.isEmpty()) {
+            return false;
+        }
+        return text.contains("权益库未收录") || text.contains("今日已兑换")
+                || text.contains("未到点") || text.contains("未开始") || text.contains("未到开抢")
+                || text.contains("未到时间") || text.contains("未到开抢时间")
+                || text.contains("积分不足") || text.contains("详情不足")
+                || text.contains("已达今日上限") || text.contains("今日上限")
+                || text.contains("已下架") || text.contains("活动结束") || text.contains("已结束")
+                || text.contains("已抢光") || text.contains("已抢完") || text.contains("已售罄")
+                || text.contains("无库存") || text.contains("库存不足") || text.contains("超出限购");
+    }
+
+    /** 页头当前积分余额摘要：读不到余额时返回空串，不占位 */
+    public static String balanceSummary(int balance) {
+        return balance >= 0 ? "当前积分 " + balance : "";
     }
 
     /** 混合支付提前告知：仍需放行，由用户在支付宝收银台确认 */

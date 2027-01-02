@@ -111,13 +111,13 @@ public final class MemberExchangeSuccessAudit {
                         && !exchangeRpc.contains("String requestId = \"requestId\" + System.currentTimeMillis();"),
                 "整点首枪并发时不同商品/不同请求不会撞同一毫秒 requestId 被幂等去重"));
 
-        out.add(new Check("手动兑换保留前置余额查询与独立预算",
-                exchange.contains("int pointBalance = queryPointBalance();")
+        out.add(new Check("手动兑换余额读账本缓存且走独立预算",
+                exchange.contains("int pointBalance = MemberPointLedger.cachedBalance(UserIdMap.getCurrentUid());")
                         && exchange.contains("exchangeSingleTarget(name, pointBalance, 100)")
                         && exchange.contains("MemberActionBudget.CAT_EXCHANGE_MANUAL")
                         && budget.contains("CAT_EXCHANGE_MANUAL = \"exchange.manual\"")
                         && budget.contains("m.put(CAT_EXCHANGE_MANUAL, 20);"),
-                "手动点击走独立额度，不与后台领取抢 exchange.action 的 20 次"));
+                "手动点击不再为余额基线多发 RPC，且走独立额度不与后台领取抢 exchange.action"));
 
         out.add(new Check("兑换失败回退分支同样使用统一口径",
                 exchange.contains("String resultCode = MemberResultPolicy.codeOf(jo);")
@@ -140,10 +140,11 @@ public final class MemberExchangeSuccessAudit {
 
         out.add(new Check("权益页动态按钮文案与禁用态",
                 uiPolicy.contains("public static String exchangeButtonText(")
+                        && uiPolicy.contains("public static boolean isExchangeEnabled(")
                         && ui.contains("SelectionPagePolicy.exchangeButtonText(")
-                        && ui.contains("val buttonEnabled = buttonText == \"兑换\"")
+                        && ui.contains("SelectionPagePolicy.isExchangeEnabled(")
                         && ui.contains("if (buttonEnabled) scheme.primary.copy(alpha = 0.12f)"),
-                "卡片按钮直接显示已兑换/提交中/待确认/未到点/缺积分，不再永远是「兑换」"));
+                "卡片按钮直接显示已兑换/提交中/待确认/未到点/缺积分/不可兑/重试，不再永远是「兑换」"));
 
         out.add(new Check("混合支付点击前告知与提交文案不误导",
                 uiPolicy.contains("public static String mixedPayNotice(")
