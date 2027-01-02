@@ -63,7 +63,7 @@ public final class AccountSwitchFields {
     @Getter
     private static final AccountSwitchTimesModelField accountSwitchScheduleTimes =
             new AccountSwitchTimesModelField("accountSwitchScheduleTimes", "切号定时执行(如0800,2000)", new ArrayList<>())
-                    .setDescription("到点后立即终止当前账号任务，20 秒后切到常态保持账号，并把这一轮的所有账号依次执行完；支持 HH、HHmm、HHmmss，逗号分隔");
+                    .setDescription("到点后立即终止当前账号任务，20 秒后从切号顺序列表第一个可用账号开始，把这一轮的所有账号依次执行完，轮次收尾才切回常态保持账号；时间点需落在切号锁定时段内（结束分钟不算在内），否则不会触发；支持 HH、HHmm、HHmmss，逗号分隔");
 
     @Getter
     private static final FeatureFlagBooleanModelField autoSlideCaptchaEnabled =
