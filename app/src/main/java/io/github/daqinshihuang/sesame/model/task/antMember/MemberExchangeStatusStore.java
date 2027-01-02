@@ -291,9 +291,23 @@ public final class MemberExchangeStatusStore {
                 return value;
             }
         }
+        // 与 hasOrderEvidence 保持同一组扩展字段，避免核实到了订单却拿不到单号
+        for (String key : new String[]{"subOrderId", "orderIdStr", "exchangeOrderId"}) {
+            String value = jo.optString(key, "");
+            if (!value.isEmpty() && !"0".equals(value)) {
+                return value;
+            }
+        }
         JSONObject data = jo.optJSONObject("data");
         if (data != null) {
-            return extractTradeNo(data);
+            String nested = extractTradeNo(data);
+            if (!nested.isEmpty()) {
+                return nested;
+            }
+        }
+        JSONObject result = jo.optJSONObject("result");
+        if (result != null) {
+            return extractTradeNo(result);
         }
         return "";
     }

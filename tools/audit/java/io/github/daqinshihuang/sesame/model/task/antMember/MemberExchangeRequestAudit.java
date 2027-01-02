@@ -117,7 +117,7 @@ public final class MemberExchangeRequestAudit {
         out.add(new Check("自检 / 手动搜索 / 立即兑换入口按轮重置并复用带预算的自检与校时",
                 exchange.contains("public static void selfTest() {\n        try {\n            GATE.beginRound();")
                         && exchange.contains("public static void searchBenefitByName(String keyword) {\n        try {\n            if (keyword == null || keyword.trim().isEmpty()) {\n                return;\n            }\n            GATE.beginRound();")
-                        && exchange.contains("private static boolean confirmGranted(String label, int point, int beforeBalance, JSONObject jo,\n                                          boolean pace)")
+                        && exchange.contains("private static GrantOutcome verifyGrant(String label, int point, int beforeBalance, JSONObject jo,")
                         && exchange.contains("rpc(MemberActionBudget.CAT_EXCHANGE_BALANCE, \"calibrate\", 30,"),
                 "自检/搜索入口未重置轮次，或校时/回查积分未走闸门"));
 

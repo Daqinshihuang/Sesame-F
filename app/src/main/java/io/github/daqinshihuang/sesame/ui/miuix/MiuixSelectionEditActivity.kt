@@ -66,6 +66,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.util.Calendar
 import java.util.concurrent.TimeUnit
 import io.github.daqinshihuang.sesame.data.ConfigV2
 import io.github.daqinshihuang.sesame.data.Model
@@ -318,6 +319,8 @@ fun SelectionEditContent(
     var exchangeRecords by remember { mutableStateOf<List<MemberExchangeStatusStore.Status>>(emptyList()) }
     var recordPanelExpanded by rememberSaveable { mutableStateOf(false) }
     var exchangePulse by remember { mutableStateOf(0) }
+    // 刚提交兑换的商品：全部出终态后立即停止轮询，省掉成功/失败后仍空转读盘的开销
+    var trackedExchangeIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     LaunchedEffect(userId, exchangePulse, recordPanelExpanded) {
         if (!isMemberBenefitList) return@LaunchedEffect
         val rounds = when {
@@ -327,7 +330,7 @@ fun SelectionEditContent(
             recordPanelExpanded -> 60
             else -> 1
         }
-        repeat(rounds) { index ->
+        for (index in 0 until rounds) {
             if (index > 0) delay(if (exchangePulse > 0) 1_000L else 2_000L)
             // 状态文件在跨进程共享目录：读盘必须切到 IO 线程，否则会卡住列表滚动
             val snapshot = withContext(Dispatchers.IO) {
@@ -345,6 +348,14 @@ fun SelectionEditContent(
             }
             exchangeStatus = merged
             exchangeRecords = snapshot.second
+            if (exchangePulse > 0 && trackedExchangeIds.isNotEmpty()
+                && SelectionPagePolicy.allTrackedSettled(
+                    merged.mapValues { it.value.state }, trackedExchangeIds
+                )
+            ) {
+                trackedExchangeIds = emptySet()
+                break
+            }
         }
     }
     // 顶部筛选：10 点 / 20 点带当前商品数（按整库实时算，勾选场次后随之刷新）；
@@ -663,13 +674,30 @@ fun SelectionEditContent(
                 .padding(padding)
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
-            // 已选 / 总数计数 + 仅看已选但尚未勾选时的提示
+            // 已选成本摘要：只统计已勾选项，避免每次重组遍历整库
+            val selectedCost = remember(isMemberBenefitList, sel, options) {
+                if (!isMemberBenefitList) {
+                    ""
+                } else {
+                    var points = 0
+                    var cash = 0.0
+                    sel.forEach { id ->
+                        points += benefitPointValue(id)
+                        cash += (MemberBenefitIdMap.getYuan(id).trim().toDoubleOrNull() ?: 0.0)
+                    }
+                    SelectionPagePolicy.costSummary(points, cash)
+                }
+            }
+            // 已选 / 总数计数 + 预计积分/现金 + 仅看已选但尚未勾选时的提示
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = SelectionPagePolicy.countSummary(sel.size, options.size),
+                    text = listOf(
+                        SelectionPagePolicy.countSummary(sel.size, options.size),
+                        selectedCost
+                    ).filter { it.isNotEmpty() }.joinToString(" · "),
                     fontSize = 12.sp,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     modifier = Modifier.weight(1f)
@@ -748,19 +776,39 @@ fun SelectionEditContent(
                                         ?: opt.name.substringBefore("（")
                                     val now = System.currentTimeMillis()
                                     val lastAt = exchangeGuard[opt.id] ?: 0L
-                                    if (MemberExchangeStatusStore.isSuccessToday(exchangeStatus[opt.id])) {
-                                        // 状态文件里已有今天的成功结果：不再发请求，直接说明原因
-                                        ToastUtil.show(activity, "今日已兑换「$displayName」，无需重复兑换")
-                                    } else if (SelectionPagePolicy.isCoolingDown(lastAt, now)) {
-                                        ToastUtil.show(activity, SelectionPagePolicy.coolingToast(lastAt, now))
+                                    val effectiveHour = MemberGrabRules.effectiveHour(
+                                        MemberBenefitIdMap.getChosenHours(opt.id),
+                                        MemberBenefitIdMap.getGrabHour(opt.id)
+                                    )
+                                    val point = benefitPointValue(opt.id)
+                                    // 可预见的失败在点击前就地拦下，不再先弹「已提交」、后端再跳过
+                                    val blockReason = SelectionPagePolicy.exchangeBlockReason(
+                                        displayName,
+                                        exchangeStatus[opt.id]?.state,
+                                        effectiveHour,
+                                        Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+                                        point,
+                                        -1,
+                                        lastAt,
+                                        now
+                                    )
+                                    if (blockReason.isNotEmpty()) {
+                                        ToastUtil.show(activity, blockReason)
                                     } else if (!HostBridge.isPaired(activity)) {
                                         // 未配对时广播发不到宿主，先说明原因，避免用户以为点了没反应
                                         ToastUtil.show(activity, "尚未与支付宝配对：先打开支付宝让模块运行一次")
                                     } else {
                                         exchangeGuard[opt.id] = now
+                                        val yuan = MemberBenefitIdMap.getYuan(opt.id)
+                                        val mixed = MemberGrabRules.isPositiveAmount(yuan) ||
+                                            "POINT_CASH_PAY".equals(MemberBenefitIdMap.getStrategyType(opt.id), true)
+                                        ToastUtil.show(
+                                            activity,
+                                            if (mixed) SelectionPagePolicy.mixedPayNotice(point, yuan)
+                                            else SelectionPagePolicy.exchangeSentToast(displayName)
+                                        )
                                         // 兑换要在宿主进程发 RPC，这里只投递请求，结果回写到卡片与实时记录
                                         HostBridge.send(activity, "memberExchange", userId, "grab", opt.id, false)
-                                        ToastUtil.show(activity, SelectionPagePolicy.exchangeSentToast(displayName))
                                         exchangeStatus = exchangeStatus + (opt.id to MemberExchangeStatusStore.Status(
                                             opt.id,
                                             displayName,
@@ -770,6 +818,7 @@ fun SelectionEditContent(
                                             MemberExchangeStatusStore.dayKey(now),
                                             now
                                         ))
+                                        trackedExchangeIds = trackedExchangeIds + opt.id
                                         // 触发一轮短轮询：宿主写回结果后同 key 被覆盖
                                         exchangePulse++
                                     }
@@ -1052,6 +1101,10 @@ private fun benefitHoursRaw(benefitId: String): String {
     return if (chosen.isNullOrEmpty()) MemberBenefitIdMap.getGrabHour(benefitId) else chosen
 }
 
+/** 权益商品积分价（解析失败返回 0，避免非数字价格把前置判定带偏） */
+private fun benefitPointValue(benefitId: String): Int =
+    MemberBenefitIdMap.getPoint(benefitId).trim().toIntOrNull() ?: 0
+
 /** 权益卡片的计价文案：「19999积分 + 1元 · 10点/20点」/「99积分」/「1元」。 */
 private fun benefitPriceText(benefitId: String): String {
     val point = MemberBenefitIdMap.getPoint(benefitId)
@@ -1231,14 +1284,30 @@ private fun BenefitCardRow(
             }
         }
         Spacer(Modifier.width(8.dp))
+        val effectiveHour = MemberGrabRules.effectiveHour(
+            MemberBenefitIdMap.getChosenHours(option.id),
+            MemberBenefitIdMap.getGrabHour(option.id)
+        )
+        val nowHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val point = benefitPointValue(option.id)
+        val buttonText = SelectionPagePolicy.exchangeButtonText(status?.state, effectiveHour, nowHour, point, -1)
+        val buttonEnabled = buttonText == "兑换"
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(50))
-                .background(scheme.primary.copy(alpha = 0.12f))
+                .background(
+                    if (buttonEnabled) scheme.primary.copy(alpha = 0.12f)
+                    else scheme.onSurface.copy(alpha = 0.06f)
+                )
                 .clickable(onClick = onExchange)
-                .padding(horizontal = 14.dp, vertical = 6.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
-            Text("兑换", fontSize = 13.sp, color = scheme.primary, fontWeight = FontWeight.Bold)
+            Text(
+                buttonText,
+                fontSize = 13.sp,
+                color = if (buttonEnabled) scheme.primary else scheme.onSurfaceVariantSummary,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }

@@ -237,6 +237,16 @@ public class ApplicationHook {
     private static final long CONTROL_MIN_INTERVAL_REFRESH_NOTICE = 1_000L;
     /** 结束风控：连续调档位是正常操作，沿用短窗口，避免第二次调整被默认 10 秒窗口吞掉 */
     private static final long CONTROL_MIN_INTERVAL_FOREST_THROTTLE = 1_000L;
+    /**
+     * 会员兑换：引擎页的兑换冷却是 3 秒，而受控通道默认 10 秒窗口会把第 2、3 次点击直接吞掉，
+     * 用户既看不到状态也收不到任何回执，表现为「点了没反应、一次也没成功」。
+     * 这里放开到 1 秒，重复提交由页面冷却 + 宿主侧按 benefitId 的兑换防重窗口兜住。
+     */
+    private static final long CONTROL_MIN_INTERVAL_MEMBER_EXCHANGE = 1_000L;
+    /** 宿主侧按商品防重：同一商品 3 秒内不重复发兑换 RPC，与 App 端冷却对齐 */
+    private static final long MEMBER_EXCHANGE_GRAB_DEDUP_MS = 3_000L;
+    private static final java.util.Map<String, Long> lastMemberGrabAt =
+            new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.Map<String, java.util.concurrent.atomic.AtomicLong> lastControlAt =
             new java.util.concurrent.ConcurrentHashMap<>();
     /** 令牌未恢复前，探活可能持续失败；总记录每分钟只留一条，详细排障仍看抓包日志。 */
@@ -3481,6 +3491,8 @@ public class ApplicationHook {
                 return CONTROL_MIN_INTERVAL_REFRESH_NOTICE;
             case "forestThrottle":
                 return CONTROL_MIN_INTERVAL_FOREST_THROTTLE;
+            case "memberExchange":
+                return CONTROL_MIN_INTERVAL_MEMBER_EXCHANGE;
             case "pushConfig":
                 return CONTROL_MIN_INTERVAL_PUSH_CONFIG;
             case "queryUpdateVersion":
@@ -3698,6 +3710,26 @@ public class ApplicationHook {
                         return "missing data";
                     }
                     final String benefitId = data.trim();
+                    // 同一商品 3 秒内只放行一次：受控通道窗口已缩到 1 秒，这里按商品做精确防重，
+                    // 既接住连点与兜底重发，又不会误伤用户切到别的商品连续兑换。
+                    final String dedupKey = (userId == null ? "" : userId) + "|" + benefitId;
+                    final long now = System.currentTimeMillis();
+                    final long[] accepted = new long[]{0L};
+                    lastMemberGrabAt.compute(dedupKey, (k, old) -> {
+                        if (old != null && now - old < MEMBER_EXCHANGE_GRAB_DEDUP_MS) {
+                            return old;
+                        }
+                        accepted[0] = now;
+                        return now;
+                    });
+                    if (accepted[0] == 0L) {
+                        Log.record("会员兑换[" + benefitId + "]短时间内重复提交，已合并");
+                        return null;
+                    }
+                    if (lastMemberGrabAt.size() > 300) {
+                        long expireBefore = now - MEMBER_EXCHANGE_GRAB_DEDUP_MS;
+                        lastMemberGrabAt.entrySet().removeIf(e -> e.getValue() < expireBefore);
+                    }
                     startMemberThread("grabNow", () -> io.github.daqinshihuang.sesame.model.task.antMember.AntMemberExchange
                             .grabNow(benefitId));
                     return null;

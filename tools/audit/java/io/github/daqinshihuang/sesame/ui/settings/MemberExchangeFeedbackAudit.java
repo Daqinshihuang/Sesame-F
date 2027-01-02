@@ -137,13 +137,13 @@ public final class MemberExchangeFeedbackAudit {
                         && selection.contains("MemberExchangeStatusStore.STATE_FAILED -> scheme.error"),
                 "商品卡片直接显示已兑换/失败原因/待付款"));
 
-        out.add(new Check("权益页：点击兑换后拦截已兑换，并在 IO 线程轮询宿主写回的状态",
-                selection.contains("if (MemberExchangeStatusStore.isSuccessToday(exchangeStatus[opt.id])) {")
-                        && selection.contains("今日已兑换「$displayName」，无需重复兑换")
+        out.add(new Check("权益页：点击兑换前统一拦下可预见失败，并在 IO 线程轮询宿主写回的状态",
+                selection.contains("SelectionPagePolicy.exchangeBlockReason(")
+                        && policy.contains("今日已兑换「")
                         && selection.contains("MemberExchangeStatusStore.reload(userId ?: \"\")")
                         && selection.contains("withContext(Dispatchers.IO) {")
                         && selection.contains("exchangePulse++"),
-                "结果回到卡片，读盘不占主线程；判定只看宿主写回的状态文件"));
+                "未到点/已兑换/提交中/待确认/冷却提前拦截；结果回到卡片，读盘不占主线程"));
 
         out.add(new Check("权益页顶部筛选：10点/20点带实时商品数，另有纯积分/积分加钱/有货/全部",
                 selection.contains("\"10点\" to \"10点($ten)\"")

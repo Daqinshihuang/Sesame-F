@@ -1017,14 +1017,28 @@ public class AntMemberExchange {
                 return -1;
             }
             JSONObject jo = parse(raw);
-            if (jo == null || !MessageUtil.checkResultCode(TAG, jo)) {
-                Log.i(TAG, "queryMemberInfo 失败 " + (jo == null ? "空回包" : jo.optString("desc")));
+            // 统一走会员侧成功口径：通用 checkResultCode 要求 desc="处理成功" 或 resultCode=200，
+            // 会把 {"success":true,"pointBalance":...} 这类正常回包判失败，余额恒为 -1，
+            // 进而让到账核实因「无法核对积分变化」把真实兑换误判成失败。
+            if (!MemberResultPolicy.isExchangeSuccess(jo)) {
+                Log.i(TAG, "queryMemberInfo 失败 " + (jo == null ? "空回包" : MemberResultPolicy.descOf(jo)));
                 return -1;
             }
             // 兼容两种响应结构：优先 data 子对象，其次顶层（SJ 版为顶层 pointBalance）
             JSONObject data = jo.optJSONObject("data");
-            int balance = data != null && data.has("pointBalance")
-                    ? data.optInt("pointBalance", -1) : jo.optInt("pointBalance", -1);
+            int balance = -1;
+            if (data != null) {
+                balance = firstBalance(data, -1);
+            }
+            if (balance < 0) {
+                balance = firstBalance(jo, -1);
+            }
+            if (data != null && balance < 0) {
+                JSONObject result = data.optJSONObject("result");
+                if (result != null) {
+                    balance = firstBalance(result, -1);
+                }
+            }
             if (balance >= 0) {
                 TodayLedger.snapshot("积分余额", balance + "积分");
             }
@@ -1033,6 +1047,22 @@ public class AntMemberExchange {
             Log.err(TAG, "queryPointBalance err:", t);
             return -1;
         }
+    }
+
+    /** 从余额回包里按常见键名取非负积分；没有时返回 fallback。 */
+    private static int firstBalance(JSONObject jo, int fallback) {
+        if (jo == null) {
+            return fallback;
+        }
+        for (String key : new String[]{"pointBalance", "availablePoint", "balance", "point", "points"}) {
+            if (jo.has(key)) {
+                int value = jo.optInt(key, -1);
+                if (value >= 0) {
+                    return value;
+                }
+            }
+        }
+        return fallback;
     }
 
     /**
@@ -1146,11 +1176,21 @@ public class AntMemberExchange {
                 Log.i(TAG, "[" + name + "] 兑换请求被拦下或空回包，跳过：" + reason);
                 return 0;
             }
-            if (MessageUtil.checkResultCode(TAG, jo)) {
-                if (!confirmGranted(name, point, pointBalance > 0 ? pointBalance : queryPointBalance(), jo)) {
+            if (MemberResultPolicy.isExchangeSuccess(jo)) {
+                GrantOutcome granted = verifyGrant(name, point, pointBalance, jo, true);
+                if (granted == GrantOutcome.NOT_GRANTED) {
                     MemberExchangeStatusStore.record(benefitId, displayName,
-                            MemberExchangeStatusStore.STATE_FAILED, "回执成功但未核实到账", "");
-                    TodayLedger.failure("兑换[" + name + "]回执成功但未核实到账，请在支付宝兑换记录确认");
+                            MemberExchangeStatusStore.STATE_FAILED, "回执成功但积分未扣减", "");
+                    TodayLedger.failure("兑换[" + name + "]回执成功但积分未扣减，判定未实际兑换");
+                    return 0;
+                }
+                if (granted == GrantOutcome.UNVERIFIED) {
+                    // 回执明确成功，但既没有订单号也无法核对积分变化（余额查询失败/延迟）：
+                    // 不写成「失败」，也不写今日已兑阻断重试，记「待核实到账」让用户在卡片上看到真相。
+                    MemberExchangeStatusStore.record(benefitId, displayName,
+                            MemberExchangeStatusStore.STATE_PENDING, "回执成功，待核实到账", "");
+                    TodayLedger.pending("兑换[" + name + "]回执成功，未拿到订单号且积分查询失败，请在支付宝兑换记录确认");
+                    Log.record("会员积分兑换[" + name + "]#回执成功，待核实到账，请到支付宝兑换记录确认");
                     return 0;
                 }
                 Status.memberPointExchangeBenefitToday(benefitId);
@@ -1165,14 +1205,14 @@ public class AntMemberExchange {
             }
 
             // 失败回退：切换 POINT_CASH_PAY 再试一次（PARAM_ILLEGAL 切换策略）
-            String resultCode = jo.optString("resultCode");
+            String resultCode = MemberResultPolicy.codeOf(jo);
             if ("PARAM_ILLEGAL".equals(resultCode) || "SYSTEM_ERROR".equals(resultCode)) {
                 Log.i(TAG, "[" + name + "] " + strategyType + " 失败(" + resultCode + ")，尝试 POINT_CASH_PAY");
                 JSONObject jo2 = parse(rpcItem(actionCategory,
                         "exchangeFallback:" + exchangeBenefitId, 3,
                         () -> AntMemberRpcCall.exchangeMemberBenefit(
                                 exchangeBenefitId, exchangeItemId, "POINT_CASH_PAY", exchangeYuan)));
-                if (jo2 != null && MessageUtil.checkResultCode(TAG, jo2)) {
+                if (jo2 != null && MemberResultPolicy.isExchangeSuccess(jo2)) {
                     Status.memberPointExchangeBenefitToday(benefitId);
                     MemberExchangeStatusStore.record(benefitId, displayName,
                             MemberExchangeStatusStore.STATE_PENDING, "已转混合支付，待付款", "");
@@ -1202,45 +1242,54 @@ public class AntMemberExchange {
                 && !"0".equals(yuan) && !"0.0".equals(yuan) && !"0.00".equals(yuan);
     }
 
+    /** 到账核实三态：确认到账 / 明确未到账 / 回执成功但暂时无法核实。 */
+    private enum GrantOutcome {
+        GRANTED,
+        NOT_GRANTED,
+        UNVERIFIED
+    }
+
     /**
      * 核对兑换是否真的到账。
      *
      * <p>服务端对「未到开抢时间 / 已抢光」的商品也可能回 resultCode=SUCCESS，
      * 但积分不会扣、兑换记录里也不会生成订单。旧逻辑只看回执就把商品算成已兑换，
-     * 用户看到「兑换成功」却查不到东西。这里要求拿到订单号，或者积分确实扣减，
-     * 才继续写今日已兑、发成功通知与后续记录。
+     * 用户看到「兑换成功」却查不到东西。这里优先拿订单证据或积分扣减；
+     * 若回执成功但余额查询失败，不再一律记为「失败」打击用户，而是返回 {@link GrantOutcome#UNVERIFIED}
+     * 由调用方展示「回执成功，待核实到账」，既不误报失败也不提前锁死今日已兑。
      *
      * @param point         本单应扣积分；<=0 表示无积分商品
      * @param beforeBalance 兑换前积分余额；<0 表示未知
-     * @return true 表示确认到账
+     * @param pace          false 用于整点补枪：回查积分也不等待节拍，避免拖慢下一枪
      */
-    private static boolean confirmGranted(String label, int point, int beforeBalance, JSONObject jo) {
-        return confirmGranted(label, point, beforeBalance, jo, true);
-    }
-
-    /** @param pace false 用于整点补枪：回查积分也不等待节拍，避免拖慢下一枪 */
-    private static boolean confirmGranted(String label, int point, int beforeBalance, JSONObject jo,
-                                          boolean pace) {
-        if (hasOrderEvidence(jo)) {
-            return true;
+    private static GrantOutcome verifyGrant(String label, int point, int beforeBalance, JSONObject jo,
+                                            boolean pace) {
+        if (hasOrderEvidence(jo) || MemberResultPolicy.isAlreadyExchanged(jo)) {
+            return GrantOutcome.GRANTED;
         }
-        if (point <= 0 || beforeBalance < 0) {
-            Log.record("会员积分兑换[" + label + "]#回执成功但没有订单号且无法核对积分变化，"
-                    + "本次不按成功处理，请到支付宝兑换记录确认");
-            return false;
+        int before = beforeBalance;
+        if (before < 0) {
+            before = queryPointBalance(pace);
+            if (before < 0) {
+                Log.record("会员积分兑换[" + label + "]#回执成功但没有订单号且兑换前积分未知，待核实到账");
+                return GrantOutcome.UNVERIFIED;
+            }
+        }
+        if (point <= 0) {
+            Log.record("会员积分兑换[" + label + "]#回执成功但无积分扣除且没有订单号，待核实到账");
+            return GrantOutcome.UNVERIFIED;
         }
         int after = queryPointBalance(pace);
         if (after < 0) {
-            Log.record("会员积分兑换[" + label + "]#回执成功但积分查询失败，"
-                    + "本次不按成功处理，请到支付宝兑换记录确认");
-            return false;
+            Log.record("会员积分兑换[" + label + "]#回执成功但积分查询失败，待核实到账");
+            return GrantOutcome.UNVERIFIED;
         }
-        if (after <= beforeBalance - point) {
-            return true;
+        if (after <= before - point) {
+            return GrantOutcome.GRANTED;
         }
-        Log.record("会员积分兑换[" + label + "]#回执成功但积分未扣减（" + beforeBalance + "→" + after
+        Log.record("会员积分兑换[" + label + "]#回执成功但积分未扣减（" + before + "→" + after
                 + "），判定未实际兑换，已跳过后续动作");
-        return false;
+        return GrantOutcome.NOT_GRANTED;
     }
 
     /** 响应里是否带订单号：有订单号说明服务端确实生成了兑换单。 */
@@ -1248,14 +1297,19 @@ public class AntMemberExchange {
         if (jo == null) {
             return false;
         }
-        for (String key : new String[]{"orderId", "bizOrderNo", "tradeNo", "orderNo", "bizNo"}) {
+        for (String key : new String[]{"orderId", "bizOrderNo", "tradeNo", "orderNo", "bizNo",
+                "subOrderId", "orderIdStr", "exchangeOrderId"}) {
             String value = jo.optString(key, "");
             if (!value.isEmpty() && !"0".equals(value)) {
                 return true;
             }
         }
         JSONObject data = jo.optJSONObject("data");
-        return data != null && hasOrderEvidence(data);
+        if (data != null && hasOrderEvidence(data)) {
+            return true;
+        }
+        JSONObject result = jo.optJSONObject("result");
+        return result != null && hasOrderEvidence(result);
     }
 
     /**
@@ -2676,11 +2730,15 @@ public class AntMemberExchange {
                         MemberExchangeStatusStore.STATE_FAILED, "本轮没抢到（请求被限流或空回包）", "");
                 return 0;
             }
-            if (MessageUtil.checkResultCode(TAG, jo)) {
-                if (!confirmGranted(candidate.name, candidate.point, secKillPointBalance, jo)) {
+            if (MemberResultPolicy.isExchangeSuccess(jo)) {
+                GrantOutcome granted = verifyGrant(candidate.name, candidate.point, secKillPointBalance, jo, false);
+                if (granted != GrantOutcome.GRANTED) {
                     MemberExchangeStatusStore.record(candidate.benefitId, candidate.name,
-                            MemberExchangeStatusStore.STATE_FAILED, "回执成功但未核实到账", "");
-                    TodayLedger.failure("秒杀[" + candidate.name + "]回执成功但未核实到账，请在支付宝兑换记录确认");
+                            granted == GrantOutcome.UNVERIFIED
+                                    ? MemberExchangeStatusStore.STATE_PENDING
+                                    : MemberExchangeStatusStore.STATE_FAILED,
+                            granted == GrantOutcome.UNVERIFIED ? "回执成功，待核实到账" : "回执成功但未核实到账", "");
+                    TodayLedger.pending("秒杀[" + candidate.name + "]回执成功，待核实到账，请在支付宝兑换记录确认");
                     return 0;
                 }
                 Status.memberPointExchangeBenefitToday(candidate.benefitId);
@@ -2711,11 +2769,16 @@ public class AntMemberExchange {
                 if (joRetry == null) {
                     return 0;
                 }
-                if (MessageUtil.checkResultCode(TAG, joRetry)) {
-                    if (!confirmGranted(candidate.name, candidate.point, secKillPointBalance, joRetry)) {
+                if (MemberResultPolicy.isExchangeSuccess(joRetry)) {
+                    GrantOutcome granted = verifyGrant(candidate.name, candidate.point, secKillPointBalance,
+                            joRetry, false);
+                    if (granted != GrantOutcome.GRANTED) {
                         MemberExchangeStatusStore.record(candidate.benefitId, candidate.name,
-                                MemberExchangeStatusStore.STATE_FAILED, "回执成功但未核实到账", "");
-                        TodayLedger.failure("秒杀[" + candidate.name + "]重试回执成功但未核实到账，请在支付宝兑换记录确认");
+                                granted == GrantOutcome.UNVERIFIED
+                                        ? MemberExchangeStatusStore.STATE_PENDING
+                                        : MemberExchangeStatusStore.STATE_FAILED,
+                                granted == GrantOutcome.UNVERIFIED ? "回执成功，待核实到账" : "回执成功但未核实到账", "");
+                        TodayLedger.pending("秒杀[" + candidate.name + "]重试回执成功，待核实到账，请在支付宝兑换记录确认");
                         return 0;
                     }
                     Status.memberPointExchangeBenefitToday(candidate.benefitId);
@@ -2736,7 +2799,7 @@ public class AntMemberExchange {
             // 策略不匹配时按混合支付再抢一次（原逻辑保留，仅一次）
             if ("PARAM_ILLEGAL".equals(resultCode) || "SYSTEM_ERROR".equals(resultCode)) {
                 JSONObject jo2 = secKillRpc(candidate, "POINT_CASH_PAY");
-                if (jo2 != null && MessageUtil.checkResultCode(TAG, jo2)) {
+                if (jo2 != null && MemberResultPolicy.isExchangeSuccess(jo2)) {
                     Status.memberPointExchangeBenefitToday(candidate.benefitId);
                     MemberExchangeStatusStore.record(candidate.benefitId, candidate.name,
                             MemberExchangeStatusStore.STATE_PENDING, "秒杀已转混合支付，待付款", "");

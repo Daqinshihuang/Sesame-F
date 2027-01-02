@@ -212,6 +212,57 @@ public final class MemberResultPolicy {
     }
 
     /**
+     * 兑换回执的统一成功口径：与会员侧 {@link #isOkLike(JSONObject)} 对齐，
+     * 不再要求通用 {@code MessageUtil.checkResultCode} 的 {@code desc="处理成功"} 或 resultCode 200。
+     *
+     * <p>会员积分兑换接口常见回执是 {@code {"success":true}} 或
+     * {@code {"resultCode":"SUCCESS","desc":"..."}}，通用判定会把它们误判为失败；
+     * 但风控 / 上限 / 繁忙 / 参数非法 / 不支持 RPC 等明确失败码必须优先排除，
+     * 且文案明确写「失败 / 不足 / 未开始」时也不能只凭 success=true 放行。
+     */
+    public static boolean isExchangeSuccess(JSONObject jo) {
+        if (jo == null) {
+            return false;
+        }
+        Outcome outcome = classify(jo);
+        if (outcome == Outcome.QUOTA_LIMIT || outcome == Outcome.RISK_CONTROL
+                || outcome == Outcome.SERVER_BUSY || outcome == Outcome.TERMINAL
+                || outcome == Outcome.UNSUPPORTED) {
+            return false;
+        }
+        // classify 把 isOkLike 的优先级放在普通失败文案之前，因此这里仍要用文案兜底，
+        // 防止 {"success":true,"desc":"兑换失败"} / "积分不足" 这类矛盾回执被当成成功；
+        // 但服务端明确给了成功码时以码为准，不被文案里的字眼误杀。
+        boolean explicitSuccessCode = "100".equals(jo.optString("resultCode", ""))
+                || "200".equals(jo.optString("resultCode", ""))
+                || "SUCCESS".equalsIgnoreCase(jo.optString("resultCode", ""))
+                || "100000000".equals(jo.optString("code", ""));
+        if (outcome == Outcome.SUCCESS || outcome == Outcome.ALREADY_DONE) {
+            return explicitSuccessCode || !looksLikeFailureText(descOf(jo));
+        }
+        if (isOkLike(jo)) {
+            return explicitSuccessCode || !looksLikeFailureText(descOf(jo));
+        }
+        JSONObject data = jo.optJSONObject("data");
+        return data != null && isOkLike(data) && !looksLikeFailureText(descOf(data));
+    }
+
+    /** 是否服务端明确回执「已兑换 / 已领取」这类幂等完成。 */
+    public static boolean isAlreadyExchanged(JSONObject jo) {
+        return classify(jo) == Outcome.ALREADY_DONE;
+    }
+
+    private static boolean looksLikeFailureText(String desc) {
+        if (desc == null || desc.isEmpty()) {
+            return false;
+        }
+        String text = desc.toLowerCase(java.util.Locale.ROOT);
+        return text.contains("失败") || text.contains("不足") || text.contains("错误")
+                || text.contains("异常") || text.contains("未开抢") || text.contains("未开始")
+                || text.contains("未到") || text.contains("抢光") || text.contains("售罄");
+    }
+
+    /**
      * 命中即应停止本轮该类动作：仅上限（当日已满）与风控。
      *
      * <p>SERVER_BUSY / TERMINAL / UNSUPPORTED 只跳过当前项：前者靠连续失败阈值收敛，

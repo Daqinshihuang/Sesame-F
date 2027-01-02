@@ -1239,16 +1239,12 @@ public class AntMemberRpcCall {
      * @param yuan 现金价，只用于 strategyType 缺失时推断兑换方式；传空串表示按纯积分推断
      */
     public static String exchangeMemberBenefit(String benefitId, String itemId, String strategyType, String yuan) {
-        String requestId = "requestId" + System.currentTimeMillis();
         String alipayClientVersion = ApplicationHook.getAlipayVersion().getVersionString();
-        String exchangeType = MemberGrabRules.exchangeType(strategyType, yuan);
-        String args = "[{\"benefitId\":\"" + benefitId + "\",\"cityCode\":\"510100\",\"exchangeType\":\""
-                + exchangeType + "\",\"itemId\":\"" + itemId
-                + "\",\"miniAppId\":\"\",\"orderSource\":\"\",\"requestId\":\"" + requestId
-                + "\",\"requestSourceInfo\":\"SID:|5\",\"sourcePassMap\":{\"alipayClientVersion\":\""
-                + alipayClientVersion
-                + "\",\"innerSource\":\"a159.b52659\",\"mobileOsType\":\"Android\",\"source\":\"\",\"unid\":\""
-                + UUID.randomUUID() + "\"},\"userOutAccount\":\"\"}]";
+        String args = MemberExchangeRequestBuilder.buildExchangeArgs(benefitId, itemId, strategyType, yuan,
+                alipayClientVersion, System.currentTimeMillis(), UUID.randomUUID().toString());
+        if (args.isEmpty()) {
+            return null;
+        }
         return ApplicationHook.requestString("com.alipay.alipaymember.biz.rpc.exchange.h5.exchangeBenefit", args);
     }
 
