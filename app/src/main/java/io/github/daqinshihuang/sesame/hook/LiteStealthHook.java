@@ -12,6 +12,7 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
+import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.XHelpers;
 import io.github.daqinshihuang.sesame.util.compat.XC_MethodHook;
 
@@ -29,6 +30,9 @@ public final class LiteStealthHook {
 
     /** 与 SesameSportsWindow.STEALTH_MARKER 保持一致。 */
     private static final String MARKER = "sesame_stealth_until";
+    /** 子进程日志量要小：每个容器类名只记一条。 */
+    private static final java.util.Set<String> LOGGED_HIT =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private LiteStealthHook() {
     }
@@ -56,10 +60,16 @@ public final class LiteStealthHook {
                                 postHide(activity, 700L);
                                 postHide(activity, 1500L);
                                 watch(activity);
+                                // 日志放在隐形之后：写日志失败不能影响隐形本身
+                                if (LOGGED_HIT.add(activity.getClass().getName())) {
+                                    Log.record("乐园试玩🫥[:lite] 命中容器, 开始隐形: "
+                                            + activity.getClass().getName());
+                                }
                             } catch (Throwable ignored) {
                             }
                         }
                     });
+            Log.i("LiteStealth", "乐园试玩隐形 hook 已安装");
         } catch (Throwable ignored) {
         }
     }
@@ -138,7 +148,8 @@ public final class LiteStealthHook {
                         return;
                     }
                     applyHidden(activity);
-                    handler.postDelayed(this, 1500L);
+                    // 800ms 复检：容器页加载完成/配置变化时会重设窗口属性，间隔太长会闪回前台
+                    handler.postDelayed(this, 800L);
                 } catch (Throwable ignored) {
                 }
             }

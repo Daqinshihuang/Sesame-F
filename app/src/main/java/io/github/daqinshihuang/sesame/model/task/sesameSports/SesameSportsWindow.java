@@ -59,6 +59,18 @@ public final class SesameSportsWindow {
     /** 跨进程隐形标记：游戏页可能跑在 :lite1 等独立进程，主进程只能靠文件共享状态。 */
     private static final String STEALTH_MARKER = "sesame_stealth_until";
 
+    /**
+     * 隐形保持线程的复检间隔。
+     * <p>容器页面加载完成、横竖屏切换、WebView 首次布局时都会重新设置窗口属性，
+     * 只在 resume 前后改几次会出现「先隐形、几十秒后又自己冒出来」——实机反馈的
+     * 「游戏前台弹出」就是这种形态，所以隐形有效期内要持续复检。
+     */
+    private static final long KEEP_REAPPLY_MS = 800L;
+    private static volatile Thread keeper;
+    /** 本次试玩有效期内出现过的「不认识的页面类名」，每个类名只记一次，便于定位漏判。 */
+    private static final java.util.Set<String> STEALTH_SKIPPED =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     private SesameSportsWindow() {
     }
 
@@ -102,11 +114,48 @@ public final class SesameSportsWindow {
         synchronized (hiddenActivities) {
             hiddenActivities.clear();
         }
+        STEALTH_SKIPPED.clear();
         Context context = ApplicationHook.getContext();
         if (context != null) {
             writeStealthMarker(context, stealthUntilMs);
         }
+        startKeeper();
         Log.record("乐园试玩🫥 隐形容器开启，最长 " + (hiddenLifetimeMs / 1000L) + " 秒");
+    }
+
+    /**
+     * 隐形有效期内持续把已接管的容器窗口挪回屏幕外。
+     * <p>窗口属性会在页面加载完成、配置变化时被容器自己重设；只改一次就会被「弹回来」。
+     */
+    private static void startKeeper() {
+        Thread alive = keeper;
+        if (alive != null && alive.isAlive()) {
+            return;
+        }
+        Thread thread = new Thread(() -> {
+            while (stealthUntilMs > System.currentTimeMillis()) {
+                List<WeakReference<Activity>> copy;
+                synchronized (hiddenActivities) {
+                    copy = new ArrayList<>(hiddenActivities);
+                }
+                for (WeakReference<Activity> ref : copy) {
+                    Activity activity = ref == null ? null : ref.get();
+                    if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+                        continue;
+                    }
+                    postOffscreenHide(activity, 0L);
+                }
+                try {
+                    Thread.sleep(KEEP_REAPPLY_MS);
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+            keeper = null;
+        }, "Sesame-StealthKeeper");
+        thread.setDaemon(true);
+        keeper = thread;
+        thread.start();
     }
 
     /** 结束试玩隐形流程：关闭所有处于隐形状态的试玩容器（包括 :lite 独立进程里的游戏页）。 */
@@ -143,6 +192,12 @@ public final class SesameSportsWindow {
         armUntil = 0L;
         lastHidden = new WeakReference<>(null);
         lastHiddenOffscreen = false;
+        Thread alive = keeper;
+        keeper = null;
+        if (alive != null) {
+            alive.interrupt();
+        }
+        STEALTH_SKIPPED.clear();
         Log.record("乐园试玩🫥 隐形容器关闭");
     }
 
@@ -193,7 +248,7 @@ public final class SesameSportsWindow {
                         return;
                     }
                     applyHidden(activity);
-                    handler.postDelayed(this, 1500L);
+                    handler.postDelayed(this, KEEP_REAPPLY_MS);
                 } catch (Throwable ignored) {
                 }
             }
@@ -241,15 +296,25 @@ public final class SesameSportsWindow {
             if (armed && !reportedSkip) {
                 reportedSkip = true;
                 Log.record("体育乐游记🫥 待命中但未命中容器: " + activity.getClass().getName());
+            } else if (stealth && STEALTH_SKIPPED.add(activity.getClass().getName())) {
+                // 试玩有效期内却认不出的页面：漏判会让游戏界面直接露在前台，
+                // 每个类名记一条，下次日志就能直接补进容器白名单
+                Log.record("乐园试玩🫥 未隐形(类名未识别): " + activity.getClass().getName());
             }
             return;
         }
         armUntil = 0L;
-        lastHidden = new WeakReference<>(activity);
-        lastHiddenOffscreen = stealth;
         synchronized (hiddenActivities) {
+            for (WeakReference<Activity> ref : hiddenActivities) {
+                if (ref != null && ref.get() == activity) {
+                    // onCreate / onResume 各来一次很常见，重复接管会让日志与复检列表翻倍
+                    return;
+                }
+            }
             hiddenActivities.add(new WeakReference<>(activity));
         }
+        lastHidden = new WeakReference<>(activity);
+        lastHiddenOffscreen = stealth;
         Log.record((stealth ? "乐园试玩🫥" : "体育乐游记🫥") + "命中容器, 开始隐形: "
                 + activity.getClass().getName());
         if (stealth) {
@@ -307,12 +372,20 @@ public final class SesameSportsWindow {
         return name.contains("H5Activity")
                 || name.contains("H5PageActivity")
                 || name.contains("XRiverActivity")
+                // 同族页面（如 XRiverTransActivity）类名不固定，按前缀族匹配
+                || name.contains("XRiver")
+                || name.contains("ariver")
                 || name.contains("Nebula")
                 || name.contains("nebulacore")
                 || name.contains("nebulax")
+                || name.contains("MiniappActivity")
+                || name.contains("MiniAppActivity")
                 // 2026-12-13 实测: 打开任务页前会先起一个 SchemeLauncherActivity 中转,
                 // 它不隐形就会短暂闪前台(再跳 XRiverActivity), 是「闪一下」的直接来源。
-                || name.contains("SchemeLauncherActivity");
+                || name.contains("SchemeLauncherActivity")
+                // 2027-01-02 实机: 乐园试玩只命中了 SchemeLauncherActivity，游戏页却整屏露在前台，
+                // 说明真正的页面挂在 quinox 的通用启动器窗口里（它是 scheme/插件页的公共宿主）。
+                || name.contains("quinox.LauncherActivity");
     }
 
     /**
