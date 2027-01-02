@@ -86,7 +86,7 @@ public final class MemberExchangeRequestAudit {
                 exchange.contains("private static String rpcItem(String category, String key, int maxAttempts, Supplier<String> call)")
                         && exchange.contains("case QUOTA_LIMIT:\n            case TERMINAL:\n            case UNSUPPORTED:\n                gate.record(MemberResultPolicy.Outcome.ALREADY_DONE);")
                         && exchange.contains("if (itemAction) {\n            recordItemOutcome(GATE, jo);\n        } else {\n            GATE.record(jo);\n        }")
-                        && exchange.contains("rpcItem(MemberActionBudget.CAT_EXCHANGE_ACTION,"),
+                        && exchange.contains("rpcItem(actionCategory,"),
                 "兑换结果直接 record 导致单品无货熔断整个模块，或漏掉 rpcItem 映射"));
 
         out.add(new Check("拉库全流程走闸门：导航 / 专区 / 区间流 / 闪蝶 / 热门 / 详情 / 搜索分类预算且可熔断",
@@ -107,8 +107,9 @@ public final class MemberExchangeRequestAudit {
 
         out.add(new Check("单项兑换 / 混合支付 / 积分余额：走 rpc 或 rpcItem，余额查询独立分类且支持免等待",
                 exchange.contains("public static int exchangeSingleTarget(String name, int pointBalance, int executeInterval) {\n        try {\n            GATE.beginRound();")
-                        && exchange.contains("rpcItem(MemberActionBudget.CAT_EXCHANGE_ACTION,\n                    \"exchange:\" + exchangeBenefitId, 3,")
-                        && exchange.contains("rpcItem(MemberActionBudget.CAT_EXCHANGE_ACTION,\n                        \"exchangeFallback:\" + exchangeBenefitId, 3,")
+                        && exchange.contains("String actionCategory = Boolean.TRUE.equals(MANUAL_ROUND.get())\n                    ? MemberActionBudget.CAT_EXCHANGE_MANUAL : MemberActionBudget.CAT_EXCHANGE_ACTION;")
+                        && exchange.contains("rpcItem(actionCategory,\n                    \"exchange:\" + exchangeBenefitId, 3,")
+                        && exchange.contains("rpcItem(actionCategory,\n                        \"exchangeFallback:\" + exchangeBenefitId, 3,")
                         && exchange.contains("String raw = pace\n                    ? rpc(MemberActionBudget.CAT_EXCHANGE_BALANCE, \"balance\", 60, AntMemberRpcCall::queryMemberInfo)\n                    : rpcUrgent(MemberActionBudget.CAT_EXCHANGE_BALANCE, AntMemberRpcCall::queryMemberInfo);")
                         && exchange.contains("\"mixedDetail:\" + benefitId, 3,"),
                 "兑换/混合支付/余额查询仍直接发 RPC：无预算、无尝试上限、无熔断"));

@@ -1168,7 +1168,7 @@ public class AntMemberExchange {
             String resultCode = jo.optString("resultCode");
             if ("PARAM_ILLEGAL".equals(resultCode) || "SYSTEM_ERROR".equals(resultCode)) {
                 Log.i(TAG, "[" + name + "] " + strategyType + " 失败(" + resultCode + ")，尝试 POINT_CASH_PAY");
-                JSONObject jo2 = parse(rpcItem(MemberActionBudget.CAT_EXCHANGE_ACTION,
+                JSONObject jo2 = parse(rpcItem(actionCategory,
                         "exchangeFallback:" + exchangeBenefitId, 3,
                         () -> AntMemberRpcCall.exchangeMemberBenefit(
                                 exchangeBenefitId, exchangeItemId, "POINT_CASH_PAY", exchangeYuan)));
